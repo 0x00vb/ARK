@@ -248,7 +248,7 @@ impl Command for Waiting {
                     (None, None) => {
                         let r = attention::opened(ix.engine(), &item, n);
                         if !item.is_question() {
-                            attention::clear(ix.engine(), &item)?;
+                            attention::see(ix.engine(), &item)?;
                         }
                         Ok(r.into())
                     }

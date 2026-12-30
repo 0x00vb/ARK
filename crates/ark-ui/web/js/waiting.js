@@ -1,7 +1,8 @@
 // Work that waits for the person, in any project (ADR 0043): a failure or a result posted into
 // a chat nobody was in. They sit behind the Notifications button at the sidebar top, one row
 // each; the button shows only while something waits, with how many. Opening a row
-// goes where the work lives and clears it; the x clears it in place. The list is the host's
+// goes where the work lives and reads it; the x clears it in place. What was read stays in `done`,
+// which Now shows (ADR 0183). The list is the host's
 // (`attention_all`, the terminal's `/waiting`); nothing here is kept that could drift from it.
 // This runtime's questions are the tray's cards (`approval` events). What waits on a linked
 // runtime (step 4: the person's own server) comes in the same list, named: its questions are
@@ -14,7 +15,7 @@ import { approvalCard } from "./conversation.js";
 const SHOWN = 3;
 
 /// An item's key: its id is its runtime's.
-const key = (it) => (it.runtime ? `${it.runtime}:${it.id}` : it.id);
+export const key = (it) => (it.runtime ? `${it.runtime}:${it.id}` : it.id);
 
 /// Where a result is, in the words of its project and chat. The computer is left out: work on
 /// another one reads like work here.
@@ -34,6 +35,8 @@ export class Waiting {
     this.box = h("div.waiting", { role: "list" });
     this.cards = h("div.waiting-cards");
     this.items = [];
+    // Finished work, read or not. An item from an older runtime has no `done` of its own.
+    this.done = [];
     this.questions = [];
     this.notes = [];
     // Linked runtimes not answering: their items show as last read, not to be acted on.
@@ -68,13 +71,14 @@ export class Waiting {
     const gen = ++this.gen;
     let all;
     try {
-      all = await this.transport.call("attention_all");
+      all = await this.transport.call("attention_all", { done: true });
     } catch {
       return; // keep what is drawn; the next change reads again
     }
     if (gen !== this.gen) return;
     const items = all?.items || [];
-    this.items = items.filter((i) => i.kind !== "question");
+    this.done = items.filter((i) => i.kind !== "question");
+    this.items = this.done.filter((i) => !i.done?.seen);
     this.questions = items.filter((i) => i.kind === "question" && i.runtime);
     this.notes = all?.notes || [];
     this.away = new Set(all?.away || []);
@@ -254,6 +258,23 @@ export class Waiting {
     }
   }
 
+  /// The whole answer of a finished item, which is read from then on.
+  async read(it) {
+    const { text } = await this.transport.call("attention_open", { runtime: it.runtime || "", id: it.id });
+    void this.refresh();
+    return text || "";
+  }
+
+  /// Undo of `clear`: back as read.
+  async restore(items) {
+    try {
+      for (const it of items) await this.transport.call("attention_restore", { runtime: it.runtime || "", id: it.id });
+    } catch (error) {
+      this.api.toast(error.message);
+    }
+    return this.refresh();
+  }
+
   async clear(it) {
     const k = key(it);
     // A row cleared from the keyboard hands focus to the next one, so Delete clears the next.
@@ -261,14 +282,14 @@ export class Waiting {
     const at = rows.findIndex((r) => r.dataset.id === k);
     const had = at >= 0 && rows[at].contains(document.activeElement);
     this.open.delete(k);
-    const listed = this.items.some((x) => key(x) === k);
+    const listed = this.done.some((x) => key(x) === k);
+    this.done = this.done.filter((x) => key(x) !== k);
     this.items = this.items.filter((x) => key(x) !== k);
     this.draw();
     if (had) {
       const left = this.box.querySelectorAll(".wait-row");
       left[Math.min(at, left.length - 1)]?.focus();
     }
-    // An opened row was cleared when it opened.
     if (!listed) return;
     try {
       await this.transport.call("attention_clear", { runtime: it.runtime || "", id: it.id });

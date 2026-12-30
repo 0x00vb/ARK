@@ -227,3 +227,4 @@ Local integration decisions:
 - [0180-a-rail-of-places-beside-the-list](0180-a-rail-of-places-beside-the-list.md)
 - [0181-one-permission-per-agent](0181-one-permission-per-agent.md)
 - [0182-an-html-file-is-drawn-in-a-frame-that-reaches-nothing](0182-an-html-file-is-drawn-in-a-frame-that-reaches-nothing.md)
+- [0183-what-was-done-stays-until-it-is-cleared](0183-what-was-done-stays-until-it-is-cleared.md)

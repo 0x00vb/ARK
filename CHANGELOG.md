@@ -2,15 +2,22 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_interact::attention::Item` has a new field, `done`.
+
 ### Added
 
 - An HTML file opens as the page it makes, at a phone's, a tablet's or the full width, with Source for its code. It is drawn again when the file changes. The page runs apart: it loads nothing from the network, keeps nothing, and sees nothing of ARK (ADR 0182).
 - `documents` takes `designs: true`: only the HTML files in a folder named `designs`.
 - An app's view can be kept in the sidebar and taken out of it: `ark.keepView(id)`, `ark.keepsView(id)`. `ark.previewFrame` draws a page small, `ark.ask(text)` puts words in the message box where the person is.
+- Now says what each agent did: what you asked, the start of its answer, the files it left and when. A row opens in place with the whole answer. Work on a linked computer is there too.
+- `attention` and `attention_all` take `done: true`: also what was read and the ends of your own turns, each with `done` (`said`, `files`, `chat`, `ran_ms`, `seen`). `attention_restore` undoes a clear. `ark_interact::attention::{try_done, try_done_everywhere, see, restore, Done}` and `Links::{done, restore}`.
 - A plugin's screen has a side column whose foot stays in sight, a button with an amount, and buttons that go back or stay quiet. On a narrow window what was picked is a bar at the bottom (ADR 0174, amendment).
 
 ### Changed
 
+- Reading a result, or opening its chat, no longer takes it out of Now. Only Clear does, with Undo. Work that did not finish is under Needs you, with Try again.
 - Plugins and Skills are one screen: the tabs and the search in one bar, what you have first, one action in each row, and the same action at the top of its page. What is so reads as words ("Connected"), not as a button that cannot be pressed.
 - A skill is added with Add. Removing it offers Undo in place of a question. Which computer it is on shows only when it is another one.
 - Being signed out no longer reads as a failure in Plugins.

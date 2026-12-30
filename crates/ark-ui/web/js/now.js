@@ -1,14 +1,44 @@
-// Now: what needs the person, what is being done, what is next today, and what was finished. It
-// is the first place to look and the only list of what waits: the questions of this computer and
-// of the ones it reaches are answered here.
+// Now: what needs the person, what is being done, what is next today, and what was done: what was
+// asked, what the agent answered and the files it left (ADR 0183). It is the first place to look and
+// the only list of what waits: the questions of this computer and of the ones it reaches are
+// answered here. Reading a row does not take it away; only Clear does.
 
-import { h, clear, icon, clip, agentFace } from "./dom.js";
+import { h, icon, clip, duration, agentFace } from "./dom.js";
 import { approvalCard } from "./conversation.js";
 import { emptyState } from "./empty.js";
-import { dayFrom, readDue } from "./due.js";
+import { dayFrom, dueWords, readDue } from "./due.js";
+import { plainFailure } from "./failure.js";
+import { KIND_ICON, kindOf, shownName } from "./file.js";
+import { markdown } from "./md.js";
+import { deliverable } from "./turn-changes.js";
 import { viewOf } from "./state.js";
 import { liveChat } from "./destination.js";
-import { whereOf } from "./waiting.js";
+import { key, whereOf } from "./waiting.js";
+
+/// Rows a day shows before "more", and files a closed row names.
+const ROWS = 6, FILES = 3;
+
+/// An answer as one run of words, for a row that is closed: its sentences, without titles and tables.
+function gist(text) {
+  text = text.split("\n").filter((line) => !/^\s*(#{1,6}\s|\|)/.test(line)).join("\n").trim() || text;
+  const box = document.createElement("template");
+  box.innerHTML = markdown(text).replace(/<\/(?:p|li|h\d|t[dh]|pre)>|<br>/g, "$& ");
+  return box.content.textContent.replace(/\s+/g, " ").trim();
+}
+
+/// Finished items by day, newest first, and in a day by chat: `[{ day, rows: [[item, ...]] }]`.
+/// The first item of a row is the latest.
+export function byDay(items) {
+  const days = new Map();
+  for (const item of items) {
+    const day = dayFrom(0, new Date(item.at_ms));
+    if (!days.has(day)) days.set(day, new Map());
+    const chat = item.done?.chat ? `${item.runtime || ""}/${item.done.chat}` : key(item);
+    const rows = days.get(day);
+    if (rows.has(chat)) rows.get(chat).push(item); else rows.set(chat, [item]);
+  }
+  return [...days].map(([day, rows]) => ({ day, rows: [...rows.values()] }));
+}
 
 export function registerNow(ark, deps) {
   ark.view({ id: "now", title: "Now", icon: "bell", nav: "Now", when: () => deps.hasAgents(), render: (el) => now(el, ark, deps) });
@@ -20,6 +50,9 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
   el.append(col);
   let alive = true, painted = "", agents = store.agents;
   const groups = new Map();
+  // Rows open now, with their whole answer once it is read; rows showing their earlier ones, and
+  // days showing every row.
+  const open = new Map(), unfolded = new Set();
 
   const face = (project, name, size = 36) => {
     const a = agents.find((x) => x.name === name && (!project || x.project === project));
@@ -55,6 +88,95 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   const line = ({ id, mark, title, sub, end, open }) => h("button.now-row", { type: "button", "data-id": id, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub ? h("span.now-sub", sub) : null), end);
 
+  /// The agent of an item: on another computer, its row here.
+  const agentOf = (n) => agents.find((a) => a.name === n.agent && (n.runtime ? a.place === n.runtime : !a.place && a.project === n.project));
+  const nameIn = (n) => agentOf(n)?.title || n.who || n.agent || whereOf(n);
+  /// What it said. A runtime from before ADR 0183 sends one line, which may only repeat the title.
+  const said = (n) => n.done ? n.done.said : /^(Done|Did not finish): /.test(n.line) ? "" : n.line;
+  const at = (n) => {
+    const a = agentOf(n);
+    if (n.runtime) return a?.online === false ? null : a?.location;
+    return n.done?.chat ? { ...ark.summary().location, project: n.project, session: n.done.chat } : null;
+  };
+
+  function openChat(n) {
+    const a = agentOf(n), chat = n.chat || n.done?.chat;
+    if (n.runtime) return void (a?.session ? ark.openAgentChat(a.name, { project: a.project, session: a.session }) : waiting.go(n));
+    if (chat) void ark.openSession(chat);
+    else if (a) void ark.openAgentChat(a.name, { project: a.project });
+  }
+
+  async function toggle(n) {
+    const k = key(n);
+    if (open.has(k)) { open.delete(k); return draw(); }
+    open.set(k, null);
+    draw();
+    try {
+      const text = await waiting.read(n);
+      if (open.has(k)) open.set(k, text);
+    } catch (error) {
+      open.delete(k);
+      ark.toast(error.message);
+      void waiting.refresh();
+    }
+    if (alive) draw();
+  }
+
+  async function clearAll(items) {
+    for (const n of items) open.delete(key(n));
+    await Promise.all(items.map((n) => waiting.clear(n)));
+    // An older runtime cannot put it back.
+    if (items.every((n) => n.done)) ark.toast("Cleared", { action: { label: "Undo", run: () => void waiting.restore(items) } });
+  }
+
+  async function again(n, button) {
+    button.disabled = true;
+    try {
+      await ark.at(at(n)).call("retry_task", { task: n.task });
+      await waiting.refresh();
+    } catch (error) {
+      button.disabled = false;
+      ark.toast(error.message);
+    }
+  }
+
+  /// The files of an item: what it made to open first, then the rest as a number until it is open.
+  function filesOf(n, all, end) {
+    const files = n.done?.files || [], made = files.filter((path) => deliverable(path, true));
+    const total = files.length + (n.done?.more_files || 0);
+    if (!total) return end && h("div.now-files", end);
+    const shown = all ? [...made, ...files.filter((path) => !made.includes(path))] : made.slice(0, FILES);
+    const left = total - shown.length;
+    return h("div.now-files",
+      shown.map((path) => h("button.now-file", { type: "button", title: path, "aria-label": `Open ${path.split("/").pop()}`, onclick: () => {
+        const where = at(n);
+        if (where) ark.at(where).openFile(path); else openChat(n);
+      } }, icon(KIND_ICON[kindOf(path)]), h("span", shownName(path)))),
+      left ? h("span.now-more-files", shown.length ? `${left} more` : left === 1 ? "1 file" : `${left} files`) : null, end);
+  }
+
+  /// One finished item. `more`: earlier ones of its chat that day.
+  function doneRow(n, more = []) {
+    const k = key(n), opened = open.has(k), text = open.get(k), failed = n.kind === "failed";
+    const words = failed ? plainFailure(said(n))?.text || said(n) : gist(said(n));
+    const when = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(n.at_ms));
+    const away = waiting.away.has(n.runtime), unread = !n.done?.seen, items = [n, ...more], body = `now-${k}`;
+    const earlier = more.length ? h("button.now-link", { type: "button", "aria-expanded": String(unfolded.has(k)), onclick: () => { unfolded[unfolded.has(k) ? "delete" : "add"](k); draw(); } }, unfolded.has(k) ? "Hide earlier" : `${more.length} earlier`) : null;
+    const chat = opened || failed ? h("button.btn.small", { type: "button", onclick: () => openChat(n) }, "Open chat") : null;
+    const retry = failed && n.task && at(n) && !away ? h("button.btn.small.primary", { type: "button", onclick: (e) => void again(n, e.currentTarget) }, "Try again") : null;
+    return h("article.now-item", { "data-id": k, "data-kind": n.kind, "data-unread": unread ? "true" : null, "data-away": away ? "true" : null },
+      n.agent ? face(agentOf(n)?.project, n.agent) : h("span.now-face", icon(failed ? "alert" : "check")),
+      h("div.now-body",
+        h("button.now-open", { type: "button", "aria-expanded": failed ? null : String(opened), "aria-controls": failed ? null : body, disabled: away, onclick: () => (failed ? openChat(n) : void toggle(n)) },
+          h("span.now-head", h("span.now-title", clip(n.title, 160)), h("span.now-meta", nameIn(n), h("time", { datetime: new Date(n.at_ms).toISOString() }, when), unread ? h("span.now-dot", { role: "img", "aria-label": "New" }) : null)),
+          words && !(opened && text != null) ? h("span.now-said", words) : null),
+        opened && text != null ? h("div.now-full.prose", { id: body, html: markdown(text) }) : null,
+        filesOf(n, opened, chat ? null : earlier),
+        chat ? h("div.now-acts", retry, chat, earlier, opened && n.done?.ran_ms >= 1000 ? h("span.now-took", `Took ${duration(n.done.ran_ms)}`) : null) : null,
+        unfolded.has(k) ? h("div.now-earlier", more.map((m) => doneRow(m))) : null),
+      away ? null : h("button.icon-btn.small.now-clear", { type: "button", title: "Clear", "aria-label": `Clear: ${n.title}`, onclick: () => void clearAll(items) }, icon("x")));
+  }
+
   function read() {
     const inScope = store.deps.scopeFilter();
     const today = dayFrom(0), items = store.items();
@@ -65,7 +187,8 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
       waits: items.filter((w) => w.status === "ask" && !w.question),
       working: working.map((a) => ({ agent: a, doing: items.find((w) => w.owner === a.name && w.project === a.project && w.status === "doing")?.title || a.live?.find((c) => c.mark !== "asking")?.title || a.preview || "" })),
       today: items.filter((w) => w.state === "todo" && w.status !== "ask" && readDue(w.due) && readDue(w.due).day <= today).sort((a, b) => readDue(a.due).ms - readDue(b.due).ms),
-      news: waiting.items,
+      failed: waiting.done.filter((n) => n.kind === "failed"),
+      days: byDay(waiting.done.filter((n) => n.kind !== "failed")),
     };
   }
 
@@ -79,13 +202,13 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   function draw() {
     const v = read();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), v.news.map((n) => [n.runtime, n.id]), waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done?.seen, agentOf(n)?.title]), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return;
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
     const kept = new Map([...col.querySelectorAll(".now-ask")].map((row) => [row.dataset.id, row]));
     // Calm only when there is nothing for the person to do, a task due today or before included.
-    const quiet = !v.asked.length && !v.waits.length && !v.today.length;
+    const quiet = !v.asked.length && !v.waits.length && !v.failed.length && !v.today.length;
     col.querySelector(":scope > .now-calm")?.remove();
     if (quiet && waiting.loaded) col.prepend(h("div.now-calm", emptyState({ pose: "friendly", line: "Nothing needs you",
       // With no agent yet there is nothing to wait for: the way on is to ask for something.
@@ -94,15 +217,21 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     section("ask", "Needs you", [
       ...v.asked.map((q) => (kept.get(q.id)?.dataset.away === (q.away ? "true" : undefined) && kept.get(q.id)) || questionRow(q)),
       ...v.waits.map((w) => line({ id: w.id, mark: h("span.now-face", icon("alert")), title: w.title, sub: w.blocked, open: () => ark.openView("plan", { task: w.id }) })),
+      ...v.failed.map((n) => doneRow(n)),
     ]);
     section("work", "Working", v.working.map(({ agent: a, doing }) => line({
       id: `${a.project}/${a.name}`, mark: face(a.project, a.name), title: clip(doing || a.title || a.name, 90), sub: doing ? a.title || a.name : "", end: h("span.task-live", { role: "img", "aria-label": "Working" }),
       open: () => void ark.openAgentChat(a.name, { project: a.project, conversation: liveChat(a), ...(a.place ? { session: a.session } : {}) }),
     })));
     section("today", "Today", v.today.map((w) => line({ id: w.id, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => ark.openView("plan", { task: w.id }) })));
-    section("news", "Done", v.news.map((n) => h("div.now-news", { "data-id": n.id, "data-kind": n.kind },
-      line({ id: n.id, mark: n.agent ? face(null, n.agent) : h("span.now-face", icon(n.kind === "failed" ? "alert" : "check")), title: clip(n.title, 90), sub: n.kind === "failed" ? `Did not finish · ${whereOf(n)}` : whereOf(n), open: () => void waiting.go(n) }),
-      h("button.icon-btn.small", { type: "button", title: "Clear", "aria-label": `Clear: ${n.title}`, onclick: () => void waiting.clear(n) }, icon("x")))));
+    const days = new Set(v.days.map(({ day }) => day));
+    for (const name of groups.keys()) if (name.startsWith("done:") && !days.has(name.slice(5))) section(name, "", []);
+    for (const { day, rows } of v.days) {
+      const all = unfolded.has(day), shown = all ? rows : rows.slice(0, ROWS);
+      const words = { [dayFrom(0)]: "Done today", [dayFrom(-1)]: "Done yesterday" }[day] || dueWords(day);
+      section(`done:${day}`, words, [...shown.map(([latest, ...more]) => doneRow(latest, more)),
+        rows.length > ROWS ? h("button.now-link.now-all", { type: "button", "data-id": day, onclick: () => { unfolded[all ? "delete" : "add"](day); draw(); } }, all ? "Show less" : `${rows.length - ROWS} more`) : null].filter(Boolean));
+    }
     if (focused) (col.querySelector(`[data-id="${CSS.escape(focused)}"] button, button[data-id="${CSS.escape(focused)}"]`) || col.querySelector("button"))?.focus({ preventScroll: true });
   }
 

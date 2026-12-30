@@ -1,0 +1,216 @@
+// Now says what each agent did (ADR 0183): what was asked, the start of the answer, its files; reading
+// keeps a row and Clear takes it out.
+
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { resolve, sep } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { watchErrors } from "./page-errors.mjs";
+
+const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
+const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
+let browser;
+before(async () => { browser = await engine.launch(process.env.ARK_UI_BROWSER ? { channel: "chrome" } : {}); });
+after(() => browser?.close());
+
+// Noon today: the rows of "today" stay today whenever the test runs.
+const noon = new Date(); noon.setHours(12, 0, 0, 0);
+const MIN = 60_000, DAY = 24 * 60 * MIN, at = (min, days = 0) => noon.getTime() - min * MIN - days * DAY;
+const agent = (name, title, extra = {}) => ({ project: "a", project_name: "Shop", name, title, role: "", state: "idle", asking: false, running: [], updated_ms: at(0), session: `s-${name}`, preview: "", ...extra });
+const agents = [
+  agent("mia", "Mia"), agent("leo", "Leo"), agent("ana", "Ana"),
+  agent("rex", "Rex", { project: "far", place: "studio", online: true, session: "held-rex", location: { runtime: "fixture", project: "far", session: "held-rex" } }),
+];
+const REPORT = "## Week 52\n\nSales went **up 12%** against last week. Croissants led, and Saturday was the best day of the month.\n\n| Day | Sales |\n|---|---|\n| Friday | $ 1,204 |\n| Saturday | $ 1,890 |\n\nTwo things need you:\n\n1. Approve the flour order before Thursday.\n2. Say if the shop opens on January 1.";
+const item = (id, who, min, title, said, extra = {}, days = 0) => ({
+  id: `finished/${id}/1`, kind: "finished", project: "a", task: id, agent: who, who, title, place: "Shop", line: `Done: ${title}`, at_ms: at(min, days),
+  ...extra, done: { said, files: [], chat: `c-${id}`, ran_ms: 250_000, seen: false, ...extra.done },
+});
+const items = () => [
+  item("sales", "mia", 5, "Close the week and tell me how sales went", REPORT.slice(0, 180), { done: { files: ["src/totals.py", "reports/week-52.xlsx", "reports/week-52.md"] } }),
+  item("bank", "ana", 20, "Match the bank with the sales of December", "missing credential for anthropic", { id: "failed/bank/1", kind: "failed", line: "Did not finish: Match the bank" }),
+  item("menu", "leo", 40, "Put the new prices on the website", "The new prices are live. I changed 14 products and left the seasonal ones as they were.", { done: { files: Array.from({ length: 6 }, (_, i) => `site/p${i}.ts`), seen: true, chat: "c-site" } }),
+  item("menu0", "leo", 90, "Which products changed price?", "Fourteen: all the breads and the coffee.", { done: { seen: true, chat: "c-site" } }),
+  item("ads", "rex", 60, "Three posts for New Year", "I wrote three posts and made a picture for each one.", { runtime: "studio", place: "studio · Shop", project: "p-far", done: { files: ["posts/new-year.png", "posts/posts.md"] } }),
+  item("old", "mia", 30, "Answer the supplier", "I wrote to the mill: 200 kg on Monday, same price.", { done: { seen: true } }, 1),
+];
+
+async function fixture(run, { width = 1180, coarse = false, list = items() } = {}) {
+  const calls = [], errors = [], control = { items: list, away: [] };
+  let stream;
+  const summary = { name: "ARK", tagline: "", model: "mock", grants: [], project: { id: "a", name: "Shop", current: true }, session: { id: "s0", title: "Chat", turns: 1 }, location: { runtime: "fixture", project: "a", session: "s0" }, execution_mode: "auto", execution_mode_revision: 0 };
+  const find = (id) => control.items.find((i) => i.id === id);
+  const rpc = {
+    hello: () => ({ summary, ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { md: "markdown", xlsx: "sheet", png: "image" } }),
+    summary: () => summary, projects: () => [summary.project], sessions: () => [], agents: () => agents, transcript: () => [], groups: () => [],
+    places: () => ({ here: "This computer", places: [] }), plugins: () => [], computers: () => [], context: () => ({ total: 0, budget: 64000 }), dictation_status: () => ({ status: "unavailable" }),
+    folder_sections: () => ({ sections: [], offers: [] }), folder_plugins: () => ({ plugins: [] }), folder_documents: () => ({ documents: [], more: 0 }), folder_board: () => ({ boards: [], items: [] }), folder_schedule: () => [],
+    attention_all: (p) => { assert.equal(p.done, true); return { items: control.items.filter((i) => !i.cleared), notes: [], away: control.away }; },
+    attention_open: ({ id }) => { const i = find(id); if (i.done) i.done.seen = true; return { ...i, text: control.text?.[id] ?? (id.includes("sales") ? REPORT : i.done?.said) }; },
+    attention_clear: ({ id }) => { find(id).cleared = true; return {}; },
+    attention_restore: ({ id }) => { find(id).cleared = false; find(id).done.seen = true; return {}; },
+    attention_seen: () => 0, open_session: () => null,
+    resource: ({ ref, operation }) => ({ "project:focus": {}, "project:retry_task": {}, "project:grants": [], "project:skills": [], "project:schedules": [], "project:agents": [], "process:processes": [] }[`${ref.kind}:${operation.kind}`] ?? null),
+  };
+  const server = createServer(async (req, res) => {
+    const json = (v) => { res.setHeader("content-type", "application/json"); res.end(JSON.stringify(v)); };
+    const path = new URL(req.url, "http://x").pathname;
+    if (path === "/manifest.webmanifest") return json({ name: "ARK", start_url: "/" });
+    if (path === "/session") return json({ signed_in: true, pairing: false });
+    if (path === "/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ready\n\n"); stream = res; return; }
+    if (path === "/rpc") {
+      let body = ""; for await (const chunk of req) body += chunk;
+      const { method, params } = JSON.parse(body);
+      calls.push({ method, params });
+      try { return json({ ok: true, result: rpc[method] ? await rpc[method](params) : null }); } catch (error) { return json({ ok: false, error: error.message }); }
+    }
+    const file = resolve(root, `.${path === "/" ? "/index.html" : path}`);
+    if (!file.startsWith(root + sep)) return res.writeHead(404).end();
+    const body = await readFile(file).catch(() => null);
+    if (!body) return res.writeHead(404).end();
+    res.setHeader("content-type", { js: "text/javascript", css: "text/css", html: "text/html", svg: "image/svg+xml" }[file.split(".").pop()] || "application/octet-stream");
+    res.end(body);
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  const context = await browser.newContext({ viewport: { width, height: 860 }, hasTouch: coarse, isMobile: coarse && !!process.env.ARK_UI_BROWSER, deviceScaleFactor: 2, locale: "en-US" });
+  const page = await context.newPage();
+  page.setDefaultTimeout(7000);
+  watchErrors(page, errors);
+  // An app that draws agents' chats, as Desktop does: with it, Now is there.
+  await page.addInitScript(() => { window.opened = []; window.addEventListener("ark:ready", () => {}); });
+  try {
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    await page.waitForFunction(() => window.ark?.summary?.()?.project);
+    await page.evaluate(() => {
+      window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render(el, params) { el.textContent = `Chat with ${params.name}`; return {}; } });
+      const { openSession, at } = window.ark;
+      window.ark.openSession = (id) => window.opened.push(["chat", id]);
+      window.ark.openAgentChat = (name, options) => window.opened.push(["agent", name, options.session]);
+      window.ark.at = (where) => ({ ...at(where), openFile: (path) => window.opened.push(["file", path, where.project, where.session]) });
+      return window.ark.openView("now");
+    });
+    await page.locator(".now-item, .now-calm").first().waitFor();
+    await run(page, { calls, control, emit: (m) => stream.write(`data: ${JSON.stringify(m)}\n\n`), opened: () => page.evaluate(() => window.opened) });
+    assert.deepEqual(errors, []);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, "nothing is wider than the window");
+  } finally {
+    await context.close(); stream?.end(); server.closeAllConnections();
+    await new Promise((ok) => server.close(ok));
+  }
+}
+
+async function shoot(page, name) {
+  if (!process.env.ARK_UI_SHOTS) return;
+  await mkdir(process.env.ARK_UI_SHOTS, { recursive: true });
+  await page.mouse.move(0, 0);
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((mode) => window.arkTheme.setMode(mode), theme);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: resolve(process.env.ARK_UI_SHOTS, `${name}-${theme}.png`), animations: "disabled" });
+  }
+}
+
+const row = (page, title) => page.locator(".now-item", { has: page.locator(".now-title", { hasText: title }) }).first();
+
+test("a row says what was asked, what the agent answered, its files and when, with no click", () => fixture(async (page, { opened }) => {
+  const sales = row(page, "Close the week");
+  assert.match(await sales.locator(".now-said").textContent(), /^Sales went up 12% against last week\.[^|$]+$/, "its sentences, not its marks, titles or tables");
+  assert.deepEqual(await sales.locator(".now-file").allTextContents(), ["week-52", "week-52"]);
+  assert.equal(await sales.locator(".now-more-files").textContent(), "1 more", "code it changed is a number");
+  assert.match(await sales.locator(".now-meta").textContent(), /^Mia11:55/);
+  assert.equal(await row(page, "Put the new prices").locator(".now-more-files").textContent(), "6 files");
+  assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Done today", "Done yesterday"]);
+  await shoot(page, "now");
+  await sales.locator(".now-file").first().click();
+  assert.deepEqual(await opened(), [["file", "reports/week-52.xlsx", "a", "c-sales"]], "read in its agent's folder");
+}));
+
+test("reading opens the whole answer in place, keeps the row and takes its dot", () => fixture(async (page, { calls, opened }) => {
+  const sales = row(page, "Close the week");
+  assert.equal(await sales.locator(".now-dot").count(), 1);
+  await sales.locator(".now-open").focus();
+  await page.keyboard.press("Enter");
+  await sales.locator(".now-full table").waitFor();
+  await sales.locator(".now-dot").waitFor({ state: "detached" });
+  assert.equal(await sales.locator(".now-open").getAttribute("aria-expanded"), "true");
+  assert.equal(await sales.locator(".now-open").evaluate((el) => el === document.activeElement), true, "the focus stays on the row");
+  assert.equal(await sales.locator(".now-file").count(), 3);
+  assert.equal(await sales.locator(".now-took").textContent(), "Took 4m 10s");
+  await shoot(page, "now-open");
+  await sales.getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual(await opened(), [["chat", "c-sales"]]);
+  await sales.locator(".now-open").click();
+  await sales.locator(".now-full").waitFor({ state: "detached" });
+  assert.equal(calls.filter((c) => c.method === "attention_clear").length, 0);
+  assert.equal(await sales.count(), 1);
+}));
+
+test("Clear takes a chat's row out with its earlier ones, and Undo puts them back", () => fixture(async (page, { calls }) => {
+  const site = row(page, "Put the new prices");
+  await site.getByRole("button", { name: "1 earlier" }).click();
+  await site.locator(".now-earlier .now-title", { hasText: "Which products" }).waitFor();
+  await site.locator(":scope > .now-clear").focus();
+  await page.keyboard.press("Enter");
+  await site.waitFor({ state: "detached" });
+  assert.deepEqual(calls.filter((c) => c.method === "attention_clear").map((c) => c.params.id).sort(), ["finished/menu/1", "finished/menu0/1"]);
+  await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
+  await row(page, "Put the new prices").waitFor();
+}));
+
+test("work that did not finish is under Needs you, in plain words, with the way on", () => fixture(async (page, { calls }) => {
+  const bank = page.getByRole("region", { name: "Needs you" }).locator(".now-item");
+  assert.equal(await bank.locator(".now-title").textContent(), "Match the bank with the sales of December");
+  assert.doesNotMatch(await bank.locator(".now-said").textContent(), /credential|anthropic/);
+  await bank.getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(() => true);
+  const sent = calls.find((c) => c.params?.operation?.kind === "retry_task");
+  assert.equal(sent.params.operation.input.task, "bank");
+  assert.equal(sent.params.ref.location.project, "a");
+}));
+
+test("work on another computer opens the agent's chat and files here", () => fixture(async (page, { control, opened, emit }) => {
+  const ads = row(page, "Three posts");
+  await ads.locator(".now-file").first().click();
+  await ads.locator(".now-open").click();
+  await ads.getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual(await opened(), [["file", "posts/new-year.png", "far", "held-rex"], ["agent", "rex", "held-rex"]]);
+  control.away = ["studio"];
+  emit({ kind: "attention", linked: true });
+  await page.locator('.now-item[data-away="true"]').waitFor();
+  assert.equal(await ads.locator(".now-open").isDisabled(), true);
+  assert.equal(await ads.locator(".now-clear").count(), 0);
+}));
+
+test("an older computer's work shows what it sends, and no Undo it cannot do", () => fixture(async (page) => {
+  const old = row(page, "Count the stock");
+  assert.equal(await old.locator(".now-said").count(), 0, "its line only repeats the title");
+  await old.locator(".now-clear").focus();
+  await page.keyboard.press("Enter");
+  await old.waitFor({ state: "detached" });
+  assert.equal(await page.locator("#toast button").count(), 0);
+}, { list: [{ id: "finished/x/1", kind: "finished", runtime: "attic", project: "p", task: "x", agent: "bo", title: "Count the stock", place: "attic · Shop", line: "Done: Count the stock", at_ms: at(3) }] }));
+
+test("a busy day folds, and an answer cannot run in the page", () => fixture(async (page) => {
+  assert.equal(await page.locator(".now-item").count(), 6);
+  await page.getByRole("button", { name: "3 more" }).click();
+  assert.equal(await page.locator(".now-item").count(), 9);
+  await page.locator(".now-open").first().click();
+  await page.locator(".now-full").waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => window.ran), undefined);
+}, { list: Array.from({ length: 9 }, (_, i) => item(`n${i}`, "mia", i, `Work ${i}`, '<img src=x onerror="window.ran=1"><script>window.ran=1</script>')) }));
+
+test("on a phone each row fits, and Clear is in sight at a finger's size", () => fixture(async (page) => {
+  const sales = row(page, "Close the week"), box = await sales.locator(":scope > .now-clear").boundingBox();
+  assert.ok(box.width >= 40 && box.height >= 40, JSON.stringify(box));
+  assert.equal(await sales.locator(":scope > .now-clear").evaluate((el) => getComputedStyle(el).opacity), "1");
+  await shoot(page, "now-390");
+}, { width: 390, coarse: true }));
+
+test("nothing done and nothing asked is calm", () => fixture(async (page) => {
+  await page.getByText("Nothing needs you").waitFor();
+  assert.equal(await page.locator(".now-group").count(), 0);
+}, { list: [] }));

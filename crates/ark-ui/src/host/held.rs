@@ -1150,6 +1150,7 @@ impl Host {
             | "plugin_call"
             | "calendar_events"
             | "attention_clear"
+            | "attention_restore"
             | "attention_open"
             | "lend_offers"
             | "lend_sign_ins"

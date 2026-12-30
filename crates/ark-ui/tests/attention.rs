@@ -613,3 +613,162 @@ async fn the_notice_and_the_chat_hide_a_secret_and_an_empty_answer_reads_the_sam
     assert_eq!(post["text"], ark_interact::ark_orchestrate::EMPTY_ANSWER);
     assert_eq!(line, post["text"].as_str().unwrap());
 }
+
+async fn done(host: &Arc<Host>) -> Vec<Value> {
+    let v = host.call("attention", json!({ "done": true })).await;
+    v.unwrap().as_array().unwrap().clone()
+}
+
+/// What the work left stays in the list of what was done, read or not, until it is cleared; the
+/// list of what waits holds only what is unread, and names nothing of it.
+#[tokio::test]
+async fn done_work_says_what_it_left_and_stays_until_it_is_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (b, chat) = chat_in(&host, "books").await;
+    let now = now_ms();
+    let secret = format!("Sent with key sk-ant-{}", "a1B2c3D4e5F6g7H8".repeat(4));
+    let wrote = json!([
+        "report.md",
+        "../../outside.txt",
+        "/etc/hosts",
+        "data/sales.csv"
+    ]);
+    put(
+        dir.path(),
+        &task(
+            "posted",
+            &b,
+            "done",
+            now - 100,
+            json!({ "report_to": chat, "result": secret, "run_ms": 65_000, "written": wrote }),
+        ),
+    );
+    post(dir.path(), &chat, "posted");
+    // The person's own turn, a group chat's turn and work an agent gave another.
+    put(
+        dir.path(),
+        &task(
+            "turn",
+            &b,
+            "done",
+            now - 200,
+            json!({ "person": true, "thread": "t-1" }),
+        ),
+    );
+    put(
+        dir.path(),
+        &task(
+            "member",
+            &b,
+            "done",
+            now - 300,
+            json!({ "group_turn": true }),
+        ),
+    );
+    put(
+        dir.path(),
+        &task(
+            "given",
+            &b,
+            "done",
+            now - 400,
+            json!({ "origin": { "by": "agent", "agent": "lead", "task": "x" }, "parent": "x" }),
+        ),
+    );
+    host.call("new_session", json!({})).await.unwrap();
+
+    let unread = list(&host).await;
+    let posted = format!("finished/posted/{}", now - 100);
+    assert_eq!(ids(&unread), vec![posted.clone()]);
+    assert!(unread[0].get("done").is_none(), "{:#?}", unread[0]);
+
+    let all = done(&host).await;
+    assert_eq!(
+        ids(&all),
+        vec![posted.clone(), format!("finished/turn/{}", now - 200)]
+    );
+    let left = &all[0]["done"];
+    assert_eq!(left["files"], json!(["report.md", "data/sales.csv"]));
+    assert_eq!(
+        (left["ran_ms"].as_u64(), &left["seen"]),
+        (Some(65_000), &json!(false))
+    );
+    assert!(
+        !left["said"].as_str().unwrap().contains("a1B2c3D4"),
+        "{left}"
+    );
+    // A turn the person typed is not news.
+    assert_eq!(all[1]["done"]["said"], "turn result");
+    assert_eq!(all[1]["done"]["chat"], "t-1");
+    assert_eq!(all[1]["done"]["seen"], true);
+
+    // Its whole answer hides the secret too, and reading it keeps it.
+    let opened = host
+        .call("attention_open", json!({ "id": posted }))
+        .await
+        .unwrap();
+    assert!(
+        !opened["text"].as_str().unwrap().contains("a1B2c3D4"),
+        "{opened}"
+    );
+    assert!(list(&host).await.is_empty());
+    let read = done(&host).await;
+    assert_eq!(ids(&read), ids(&all));
+    assert_eq!(read[0]["done"]["seen"], true);
+
+    // Only Clear takes it out, in both lists; Undo puts it back as read.
+    host.call("attention_clear", json!({ "id": posted }))
+        .await
+        .unwrap();
+    assert_eq!(done(&host).await.len(), 1);
+    host.call("attention_restore", json!({ "id": posted }))
+        .await
+        .unwrap();
+    assert_eq!(ids(&done(&host).await), ids(&all));
+    assert!(list(&host).await.is_empty(), "it does not wait again");
+    assert!(host
+        .call("attention_restore", json!({ "id": "finished/none/1" }))
+        .await
+        .is_err());
+}
+
+/// Going into a chat reads what was posted there; it does not bring back what was cleared, nor
+/// a mark from before marks said "seen".
+#[tokio::test]
+async fn a_chat_opened_reads_its_results_and_a_cleared_one_stays_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (b, chat) = chat_in(&host, "books").await;
+    let now = now_ms();
+    for (id, ago) in [("one", 100), ("old", 200)] {
+        put(
+            dir.path(),
+            &task(id, &b, "done", now - ago, json!({ "report_to": chat })),
+        );
+        post(dir.path(), &chat, id);
+    }
+    let old = format!("finished/old/{}", now - 200);
+    Ark::builder()
+        .store_root(dir.path())
+        .build()
+        .unwrap()
+        .engine()
+        .store
+        .put_record(
+            "attention_cleared",
+            &old,
+            &b,
+            &json!({ "id": old, "at_ms": now, "by": null }),
+        )
+        .unwrap();
+    host.call("new_session", json!({})).await.unwrap();
+    assert_eq!(done(&host).await.len(), 1);
+    host.call("attention_seen", json!({ "session": chat }))
+        .await
+        .unwrap();
+    assert!(list(&host).await.is_empty());
+    let read = done(&host).await;
+    assert_eq!(ids(&read), vec![format!("finished/one/{}", now - 100)]);
+    assert_eq!(read[0]["done"]["seen"], true);
+}

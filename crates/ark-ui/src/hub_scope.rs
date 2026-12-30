@@ -31,6 +31,7 @@ pub(crate) const CALLS: &[&str] = &[
     "approve",
     "attention_open",
     "attention_clear",
+    "attention_restore",
     // The joining itself (`links::HUB_CALLS`).
     "hub_leave",
     "hub_agents",
@@ -224,7 +225,7 @@ pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
             Err("The runtime this computer joined cannot change its permissions".into())
         }
         // An item on a computer this one reaches is that computer's to answer.
-        "attention_open" | "attention_clear"
+        "attention_open" | "attention_clear" | "attention_restore"
             if params["runtime"].as_str().is_some_and(|r| !r.is_empty()) =>
         {
             refused()
@@ -593,7 +594,7 @@ mod tests {
         );
         let send = json!({ "session": "s1", "text": "hi", "execution_mode_revision": 2 });
         assert!(allowed("chat_send", &send).is_err());
-        for call in ["attention_open", "attention_clear"] {
+        for call in ["attention_open", "attention_clear", "attention_restore"] {
             assert!(allowed(call, &json!({ "id": "q", "runtime": "desk" })).is_err());
             assert!(allowed(call, &json!({ "id": "q" })).is_ok());
         }

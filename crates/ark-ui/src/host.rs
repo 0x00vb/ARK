@@ -6030,10 +6030,15 @@ impl Host {
                 Ok(json!({}))
             }
             // What waits for the person in any project (ADR 0043): the same list as `/waiting`.
-            "attention" => Ok(serde_json::to_value(ark_interact::attention::try_list(
-                &self.engine,
-                &self.labels,
-            )?)?),
+            // `done: true` adds what was done and read (ADR 0183).
+            "attention" => {
+                let (engine, labels) = (&self.engine, &self.labels);
+                Ok(serde_json::to_value(if params["done"] == true {
+                    ark_interact::attention::try_done(engine, labels)?
+                } else {
+                    ark_interact::attention::try_list(engine, labels)?
+                })?)
+            }
             // Notifications to this device (ADR 0047). `_by` and `_origin` come from the server:
             // the token or session that asked, and the address the page has.
             "push_key" => Ok(json!({ "key": self.notifier.public_key() })),
@@ -6067,8 +6072,12 @@ impl Host {
             // the computers that joined it (ADR 0140).
             "attention_all" => {
                 let links = self.links();
-                let mut items =
-                    ark_interact::attention::try_everywhere(&self.engine, &self.labels, &links)?;
+                let (engine, labels) = (&self.engine, &self.labels);
+                let mut items = if params["done"] == true {
+                    ark_interact::attention::try_done_everywhere(engine, labels, &links)?
+                } else {
+                    ark_interact::attention::try_everywhere(engine, labels, &links)?
+                };
                 self.once_or_no_from_joined(&mut items);
                 Ok(json!({
                     "items": items,
@@ -6105,8 +6114,20 @@ impl Host {
                 }
                 Ok(json!(n))
             }
-            // Open or clear one item. Opening a result or a failure clears it; the window then
-            // shows where it lives (its chat, or its agent's task).
+            // Undo of a clear. Its own call, so a runtime from before ADR 0183 refuses it in
+            // place of clearing again.
+            "attention_restore" => {
+                let (runtime, id) = (s("runtime"), s("id"));
+                if runtime.is_empty() {
+                    ark_interact::attention::restore(&self.engine, &id)?;
+                    self.emit(json!({ "kind": "attention" }));
+                } else {
+                    self.links().restore(&runtime, &id).await?;
+                }
+                Ok(json!({}))
+            }
+            // Open or clear one item. Opening a result or a failure marks it read; the window
+            // then shows its words or where it lives (its chat, or its agent's task).
             // On another runtime: there.
             "attention_open" | "attention_clear" if !s("runtime").is_empty() => {
                 let links = self.links();
@@ -6118,15 +6139,16 @@ impl Host {
             }
             "attention_open" | "attention_clear" => {
                 let id = s("id");
-                let item = ark_interact::attention::list(&self.engine, &self.labels)
+                let item = ark_interact::attention::try_done(&self.engine, &self.labels)?
                     .into_iter()
                     .find(|i| i.id == id)
                     .ok_or_else(|| anyhow::anyhow!("that is no longer waiting"))?;
-                if !item.is_question() {
+                if method == "attention_clear" {
                     ark_interact::attention::clear(&self.engine, &item)?;
                     self.emit(json!({ "kind": "attention" }));
-                } else if method == "attention_clear" {
-                    anyhow::bail!("a question leaves when it is answered");
+                } else if !item.is_question() && item.is_unread() {
+                    ark_interact::attention::see(&self.engine, &item)?;
+                    self.emit(json!({ "kind": "attention" }));
                 }
                 let text = ark_interact::attention::text(&self.engine, &item);
                 let mut v = serde_json::to_value(item)?;

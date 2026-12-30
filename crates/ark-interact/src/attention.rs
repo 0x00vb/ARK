@@ -6,8 +6,11 @@
 //! - work the person started that failed (from a chat, a schedule, the board, a command);
 //! - a result posted into a chat (ADR 0025), because nobody was there when it finished.
 //!
-//! The only thing stored here is a mark per item: cleared, when, and later by whom. A question
-//! is never cleared; it leaves the list when it is answered.
+//! The only thing stored here is a mark per item: seen or cleared, when, and later by whom. A
+//! question is never marked; it leaves the list when it is answered.
+//!
+//! [`list`] is what is unread. [`try_done`] is what was done, read or not, with what each work
+//! said and wrote (ADR 0183): a window's Now.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,8 +29,16 @@ use ark_sdk::prelude::ark_runtime::scrub_text as scrub;
 /// How long a failure or a result stays in the list unless it is cleared or opened.
 pub const KEPT_MS: u64 = 7 * 24 * 3600 * 1000;
 
-/// Record kind of a cleared mark: id = the item's id, scope = its project.
-const CLEARED: &str = "attention_cleared";
+/// Record kind of an item's mark: id = the item's id, scope = its project. `seen: true` is one
+/// the person read; without it the item was cleared, as every mark before ADR 0183.
+const MARK: &str = "attention_cleared";
+
+/// Characters of an answer that travel with an item; opening it reads all of it.
+const SAID: usize = 500;
+/// Files named with an item.
+const FILES: usize = 40;
+/// Finished chat turns listed beside what was reported.
+const TURNS: usize = 200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,11 +84,42 @@ pub struct Item {
     /// A question's answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
+    /// What the work left, only in [`try_done`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done: Option<Done>,
+}
+
+/// What finished work left, read from its task.
+#[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
+pub struct Done {
+    /// The start of its answer, or why it did not finish.
+    pub said: String,
+    /// The files it wrote, in its agent's folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// How many more it wrote.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more_files: usize,
+    /// The agent's chat it ran in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<String>,
+    pub ran_ms: u64,
+    /// The person read it, or was in its chat.
+    pub seen: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Item {
     pub fn is_question(&self) -> bool {
         self.kind == Kind::Question
+    }
+
+    /// It waits for the person: not something they read, or watched end.
+    pub fn is_unread(&self) -> bool {
+        !self.done.as_ref().is_some_and(|d| d.seen)
     }
 
     fn tone(&self) -> Tone {
@@ -181,11 +223,7 @@ pub fn headline(kind: Kind, who: &str) -> String {
 pub fn everywhere(engine: &Engine, labels: &Labels, links: &crate::links::Links) -> Vec<Item> {
     let mut items = list(engine, labels);
     items.extend(links.items());
-    items.sort_by(|a, b| {
-        b.is_question()
-            .cmp(&a.is_question())
-            .then(b.at_ms.cmp(&a.at_ms))
-    });
+    sort(&mut items);
     items
 }
 
@@ -229,7 +267,7 @@ pub fn list(engine: &Engine, labels: &Labels) -> Vec<Item> {
 }
 
 pub fn try_list(engine: &Engine, labels: &Labels) -> anyhow::Result<Vec<Item>> {
-    try_list_at(engine, labels, now_ms())
+    try_list_at(engine, labels, now_ms(), false)
 }
 
 pub fn try_everywhere(
@@ -239,16 +277,39 @@ pub fn try_everywhere(
 ) -> anyhow::Result<Vec<Item>> {
     let mut items = try_list(engine, labels)?;
     items.extend(links.items());
+    sort(&mut items);
+    Ok(items)
+}
+
+/// What waits and what was done here: [`try_list`], what the person read and did not clear, and
+/// the turns that ended in agents' chats. Each finished one has its [`Done`].
+pub fn try_done(engine: &Engine, labels: &Labels) -> anyhow::Result<Vec<Item>> {
+    try_list_at(engine, labels, now_ms(), true)
+}
+
+/// [`try_done`] here and on the linked runtimes.
+pub fn try_done_everywhere(
+    engine: &Engine,
+    labels: &Labels,
+    links: &crate::links::Links,
+) -> anyhow::Result<Vec<Item>> {
+    let mut items = try_done(engine, labels)?;
+    items.extend(links.done());
+    sort(&mut items);
+    Ok(items)
+}
+
+/// Questions first, then the newest first.
+fn sort(items: &mut [Item]) {
     items.sort_by(|a, b| {
         b.is_question()
             .cmp(&a.is_question())
             .then(b.at_ms.cmp(&a.at_ms))
     });
-    Ok(items)
 }
 
 fn list_at(engine: &Engine, labels: &Labels, now: u64) -> Vec<Item> {
-    match try_list_at(engine, labels, now) {
+    match try_list_at(engine, labels, now, false) {
         Ok(items) => items,
         Err(error) => {
             tracing::error!(%error, "could not read pending work");
@@ -266,12 +327,14 @@ fn list_at(engine: &Engine, labels: &Labels, now: u64) -> Vec<Item> {
                 line: error.to_string(),
                 at_ms: now,
                 choices: vec![],
+                done: None,
             }]
         }
     }
 }
 
-fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec<Item>> {
+/// `all`: also what was read, and the ends of the person's own turns, with their [`Done`].
+fn try_list_at(engine: &Engine, labels: &Labels, now: u64, all: bool) -> anyhow::Result<Vec<Item>> {
     // Only tasks that can make an item are read in full: an open question, a finish in the
     // window, or a schedule's runs (its latest run decides).
     // Open colleagues and continuations too (only those): whether a request has ended
@@ -285,7 +348,8 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
                 .as_u64()
                 .is_some_and(|f| now.saturating_sub(f) <= KEPT_MS)
     })?;
-    let cleared = cleared(engine, now);
+    let marks = marks(engine, now);
+    let mut turns = 0;
     let mut names = Names::new(engine);
     let mut items = Vec::new();
 
@@ -335,16 +399,27 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         }
     }
     let mut posted = Posted::new(engine);
-    for t in tasks.iter().filter(|task| task.run.is_none()) {
+    let mut finished: Vec<_> = tasks.iter().filter(|task| task.run.is_none()).collect();
+    finished.sort_by_key(|t| std::cmp::Reverse(t.finished_ms));
+    for t in finished {
         let Some(finished) = t.finished_ms.filter(|f| now.saturating_sub(*f) <= KEPT_MS) else {
             continue;
         };
         // The end of a request the person typed that went to colleagues (ADR 0135).
         let ended = t.report_to.is_none() && t.ends_request(&tasks);
+        // The person's own turn in a chat, or a schedule's run: its chat shows it, nothing
+        // reported it.
+        let own = all
+            && t.report_to.is_none()
+            && !ended
+            && person_started(t)
+            && !t.group_turn
+            && t.handed.is_none()
+            && t.elsewhere.is_none();
         let kind = match t.state {
             TaskState::Failed if person_started(t) && t.stopped_early().is_some() => Kind::Finished,
             TaskState::Failed if person_started(t) => Kind::Failed,
-            TaskState::Done if t.report_to.is_some() || ended => Kind::Finished,
+            TaskState::Done if t.report_to.is_some() || ended || own => Kind::Finished,
             _ => continue,
         };
         if let Some(s) = &t.schedule {
@@ -373,8 +448,17 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             },
             t.id
         );
-        if cleared.contains(&id) {
-            continue;
+        let seen = match marks.get(&id) {
+            Some(Mark::Cleared) => continue,
+            Some(Mark::Seen) if !all => continue,
+            Some(Mark::Seen) => true,
+            None => own && t.state == TaskState::Done,
+        };
+        if own && t.state == TaskState::Done {
+            turns += 1;
+            if turns > TURNS {
+                continue;
+            }
         }
         let chat = if ended {
             ark_orchestrate::stored_turn_chat(&engine.store, t)
@@ -393,19 +477,38 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
                 .unwrap_or_else(|| "Your request".into()),
             None => clip(&t.objective, 80),
         };
-        let line = match kind {
-            Kind::Failed if t.reply => {
-                clip(&scrub(t.error.as_deref().unwrap_or("did not finish")), 500)
-            }
-            Kind::Failed => format!("Did not finish: {title}"),
+        let said = match kind {
+            Kind::Failed => clip(&scrub(t.error.as_deref().unwrap_or("did not finish")), SAID),
             _ if t.state == TaskState::Failed => t.stopped_early().unwrap_or_default().to_string(),
-            // The agent's own message: the notice says what it said, as the chat shows it.
-            _ if t.reply || ended => match t.result.as_deref().map(str::trim) {
-                Some(r) if !r.is_empty() => clip(&scrub(r), 500),
+            _ => match t.result.as_deref().map(str::trim) {
+                Some(r) if !r.is_empty() => clip(&scrub(r), SAID),
                 _ => ark_orchestrate::EMPTY_ANSWER.to_string(),
             },
+        };
+        let line = match kind {
+            Kind::Failed if !t.reply => format!("Did not finish: {title}"),
+            // The agent's own message: the notice says what it said, as the chat shows it.
+            _ if t.state == TaskState::Failed || t.reply || ended => said.clone(),
             _ => format!("Done: {title}"),
         };
+        let done = all.then(|| {
+            let inside = |f: &&String| {
+                std::path::Path::new(f.as_str())
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+            };
+            let mut files: Vec<String> = t.written.iter().filter(inside).cloned().collect();
+            let more_files = files.len().saturating_sub(FILES);
+            files.truncate(FILES);
+            Done {
+                said,
+                files,
+                more_files,
+                chat: ark_orchestrate::stored_turn_chat(&engine.store, t),
+                ran_ms: t.run_ms,
+                seen,
+            }
+        });
         items.push(Item {
             runtime: None,
             id,
@@ -420,13 +523,10 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             line,
             at_ms: finished,
             choices: Vec::new(),
+            done,
         });
     }
-    items.sort_by(|a, b| {
-        b.is_question()
-            .cmp(&a.is_question())
-            .then(b.at_ms.cmp(&a.at_ms))
-    });
+    sort(&mut items);
     Ok(items)
 }
 
@@ -456,6 +556,7 @@ fn question(
         place,
         at_ms,
         choices: approval_choices(request),
+        done: None,
     }
 }
 
@@ -502,42 +603,81 @@ impl<'a> Posted<'a> {
     }
 }
 
-/// Ids of cleared items. Marks older than anything they could still hide are dropped.
-fn cleared(engine: &Engine, now: u64) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    for v in engine.store.list_records(CLEARED, None).unwrap_or_default() {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Seen,
+    Cleared,
+}
+
+/// The items' marks. Those older than anything they could still hide are dropped.
+fn marks(engine: &Engine, now: u64) -> HashMap<String, Mark> {
+    let mut out = HashMap::new();
+    for v in engine.store.list_records(MARK, None).unwrap_or_default() {
         let Some(id) = v["id"].as_str() else { continue };
         let at = v["at_ms"].as_u64().unwrap_or(0);
         if now.saturating_sub(at) > 2 * KEPT_MS {
-            let _ = engine.store.delete_record(CLEARED, id);
+            let _ = engine.store.delete_record(MARK, id);
         } else {
-            ids.insert(id.to_string());
+            let seen = v["seen"].as_bool() == Some(true);
+            out.insert(
+                id.to_string(),
+                if seen { Mark::Seen } else { Mark::Cleared },
+            );
         }
     }
-    ids
+    out
 }
 
-/// Clear an item: it leaves the list in every client and after a restart. A question cannot be
-/// cleared (it is answered). The work stays where it was: its chat, Agents, the board.
-pub fn clear(engine: &Engine, item: &Item) -> anyhow::Result<()> {
-    anyhow::ensure!(!item.is_question(), "a question leaves when it is answered");
-    engine.store.put_record(
-        CLEARED,
-        &item.id,
-        &item.project,
-        // `by` names the person who cleared it once a runtime has several (ADR 0043).
-        &json!({ "id": item.id, "at_ms": now_ms(), "by": null }),
-    )?;
+fn mark(engine: &Engine, id: &str, project: &str, mark: Mark) -> anyhow::Result<()> {
+    // `by` names the person once a runtime has several (ADR 0043).
+    let mut v = json!({ "id": id, "at_ms": now_ms(), "by": null });
+    if mark == Mark::Seen {
+        v["seen"] = json!(true);
+    }
+    engine.store.put_record(MARK, id, project, &v)?;
     Ok(())
 }
 
-/// The person opened `chat`: what was posted there is seen. Returns how many items cleared.
+/// The person read an item: it no longer waits, in every client and after a restart, and stays
+/// in what was done. A question cannot be marked (it is answered).
+pub fn see(engine: &Engine, item: &Item) -> anyhow::Result<()> {
+    anyhow::ensure!(!item.is_question(), "a question leaves when it is answered");
+    // One cleared meanwhile, from another client, stays cleared.
+    if engine.store.get_record(MARK, &item.id)?.is_none() {
+        mark(engine, &item.id, &item.project, Mark::Seen)?;
+    }
+    Ok(())
+}
+
+/// Clear an item: it leaves every list. The work stays where it was: its chat, Agents, the board.
+pub fn clear(engine: &Engine, item: &Item) -> anyhow::Result<()> {
+    anyhow::ensure!(!item.is_question(), "a question leaves when it is answered");
+    mark(engine, &item.id, &item.project, Mark::Cleared)
+}
+
+/// Put back an item that was cleared, as read.
+pub fn restore(engine: &Engine, id: &str) -> anyhow::Result<()> {
+    let task = id
+        .split('/')
+        .nth(1)
+        .and_then(|task| stored_task(engine, task))
+        .filter(|_| engine.store.get_record(MARK, id).is_ok_and(|m| m.is_some()))
+        .ok_or_else(|| anyhow::anyhow!("that is no longer here"))?;
+    mark(engine, id, &task.project, Mark::Seen)
+}
+
+fn stored_task(engine: &Engine, id: &str) -> Option<TaskRecord> {
+    let v = engine.store.get_record("orch_task", id).ok().flatten()?;
+    serde_json::from_value(v).ok()
+}
+
+/// The person opened `chat`: what was posted there is seen. Returns how many items it was.
 pub fn seen_chat(engine: &Engine, chat: &str) -> usize {
     let items = list(engine, &Labels::default());
     items
         .iter()
         .filter(|i| !i.is_question() && i.chat.as_deref() == Some(chat))
-        .filter(|i| clear(engine, i).is_ok())
+        .filter(|i| see(engine, i).is_ok())
         .count()
 }
 
@@ -677,15 +817,13 @@ pub fn text(engine: &Engine, item: &Item) -> Option<String> {
     if item.task.is_none() {
         return Some(item.line.clone());
     }
-    let id = item.task.as_deref()?;
-    let t = ark_orchestrate::all_tasks(&engine.store)
-        .into_iter()
-        .find(|t| t.id == id)?;
+    let t = stored_task(engine, item.task.as_deref()?)?;
     match item.kind {
         Kind::Failed => Some(t.error.unwrap_or_else(|| "It stopped.".into())),
         Kind::Finished => t.result,
         Kind::Question => None,
     }
+    .map(|words| scrub(&words))
 }
 
 fn short(id: &str) -> &str {
@@ -712,6 +850,7 @@ mod notice_tests {
             line: "Engineer wants to: run a command".into(),
             at_ms: 1,
             choices: vec![],
+            done: None,
         };
         for (kind, title) in [
             (Kind::Question, "Engineer is waiting for you"),

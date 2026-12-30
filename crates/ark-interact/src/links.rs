@@ -389,6 +389,17 @@ impl Links {
     /// Every link's items as last read, named: their `runtime` is the link's name, their place
     /// starts with it. Never waits on the network.
     pub fn items(&self) -> Vec<Item> {
+        let mut items = self.done();
+        items.retain(Item::is_unread);
+        for item in &mut items {
+            item.done = None;
+        }
+        items
+    }
+
+    /// [`items`](Self::items) and what was read or done there. A runtime from before ADR 0183
+    /// sends only what is unread.
+    pub fn done(&self) -> Vec<Item> {
         let followed = self.followed.lock().unwrap();
         let mut names: Vec<&String> = followed.keys().collect();
         names.sort();
@@ -406,7 +417,7 @@ impl Links {
             .map(|f| Shown {
                 name: f.link.name.clone(),
                 state: *f.state.lock().unwrap(),
-                had_items: !f.items.lock().unwrap().is_empty(),
+                had_items: f.items.lock().unwrap().iter().any(Item::is_unread),
                 project_terminal: *f.project_terminal.lock().unwrap(),
                 opens: f.opens.lock().unwrap().clone(),
                 ports: *f.ports.lock().unwrap(),
@@ -468,7 +479,14 @@ impl Links {
         Ok(())
     }
 
-    /// Open an item on `runtime`: it is cleared there when it is a result or a failure, and its
+    /// Put back what was cleared on `runtime`.
+    pub async fn restore(&self, runtime: &str, id: &str) -> anyhow::Result<()> {
+        let f = self.get(runtime)?;
+        call(&f, "attention_restore", json!({ "id": id })).await?;
+        Ok(())
+    }
+
+    /// Open an item on `runtime`: it is read there when it is a result or a failure, and its
     /// text comes back (`attention_open` there).
     pub async fn open(&self, runtime: &str, id: &str) -> anyhow::Result<Value> {
         let f = self.get(runtime)?;
@@ -715,7 +733,7 @@ async fn follow(
     let (f_ref, changed_ref) = (&f, &changed);
     let read = |limit| async move {
         let (f, changed) = (f_ref, changed_ref);
-        let v = tokio::time::timeout(limit, f.client.call("attention", json!({})))
+        let v = tokio::time::timeout(limit, f.client.call("attention", json!({ "done": true })))
             .await
             .map_err(|_| TimedOut)??;
         // One by one: an item a newer runtime words differently is left out, not the list.
@@ -1362,6 +1380,38 @@ mod state_moves {
             n += 1;
         }
         assert_eq!(n, 2);
+    }
+
+    /// What was read or watched there is in [`Links::done`] only: nothing that reads what waits
+    /// (a notice, a count, a joined computer) sees it, nor what any of it said.
+    #[tokio::test]
+    async fn what_was_read_there_is_done_and_does_not_wait() {
+        let (url, _) = runtime(|text| {
+            if attention(text) {
+                assert!(text.contains(r#""done":true"#), "{text}");
+                let item = |id: &str, seen: bool| {
+                    json!({ "id": id, "kind": "finished", "project": "p", "title": id,
+                        "place": "Shop", "line": id, "at_ms": 1,
+                        "done": { "said": "private", "ran_ms": 5, "seen": seen } })
+                };
+                let old = json!({ "id": "old", "kind": "finished", "project": "p",
+                    "title": "old", "place": "Shop", "line": "old", "at_ms": 1 });
+                let items = json!([item("new", false), item("read", true), old]);
+                let body = json!({ "ok": true, "result": items }).to_string();
+                Reply::Rpc(Box::leak(body.into_boxed_str()))
+            } else if text.starts_with("GET /events") {
+                Reply::Stream { hold: true }
+            } else {
+                Reply::Rpc(OK)
+            }
+        })
+        .await;
+        let links = linked(&url);
+        assert!(becomes(&links, State::Ok).await);
+        let ids = |items: Vec<Item>| items.into_iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(ids(links.done()), ["new", "read", "old"]);
+        assert!(links.items().iter().all(|i| i.done.is_none()));
+        assert_eq!(ids(links.items()), ["new", "old"]);
     }
 
     #[tokio::test]

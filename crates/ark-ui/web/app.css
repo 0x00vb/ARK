@@ -3422,10 +3422,47 @@ button.ticket-property:disabled { cursor: default; }
 .now-ask { display: flex; align-items: flex-start; gap: 12px; padding: 6px 12px; }
 .now-ask .approval { flex: 1; min-width: 0; margin: 0; }
 .now-ask[data-away] { opacity: 0.55; }
-.now-news { display: flex; align-items: center; }
+/* Work that ended: what was asked, the start of the answer, its files. */
+.now-item { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border-radius: 12px; }
+.now-body { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.now-open { width: 100%; display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: 14px/1.45 var(--font); text-align: left; cursor: pointer; }
+.now-head { display: flex; align-items: baseline; gap: 12px; }
+.now-head .now-title { flex: 1; min-width: 0; font-weight: 500; }
+.now-item:has(> .now-body > .now-full) .now-head .now-title { white-space: normal; }
+.now-meta { flex: none; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; transition: opacity 120ms var(--ease); }
+.now-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.now-said { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--text-2); }
+.now-full { animation: none; width: 100%; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.now-full > :first-child { margin-top: 0; }
+.now-full > :last-child { margin-bottom: 0; }
+.now-files, .now-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
+.now-file { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; max-width: 240px; padding: 0 10px; border: 1px solid var(--hair); border-radius: 999px; background: var(--bg); color: var(--text); font: 13px var(--font); cursor: pointer; }
+.now-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-file .ico { flex: none; width: 14px; height: 14px; color: var(--text-2); }
+.now-file:active { scale: 0.97; }
+.now-more-files, .now-took { font-size: 12px; color: var(--text-2); }
+.now-took { margin-left: 4px; }
+.now-open:focus-visible { outline-offset: 5px; }
+.now-link { min-height: 28px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 13px var(--font); cursor: pointer; }
+.now-acts > .now-link, .now-files > * + .now-link { margin-left: 0; }
+.now-all { margin-left: 52px; }
+.now-earlier { width: 100%; }
+.now-earlier .now-item { padding-inline: 0; }
+.now-clear { position: absolute; top: 7px; right: 8px; opacity: 0; }
+.now-item[data-away] { opacity: 0.55; }
 /* Now asks on its own page: the tray over the composer does not ask the same again. */
 .app[data-view="now"] #asks { display: none; }
-.now-news[data-kind="failed"] .now-sub { color: var(--err); }
+.now-item[data-kind="failed"] .now-said { color: var(--err); }
+/* Clear takes the place of who and when while the row is pointed at or in use. */
+@media (hover: hover) {
+  .now-item:hover > .now-clear, .now-clear:focus-visible { opacity: 1; }
+  .now-item:hover > .now-body > .now-open .now-meta, .now-item:has(> .now-clear:focus-visible) > .now-body > .now-open .now-meta { opacity: 0; }
+  .now-file:hover, .now-link:hover { background: var(--hover); }
+}
+@media (hover: none) {
+  .now-clear { position: static; opacity: 1; }
+}
+@media (pointer: coarse) { .now-file, .now-link, .now-acts .btn { min-height: 44px; } }
 
 /* Notes. */
 .notes { position: relative; display: grid; grid-template-columns: 256px minmax(0, 1fr); height: 100%; }
@@ -3524,6 +3561,8 @@ button.ticket-property:disabled { cursor: default; }
   .note-back + .note-crumb { margin-left: 0; }
   .note-page { padding: 16px 20px 80px; }
   .now-col { padding: 16px 12px 64px; }
+  .now-head { flex-direction: column; gap: 2px; }
+  .now-head .now-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
 }
 @media (prefers-reduced-motion: reduce) {
   .side-row:active, .task-card:active, .now-row:active, .task-tick:active::before { scale: 1; }

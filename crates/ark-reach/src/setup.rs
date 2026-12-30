@@ -1387,10 +1387,12 @@ mod swap_tests {
     }
 
     /// Stops the script dead after its `$CUT`th change of a file, as a reboot would.
+    /// `sync` writes the whole computer's disk: many tests at once would wait on it.
     const CUT: &str = "k=0; step() { k=$((k+1)); [ $k != \"$CUT\" ] || kill -9 $$; }\n\
         mv() { command mv \"$@\"; r=$?; step; return $r; }\n\
         ln() { command ln \"$@\"; r=$?; step; return $r; }\n\
-        rm() { command rm \"$@\"; r=$?; step; return $r; }\n";
+        rm() { command rm \"$@\"; r=$?; step; return $r; }\n\
+        sync() { :; }\n";
 
     struct There {
         home: Home,

@@ -73,7 +73,8 @@ use serde_json::Value;
 pub use ark_reach;
 pub use assets::Assets;
 pub use host::{
-    Blocker, Emitter, Handler, Host, ProjectHandlerCtx, Theme, UiInfo, Welcome, WindowHandlerCtx,
+    Blocker, Closing, Emitter, Handler, Host, ProjectHandlerCtx, Theme, UiInfo, Welcome,
+    WindowHandlerCtx,
 };
 pub use serve::{Access, AccountPairing, ClientListener, ClientServer, Served};
 
@@ -445,6 +446,7 @@ impl ArkUi {
         ark_interact::logging::init(ark_interact::logging::LogTarget::File(
             ark_interact::logging::file_in(&opened.interaction.ark().settings().store_root),
         ));
+        tracing::info!(target: "ark_lifecycle", version = %env!("CARGO_PKG_VERSION"), "runtime opened");
         let assets = Arc::new(
             Assets::new(
                 title,
@@ -529,10 +531,11 @@ impl ArkUi {
         let (served, mut task) =
             serve::serve(host.clone(), assets, addr, access, entry, account_pairing).await?;
         println!("{}", served.url);
-        tokio::select! {
-            _ = stop_signal() => {}
+        let why = tokio::select! {
+            why = stop_signal() => why,
             _ = &mut task => return Ok(()),
-        }
+        };
+        host.closing(why);
         // A deploy or a machine move: work under way continues in the next process (ADR 0038).
         let grace = ark_sdk::prelude::ark_runtime::cancel::stop_grace();
         eprintln!(
@@ -651,26 +654,19 @@ impl ArkUi {
 
 /// Resolves when the process is told to stop: ctrl+c, or SIGTERM (what a deploy, a container
 /// platform or a service manager sends).
-async fn stop_signal() {
+async fn stop_signal() -> Closing {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};
-        match signal(SignalKind::terminate()) {
-            Ok(mut term) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = term.recv() => {}
-                }
-            }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            return tokio::select! {
+                _ = tokio::signal::ctrl_c() => Closing::Quit,
+                _ = term.recv() => Closing::System,
+            };
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
+    let _ = tokio::signal::ctrl_c().await;
+    Closing::Quit
 }
 
 /// A runtime other machines connect to never offers this machine's screen: someone elsewhere

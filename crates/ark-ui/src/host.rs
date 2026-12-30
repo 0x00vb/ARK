@@ -943,7 +943,20 @@ struct ProjectResourceRoute {
     anchor: Option<String>,
 }
 
+/// Why the runtime closes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    /// It restarts into an update.
+    Update,
+    /// The person quit (the window's app also gets this when the system quits it).
+    Quit,
+    /// The system asked the process to stop (SIGTERM).
+    System,
+}
+
 pub struct Host {
+    /// The closing line is written once, by whoever first knows why.
+    closed: std::sync::Once,
     /// The conversation windows show.
     current: Mutex<Arc<Conv>>,
     /// Conversations still running a turn that windows no longer show. One ends when its turn
@@ -1511,12 +1524,26 @@ impl Host {
         Ok(json!({ "text": upload.shown }))
     }
 
+    /// Say in `ark.log` that the runtime closes, and why. Only the first call writes, so
+    /// whoever knows better than [`stop`](Self::stop) calls it before.
+    pub fn closing(&self, why: Closing) {
+        let reason = match why {
+            Closing::Update => "update",
+            Closing::Quit => "quit",
+            Closing::System => "system",
+        };
+        self.closed.call_once(|| {
+            tracing::info!(target: "ark_lifecycle", version = %env!("CARGO_PKG_VERSION"), %reason, "runtime closed");
+        });
+    }
+
     /// The process is about to exit (SIGTERM, a deploy, the app quitting). Every run stops at its
     /// next safe point (`Engine::stop_soon`): a change under way finishes, nothing new starts.
     /// An agent's task is saved to continue in the next process; a chat's turn ends as
     /// cancelled. Waits up to `grace`; false when some run did not stop in time (its change, if
     /// any, then shows as cut short after the restart).
     pub async fn stop(&self, grace: std::time::Duration) -> bool {
+        self.closing(Closing::Quit);
         self.engine.stop_soon();
         let settled = async {
             self.engine.runs_ended().await;
@@ -1575,6 +1602,7 @@ impl Host {
         crate::upload::sweep(ix.ark().shared_engine().store.root());
         let resource_subscribers = Arc::new(ResourceSubscribers::default());
         let host = Arc::new(Host {
+            closed: std::sync::Once::new(),
             orch: Mutex::new(None),
             orchs: ix.orchestrators(),
             terminals: crate::terminal::Terminals::new(resource_subscribers.clone()),

@@ -320,7 +320,10 @@ async fn watch(app: AppHandle) {
         name_the_wait(ready_for, &blocker);
         if decide(auto(), ready, quiet_since, now) == Step::Restart {
             let restarter = app.clone();
-            if let Err(blocker) = host.restart_when_quiet(move || restarter.restart()) {
+            if let Err(blocker) = host.restart_when_quiet(|| {
+                host.closing(crate::Closing::Update);
+                restarter.restart()
+            }) {
                 tracing::debug!(?blocker, "the update restart waits");
                 quiet_since = None;
             }

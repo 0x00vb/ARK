@@ -761,6 +761,7 @@ async fn ark_update_restart(
             return Err("no native update is ready".into());
         }
         let app = webview.app_handle().clone();
+        _state.0.closing(crate::Closing::Update);
         let settled = _state
             .0
             .stop(ark_sdk::prelude::ark_runtime::cancel::stop_grace())

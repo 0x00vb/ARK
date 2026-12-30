@@ -2,8 +2,8 @@
 //!
 //! The runtime logs model calls, retries, provider errors, stalls, failed tool calls and one
 //! summary line per turn, as fields (counts, names, durations), never prompts, answers, tool
-//! inputs or outputs. `ARK_LOG` sets the level and filter (`warn` by default; `info` adds the
-//! per-turn summary; `debug` adds every model call). Logs go to a file in the store for the
+//! inputs or outputs. `ARK_LOG` sets the level and filter (by default `warn`, and the runtime's
+//! opened and closed lines; `info` adds the per-turn summary; `debug` adds every model call). Logs go to a file in the store for the
 //! interactive shell and the workspace, and to stderr for a headless run.
 
 use std::io::Write;
@@ -25,7 +25,8 @@ pub const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 /// the application, or an earlier call), which is not an error.
 pub fn init(target: LogTarget) -> bool {
     use tracing_subscriber::EnvFilter;
-    let filter = EnvFilter::try_from_env("ARK_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
+    let filter = EnvFilter::try_from_env("ARK_LOG")
+        .unwrap_or_else(|_| EnvFilter::new("warn,ark_lifecycle=info"));
     let builder = tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_target(true);

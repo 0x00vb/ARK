@@ -69,7 +69,9 @@ use ark_interact::{
 };
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld};
+use ark_sdk::prelude::ark_runtime::per_agent::{
+    serving, serving_peer, started_by_owner, SignInHeld, SIGN_IN_GRANT,
+};
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
 };
@@ -8054,10 +8056,14 @@ impl Host {
         let host = self.clone();
         let peer = serving_peer();
         tokio::spawn(async move {
-            let turn = tokio::spawn(serving(
-                peer,
-                host.clone()
-                    .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
+            // A turn that no other computer asked for is the owner's: it may use a lent sign-in.
+            let turn = tokio::spawn(started_by_owner(
+                !peer,
+                serving(
+                    peer,
+                    host.clone()
+                        .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
+                ),
             ));
             if let Err(e) = turn.await {
                 host.turn_crashed(&conv, &ctl, &state, &e.to_string()).await;

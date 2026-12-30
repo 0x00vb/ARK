@@ -15,6 +15,7 @@ use ark_interact::App;
 use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
 use ark_sdk::prelude::ark_model::lent::{self, code, Call, Event};
 use ark_sdk::prelude::ark_model::{Message, MockProvider};
+use ark_sdk::prelude::ark_runtime::per_agent::serving;
 use ark_sdk::prelude::*;
 use ark_ui::access::Tokens;
 use ark_ui::computers::ComputerSetup;
@@ -957,4 +958,156 @@ async fn lending_stops_after_the_daily_cap() {
         )
         .unwrap();
     assert_eq!(lent_today(&mac).await, 0);
+}
+
+// Two people on one shared ARK (slice 0 of one AI sign-in): a lent sign-in answers only what
+// this ARK knows its owner started. Another computer, a schedule or an unknown caller is not.
+
+const NOT_YOURS: &str = "cannot tell that you are";
+
+/// An operation on the hub's own project, as its owner's window makes it.
+async fn owner_op(hub: &Hub, operation: &str, input: Value) -> Value {
+    let location = hub.host.call("summary", json!({})).await.unwrap()["location"].clone();
+    hub.host
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "project", "id": "" },
+                "operation": { "kind": operation, "input": input },
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{operation}: {e}"))
+}
+
+async fn cloud_agent(hub: &Hub) {
+    owner_op(
+        hub,
+        "spawn_agent",
+        json!({ "spec": { "name": "cloud", "title": "Cloud" } }),
+    )
+    .await;
+}
+
+/// The record of `task` on the hub, once it has ended or said it was refused (it may try again).
+async fn ended(hub: &Hub, task: &Value) -> String {
+    let mut last = String::new();
+    let over = until(30, async || {
+        last = owner_op(hub, "task", json!({ "task": task }))
+            .await
+            .to_string();
+        last.contains(NOT_YOURS)
+            || last.contains(r#""state":"done""#)
+            || last.contains(r#""state":"failed""#)
+    })
+    .await;
+    assert!(over, "the task ends: {last}");
+    last
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_teammate_is_offered_nothing_lent_and_its_request_is_refused() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("teammate", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+    let teammate = mac(&hub, "teammate").await;
+    teammate
+        .host
+        .call("lend_sign_ins", json!({ "on": false }))
+        .await
+        .unwrap();
+
+    let lent = |models: Value| {
+        models
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["provider"] == "lent")
+    };
+    let mine = hub.host.call("models", json!({})).await.unwrap();
+    assert!(lent(mine), "the owner is offered the lent sign-in");
+    let theirs = serving(true, hub.host.call("models", json!({})))
+        .await
+        .unwrap();
+    assert!(!lent(theirs), "another computer is offered nothing lent");
+
+    let mut row = Value::Null;
+    let listed = until(40, async || {
+        let rows = teammate
+            .host
+            .call("agents", json!({ "all": true }))
+            .await
+            .unwrap();
+        row = rows
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["name"] == "cloud"))
+            .cloned()
+            .unwrap_or_default();
+        !row.is_null()
+    })
+    .await;
+    assert!(listed, "the teammate sees the cloud agent");
+    let sent = teammate
+        .host
+        .links()
+        .chat(
+            "127.0.0.1",
+            "chat_resource",
+            json!({
+                "session": row["location"]["session"],
+                "ref": { "location": row["location"], "kind": "project", "id": "" },
+                "operation": { "kind": "submit_task", "input": {
+                    "agent": "cloud", "request_id": "hi", "task": { "objective": "hi" },
+                } },
+            }),
+        )
+        .await
+        .unwrap();
+    let record = ended(&hub, &sent["task"]).await;
+    assert!(record.contains(NOT_YOURS), "{record}");
+    assert_eq!(fake.starts(), 0, "the owner's CLI never ran");
+    assert_eq!(lent_today(&owner).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn scheduled_and_unknown_work_is_refused_and_the_owners_chat_works() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("starters", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+
+    // Nobody said who this is for.
+    let unknown = ark_sdk::prelude::ark_model::build("lent", Some("claude:sonnet".into())).unwrap();
+    let refused = unknown
+        .complete("", &[Message::user("hi")], &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(NOT_YOURS), "{refused}");
+
+    let set = owner_op(
+        &hub,
+        "schedule_set",
+        json!({ "agent": "cloud", "objective": "report", "when": { "every_minutes": 60 } }),
+    )
+    .await;
+    let run = owner_op(&hub, "schedule_run", json!({ "schedule": set["id"] })).await;
+    let record = ended(&hub, &run["task"]).await;
+    assert!(record.contains(NOT_YOURS), "{record}");
+    assert_eq!(fake.starts(), 0, "no CLI ran for either");
+
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    let sent = owner_op(
+        &hub,
+        "submit_task",
+        json!({ "agent": "cloud", "request_id": "mine", "task": { "objective": "hi" } }),
+    )
+    .await;
+    let record = ended(&hub, &sent["task"]).await;
+    assert!(record.contains(r#""state":"done""#), "{record}");
+    assert!(lent_today(&owner).await >= 2);
 }

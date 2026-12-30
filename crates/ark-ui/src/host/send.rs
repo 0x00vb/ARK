@@ -307,7 +307,8 @@ impl Host {
         }
         let m = Message::of_item(&item);
         let text = m.text.clone();
-        let peer = item["peer"] == json!(true);
+        // A waiting message that does not say who sent it is another computer's.
+        let peer = item["peer"] != json!(false);
         let started = serving(peer, self.start_message(conv.clone(), m)).await;
         if let Err(error) = &started {
             // The app is closing to restart: the message stays queued and starts after the

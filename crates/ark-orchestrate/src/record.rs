@@ -784,6 +784,31 @@ impl TaskRecord {
         self.is_chat_turn() && self.person && !self.group_turn
     }
 
+    /// Whether the owner of this ARK started this work here: their own chat turn, or what
+    /// continues it. Another computer's, a schedule's, an agent's and work whose start is not
+    /// found are not. `task` looks up an earlier task by id.
+    pub(crate) fn started_by_owner<'a>(
+        &'a self,
+        task: impl Fn(&str) -> Option<&'a TaskRecord>,
+    ) -> bool {
+        let mut at = self;
+        // A turn is continued a few times at most; a longer chain is not followed.
+        for _ in 0..32 {
+            if at.from_computer || at.handed.is_some() || !at.outside.is_empty() {
+                return false;
+            }
+            match &at.continues {
+                None => return at.own_chat_turn(),
+                Some(before) if at.origin == Origin::External => match task(before) {
+                    Some(before) => at = before,
+                    None => return false,
+                },
+                Some(_) => return false,
+            }
+        }
+        false
+    }
+
     /// A chat turn that an agent on another computer handed on (ADR 0140): not the person's
     /// own, and run in the stricter of the sending turn's mode and its chat's.
     pub(crate) fn handed_turn(&self) -> bool {
@@ -1300,6 +1325,38 @@ pub(crate) mod tests {
             let mut t = own.clone();
             change(&mut t);
             assert!(!t.own_chat_turn(), "{what}");
+        }
+    }
+
+    #[test]
+    fn only_what_the_owner_started_here_is_the_owners() {
+        let own = person_turn();
+        fn none<'a>(_: &str) -> Option<&'a TaskRecord> {
+            None
+        }
+        assert!(own.started_by_owner(none));
+        let mut next = own.clone();
+        next.person = false;
+        next.continues = Some("t-1".into());
+        assert!(next.started_by_owner(|_| Some(&own)));
+        assert!(!next.started_by_owner(none), "its start is unknown");
+        type Change = fn(&mut TaskRecord);
+        let cases: [(&str, Change); 4] = [
+            ("another computer", |t| t.from_computer = true),
+            ("schedule", |t| t.schedule = Some("s".into())),
+            ("agent", |t| {
+                t.origin = Origin::Agent {
+                    agent: "a".into(),
+                    task: "t-0".into(),
+                }
+            }),
+            ("unknown", |t| t.person = false),
+        ];
+        for (what, change) in cases {
+            let mut t = own.clone();
+            change(&mut t);
+            assert!(!t.started_by_owner(none), "{what}");
+            assert!(!next.started_by_owner(|_| Some(&t)), "continues {what}");
         }
     }
 

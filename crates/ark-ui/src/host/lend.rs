@@ -16,6 +16,7 @@
 //! | A switch (`lend_sign_ins`, on by default) | The person's call |
 //! | The runtime runs every tool; the computer runs none | The CLI has its tools off and an empty folder |
 
+use ark_interact::ark_sdk::prelude::ark_runtime::per_agent;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
@@ -510,6 +511,9 @@ impl HubLender {
 #[async_trait]
 impl Lender for HubLender {
     async fn offers(&self) -> Vec<Offer> {
+        if !per_agent::offered_lent() {
+            return Vec::new();
+        }
         let names = self.answering();
         let listed =
             futures::future::join_all(names.iter().map(|n| self.offers_of(n, false))).await;
@@ -533,6 +537,17 @@ impl Lender for HubLender {
         call: &Call,
         on_text: TextSink<'_>,
     ) -> Result<Completion, ProviderError> {
+        // Asked again here, at the call: a model named by hand passes no list.
+        if !per_agent::may_borrow() {
+            return Err(ProviderError::Away {
+                words: format!(
+                    "ARK cannot tell that you are the person who lends {}, so it was not used. \
+                     Choose another AI.",
+                    lent::person_name(&call.provider)
+                ),
+                choose: true,
+            });
+        }
         let mut tried: Vec<String> = Vec::new();
         let mut last: Option<Failed> = None;
         for attempt in 0..2 {

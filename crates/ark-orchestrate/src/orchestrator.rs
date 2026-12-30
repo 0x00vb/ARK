@@ -4053,6 +4053,13 @@ impl Inner {
         Ok(id)
     }
 
+    /// Whether the owner started `id` here ([`TaskRecord::started_by_owner`]).
+    fn owners_work(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        let task = |id: &str| st.tasks.get(id).map(|t| &t.record);
+        task(id).is_some_and(|t| t.started_by_owner(task))
+    }
+
     fn start(&self, id: &str) -> Result<(), OrchError> {
         let _admitted = crate::admission().enter().ok_or(OrchError::Restarting)?;
         let lease = {
@@ -4085,7 +4092,10 @@ impl Inner {
             let f = match me.restore_work_result(&id) {
                 Ok(Some(result)) => result,
                 Ok(None) => match me.check_work_recovery(&id) {
-                    Ok(()) => me.drive(&id).await,
+                    Ok(()) => {
+                        let own = me.owners_work(&id);
+                        ark_runtime::per_agent::started_by_owner(own, me.drive(&id)).await
+                    }
                     Err(error) => Final::failed(error.to_string()),
                 },
                 Err(error) => Final::failed(format!("could not read the retained result: {error}")),
@@ -7838,6 +7848,11 @@ impl Inner {
                 .running
                 .iter()
                 .filter_map(|id| st.tasks.get(id))
+                // Another computer's words never join a running turn on a lent sign-in: they
+                // wait for a turn of their own.
+                .filter(|t| {
+                    !(ark_runtime::per_agent::serving_peer() && t.record.model.starts_with("lent"))
+                })
                 .filter_map(|t| {
                     let own = threads::own_thread(&t.record, session.as_deref());
                     t.steering.as_ref().map(|s| (own, s))

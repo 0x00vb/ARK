@@ -347,6 +347,8 @@ impl Inner {
                     };
                     task.apply(TaskEvent::Retry)
                         .map_err(|refused| OrchError::NotAllowed(refused.to_string()))?;
+                    // Run again from another computer, it is that computer's work.
+                    task.from_computer |= ark_runtime::per_agent::serving_peer();
                     task.error = None;
                     task.finished_ms = None;
                     task.started_ms = None;

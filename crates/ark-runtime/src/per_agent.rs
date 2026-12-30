@@ -76,6 +76,7 @@ pub enum SignInHeld {
 
 tokio::task_local! {
     static PEER: bool;
+    static OWNERS: bool;
 }
 
 /// Run `call` as one another computer's hub or team made (`peer`), not the person's own client:
@@ -87,6 +88,23 @@ pub async fn serving<F: std::future::Future>(peer: bool, call: F) -> F::Output {
 /// Whether the running call is another computer's ([`serving`]).
 pub fn serving_peer() -> bool {
     PEER.try_with(|peer| *peer).unwrap_or(false)
+}
+
+/// Run `call` as work the owner of this ARK started (`own`), or work they did not: only the
+/// first may use a sign-in another computer lends. The mark does not cross a `tokio::spawn`.
+pub async fn started_by_owner<F: std::future::Future>(own: bool, call: F) -> F::Output {
+    OWNERS.scope(own, call).await
+}
+
+/// Whether the running work may use a lent sign-in. Unknown is no.
+pub fn may_borrow() -> bool {
+    !serving_peer() && OWNERS.try_with(|own| *own).unwrap_or(false)
+}
+
+/// Whether lent models are listed for the running call: never to another computer, nor to work
+/// that could not use one. A list asked for outside any turn is the owner's window or phone.
+pub fn offered_lent() -> bool {
+    !serving_peer() && OWNERS.try_with(|own| *own).unwrap_or(true)
 }
 
 /// Who a turn's tools act for.

@@ -80,6 +80,7 @@
 
 ### Fixed
 
+- On a shared ARK, only the chats its owner starts there (its own window or paired phone) use the AI sign-in a joined computer lends. Messages from any joined computer, even your own second one, group chats, schedules and agents' tasks no longer use it.
 - A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. For a send, the other computer needs this version too. A bring back that stopped halfway no longer asks about the files it had already brought.
 - A file the other computer cannot take (a folder or a link is in the way) is named, not counted as sent, and no longer stops the terminal there from opening. Equal copies ask nothing.
 - Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).

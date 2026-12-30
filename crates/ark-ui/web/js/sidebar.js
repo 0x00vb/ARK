@@ -113,12 +113,12 @@ const ASK_AGAIN = 60_000;
 const URGENCY = { asking: 0, working: 1, new: 2 };
 const SAID = { asking: "needs you", working: "working", new: "new" };
 const liveChats = (entry) => (Array.isArray(entry.live) ? entry.live : []).map((chat) => ({ ...chat, mark: chat.asking ? "asking" : "working" }));
-/// "3 parts, 1 done", while a part of the chat works or asks; else nothing.
+/// "1 of 3" to see and "3 parts, 1 done" to hear, while a part of the chat works or asks.
 function partsSaid(parts) {
-  if (!parts?.some((part) => part.state === "working" || part.state === "needs_you")) return "";
+  if (!parts?.some((part) => part.state === "working" || part.state === "needs_you")) return null;
   const count = (state) => parts.filter((part) => part.state === state).length;
-  const ended = ["failed", "stopped"].filter(count).map((state) => `, ${count(state)} ${state}`);
-  return `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended.join("")}`;
+  const ended = ["failed", "stopped"].filter(count).map((state) => `, ${count(state)} ${state}`).join("");
+  return { short: `${count("done")} of ${parts.length}${ended}`, full: `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended}` };
 }
 const usedAt = (chat) => (chat.updated_at ? Date.parse(chat.updated_at) : Infinity);
 /// A group and an agent program have one chat, which their own row opens.
@@ -560,14 +560,14 @@ export class Sidebar {
     return readPins(this.nav.runtime());
   }
 
-  /// ARK, pins in pin order, then latest activity. Kept between reorders: an agent that
-  /// appears meanwhile goes last.
+  /// ARK, pins in pin order, who needs the person, then latest activity. Kept between reorders:
+  /// nobody moves for beginning to ask, and an agent that appears meanwhile goes last.
   arrange(entries) {
     const byKey = new Map(entries.map((entry) => [entry.key, entry]));
     const pinned = this.pins().map(([project, name]) => agentKey(project, name)).filter((key) => byKey.has(key));
     if (!this.order) {
       const rest = entries.filter((entry) => !entry.ark && !pinned.includes(entry.key))
-        .sort((a, b) => (b.updated_ms || 0) - (a.updated_ms || 0) || a.label.localeCompare(b.label));
+        .sort((a, b) => (URGENCY[this.mark(b)] === URGENCY.asking) - (URGENCY[this.mark(a)] === URGENCY.asking) || (b.updated_ms || 0) - (a.updated_ms || 0) || a.label.localeCompare(b.label));
       this.order = [...(byKey.has(ARK) ? [ARK] : []), ...pinned, ...rest.map((entry) => entry.key)];
     } else {
       this.order = this.order.filter((key) => byKey.has(key));
@@ -618,7 +618,7 @@ export class Sidebar {
       const byId = new Map(all.map((chat) => [chat.id, chat]));
       const before = this.shown.get(entry.key) || [];
       if (chats.map((chat) => chat.id).join() !== before.map((row) => row.chat.id).join()) this.stale = true;
-      chats = before.map((row) => byId.get(row.chat.id) || { ...row.chat, mark: null, progress: "" });
+      chats = before.map((row) => byId.get(row.chat.id) || { ...row.chat, mark: null, progress: null });
     }
     const rows = chats.map((chat) => ({ key: `live:${entry.key}:${chat.id}`, agent: entry, chat, label: chat.title || "Chat", underTile }));
     this.shown.set(entry.key, rows);
@@ -773,17 +773,21 @@ export class Sidebar {
     const where = home ? (home.place ? [home.name, this.projects().find((p) => p.id === home.id)?.detail].filter(Boolean).join(" · ") : entry.project_name) : null;
     const when = kind === "row" && entry.updated_ms ? ago(entry.updated_ms) : null;
     // A waiting chat shown under the row already says it: the line keeps the last message.
-    const said = mark === "asking" && (this.shown.get(entry.key) || []).some((row) => row.chat.mark === "asking");
-    const sub0 = entry.twin ? where : kind === "row" ? (!said && stateLine(entry, mark)) || entry.preview : null;
+    const under = this.shown.get(entry.key) || [];
+    const said = mark === "asking" && under.some((row) => row.chat.mark === "asking");
+    // A row whose every working chat is listed right under it leaves the saying to them.
+    const listed = kind === "row" && mark === "working" && entry.live?.length > 0 && entry.live.every((chat) => under.some((row) => row.chat.id === chat.id));
+    const ring = listed ? null : mark;
+    const sub0 = entry.twin ? where : kind === "row" ? (!said && !listed && stateLine(entry, mark)) || entry.preview : null;
     const sub = given && sub0 ? cap(sub0, 120) : sub0;
-    const signature = JSON.stringify([kind, label, sub, mark, when, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
+    const signature = JSON.stringify([kind, label, sub, mark, ring, when, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
     button.dataset.name = label.toLocaleLowerCase();
     if (button.dataset.signature !== signature) {
       button.dataset.signature = signature;
       button.replaceChildren(
         h("span.agent-face-box", this.face(entry, FACE[kind]),
-          mark ? h("span.agent-mark", { "data-mark": mark }, mark === "asking" ? icon("alert") : null) : null),
+          ring ? h("span.agent-mark", { "data-mark": ring }, mark === "asking" ? icon("alert") : null) : null),
         h("span.agent-text", h("span.agent-name", label), when ? h("span.agent-when", when) : null,
           sub ? h("span.agent-sub", { "data-ask": mark === "asking" && !said && !entry.twin ? "" : null }, sub) : null));
     }
@@ -871,10 +875,10 @@ export class Sidebar {
           entry.underTile ? h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look)) : null,
           h("span.agent-live-model", (spec && registry.modelPicker?.mark?.(spec)) || null)),
         h("span.agent-live-title", entry.label),
-        ...(entry.chat.progress ? [h("span.agent-live-parts", entry.chat.progress)] : []),
+        ...(entry.chat.progress ? [h("span.agent-live-parts", entry.chat.progress.short)] : []),
         h("span.agent-live-state", { "data-state": mark || null, "aria-hidden": "true" }, mark === "asking" ? icon("alert") : null));
     }
-    const words = [entry.label, entry.chat.progress, entry.agent.label, SAID[mark]];
+    const words = [entry.label, entry.chat.progress?.full, entry.agent.label, SAID[mark]];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = `${entry.label}\n${entry.agent.label}`;
     button.setAttribute("aria-disabled", String(!this.online));

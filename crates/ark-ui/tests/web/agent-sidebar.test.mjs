@@ -34,7 +34,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false, signedOut = false, failPlaced = null } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false, signedOut = false, failPlaced = null, attention = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
@@ -63,7 +63,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(4 * HOUR), project: "b", project_name: "Writing" },
   ];
   let releaseAgents = null;
-  const control = { holdConversations: null, failConversations: false, agentsCalls: 0, scheduleCalls: [], made: 0, holdSave: null, refuseSave: null, failPlaced, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
+  const control = { attention, holdConversations: null, failConversations: false, agentsCalls: 0, scheduleCalls: [], made: 0, holdSave: null, refuseSave: null, failPlaced, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
   control.release = () => { control.holdAgents = null; releaseAgents?.(); };
   const switchTo = (project, session) => {
     const p = projects.find((entry) => entry.id === project);
@@ -2533,20 +2533,50 @@ test("an agent row lists its chats at work under it, waiting first, and a click 
   await page.locator('#agents .agent-item[data-agent="e/Planner"] .agent-live-row').first().click();
   await page.waitForFunction(() => window.opened.at(-1)?.name === "Planner");
   assert.equal(await page.evaluate(() => window.opened.at(-1).conversation), undefined);
-  assert.equal(await page.locator('#agents .agent-item[data-key="e/Planner"] .agent-sub').textContent(), "2 working");
-}, { agents: liveRows() }));
+  assert.equal(await page.locator('#agents .agent-item[data-key="e/Planner"] .agent-sub').textContent(), "Latest with Planner", "the listed chats say it");
+  assert.equal(await page.locator('#agents .agent-item[data-key="e/Planner"] .agent-mark').count(), 0);
+}, { agents: liveRows(), pins: [["f", "Archivist"]] }));
 
-test("one chat at work shows under its agent, and the agent's line says Working", () => fixture(async (page) => {
+test("one chat at work shows under its agent, which does not say it again; work in no listed chat keeps the ring", () => fixture(async (page) => {
   const scout = page.locator('#agents .agent-item[data-key="d/Scout"]');
   const chats = page.locator('#agents .agent-item[data-agent="d/Scout"] .agent-live-row');
   await chats.first().waitFor();
   assert.equal(await chats.count(), 1);
-  assert.equal(await scout.locator(".agent-sub").textContent(), "Working");
+  assert.equal(await scout.locator(".agent-sub").textContent(), "Latest with Scout");
+  assert.equal(await scout.locator(".agent-mark").count(), 0);
+  assert.equal(await page.locator('#agents .agent-item[data-key="c/Editor"] .agent-mark[data-mark="working"]').count(), 1, "work in no listed chat");
   assert.equal(await page.locator('#agents .agent-item[data-key="c/Editor"] .agent-sub').textContent(), "Latest with Editor", "no listed chat: the last answer");
   assert.equal(await page.locator("#agents .agent-live-row[data-mark]").count(), 5, "Builder's two, Planner's two and Scout's one");
-}, { agents: liveRows() }));
+}, { agents: liveRows(), pins: [["f", "Archivist"]] }));
+
+test("a tile keeps its ring: its chats are listed further down", () => fixture(async (page) => {
+  await page.locator('#agents .agent-item[data-agent="d/Scout"] .agent-live-row').waitFor();
+  assert.equal(await page.locator('#agents .agent-item[data-key="d/Scout"][data-kind="tile"] .agent-mark[data-mark="working"]').count(), 1);
+}, { agents: liveRows(), pins: [["d", "Scout"]] }));
+
+const oneAsks = agentRows(6, { projects: ["a"], twin: false });
+oneAsks.find((row) => row.name === "Archivist").asking = true;
+test("who needs the person comes after ARK and the pins; one who begins to ask does not move the list", () => fixture(async (page, { emit }) => {
+  const order = async () => (await keys(page)).map(([, key]) => key);
+  await page.locator('#agents .agent-item[data-key="a/Archivist"]').waitFor();
+  const before = await order();
+  assert.deepEqual(before.slice(0, 3), ["ark", "a/Editor", "a/Archivist"]);
+  oneAsks.find((row) => row.name === "Planner").asking = true;
+  await emit({ kind: "attention", linked: true });
+  await page.locator('#agents .agent-item[data-key="a/Planner"] .agent-mark[data-mark="asking"]').waitFor();
+  assert.deepEqual(await order(), before);
+}, { agents: oneAsks, pins: [["a", "Editor"]] }));
 
 const manyChats = () => ({ "b:Writer": [["Garden plan", 2], ["Letter", 1], ["Invoice", 2.5], ["Too old", 4], ["Old but new to me", 30]].map(([title, hours], i) => ({ id: `w-${i}`, title, updated_at: iso(hours * HOUR), turns: 2, running: null, asking: false, default: i === 1, model: i ? undefined : "codex:gpt" })) });
+const quiet = agentRows(4);
+quiet.find((row) => row.name === "Writer").updated_ms = Date.parse(iso(30 * HOUR));
+const endedAway = { items: [{ id: "n-1", kind: "done", project: "b", agent: "Writer", chat: "w-4", title: "Old but new to me", at_ms: Date.now(), done: {} }], notes: [], away: [] };
+for (const after of [0, 1500]) {
+  test(`a chat that ended while the page was closed is marked new, the bell's list answering after ${after} ms`, () => fixture(async (page) => {
+    await page.locator('#agents .agent-item[data-agent="b/Writer"] .agent-live-row[data-mark="new"]').waitFor();
+  }, { agents: quiet, conversations: manyChats(), attention: new Promise((answer) => setTimeout(answer, after, endedAway)) }));
+}
+
 const chatsOf = (page, key) => page.locator(`#agents .agent-item[data-agent="${key}"]:not([data-leaving]) .agent-live-row`);
 
 test("an agent's chats show while they matter, at most three, the newest first, each with its model and state", () => fixture(async (page, { control, emit }) => {
@@ -2668,7 +2698,7 @@ for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 760]]) 
     assert.ok(Math.abs(title.x - name.x) <= 2, `the title lines up under the agent's name: ${title.x} ${name.x}`);
     assert.ok(box.height >= 28, "a row is a target of 28 px at least");
     await shot(page, `live-rows-${theme}-${width}`);
-  }, { agents: liveRows(), theme, width }));
+  }, { agents: liveRows(), theme, width, pins: [["f", "Archivist"]] }));
 }
 
 // An agent's own parts (board/evidence/parallel-chats-20261230): no rows, counted on their chat's.
@@ -2694,9 +2724,16 @@ test("parts have no row of their own; their chat's row counts them while one wor
   const chats = chatsOf(page, "b/Writer");
   await chats.nth(2).waitFor();
   assert.deepEqual(await rowTitles(page), ["Letter", "Garden plan", "Invoice"]);
-  assert.deepEqual(await chats.locator(".agent-live-parts").allTextContents(), ["3 parts, 1 done"], "the chat whose parts all ended says nothing");
+  assert.deepEqual(await chats.locator(".agent-live-parts").allTextContents(), ["1 of 3"], "the chat whose parts all ended says nothing");
   assert.equal(await chats.nth(0).getAttribute("aria-label"), "Letter, 3 parts, 1 done, Writer, working");
 }, splitWork(["done", "working", "working"])));
+
+test("a part that failed is counted in the short words and in the heard ones", () => fixture(async (page) => {
+  const chats = chatsOf(page, "b/Writer");
+  await chats.nth(2).waitFor();
+  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "1 of 3, 1 failed");
+  assert.equal(await chats.nth(0).getAttribute("aria-label"), "Letter, 3 parts, 1 done, 1 failed, Writer, working");
+}, splitWork(["done", "failed", "working"])));
 
 test("a chat whose parts all ended says nothing about them", () => fixture(async (page) => {
   await chatsOf(page, "b/Writer").nth(2).waitFor();
@@ -2717,7 +2754,7 @@ test("a part that asks puts the needs-you mark on its chat's row", () => fixture
   await chats.nth(2).waitFor();
   assert.deepEqual(await rowTitles(page), ["Letter", "Garden plan", "Invoice"]);
   assert.equal(await chats.nth(0).getAttribute("data-mark"), "asking");
-  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "3 parts, 1 done");
+  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "1 of 3");
 }, splitWork(["done", "needs_you", "working"], true)));
 
 for (const theme of ["light", "dark"]) {

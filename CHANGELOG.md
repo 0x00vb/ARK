@@ -10,6 +10,7 @@
 
 ### Added
 
+- The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4" and counts what failed or stopped. An agent whose working chats are listed under it no longer repeats "Working".
 - An agent can split a task over new chats of its own and join the results: up to 4 parts at once. They do no more than the chat they came from, and spend from its limit (ADR 0186).
 - A split task shows in its chat: one line per part that opens it, and "3 parts, 1 done" on the chat's row in the sidebar. The parts add no rows of their own.
 - The client API (protocol 1.14) lists what each agent did, `GET /client/v1/done` (capability `attention.done`), so a phone app can show it as Desktop does.

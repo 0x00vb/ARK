@@ -41,7 +41,9 @@ async function chooseFrom(control, words) {
 // A picture of the page for a person to check, when `ARK_UI_SHOTS` names a folder.
 async function shot(page, name) {
   const dir = process.env.ARK_UI_SHOTS;
-  if (dir) await page.screenshot({ path: `${dir}/${name}.png` });
+  if (!dir) return;
+  await page.waitForTimeout(500); // What was moving has arrived.
+  await page.screenshot({ path: `${dir}/${name}.png` });
 }
 
 async function finished(page, send) {
@@ -2864,6 +2866,31 @@ async function windows(page) {
   await page.locator(".palette-input").waitFor();
 }
 scenarios.windows = windows;
+
+// A ticket given to an agent, followed from Now while it runs and after it ends.
+async function nowTicket(page) {
+  await page.evaluate(async () => {
+    const { ark } = window;
+    ark.view({ id: "agents", title: "Agents", nav: false, agentConversation: true, render() {} });
+    await ark.call("spawn_agent", { spec: { name: "writer", title: "Writer", role: "keeps the site" } });
+    const { id } = await ark.call("board_add", { title: "Put the new prices on the site" });
+    await ark.call("board_give", { item: id, agent: "writer" });
+    ark.openView("now");
+  });
+  const row = page.getByRole("region", { name: "Working" }).locator(".now-row", { hasText: "Put the new prices" });
+  await row.click();
+  const panel = page.locator("#pane .task-panel");
+  await panel.getByText("Reading the price list, then I update the page.").waitFor();
+  assert.equal(await panel.locator(".task-panel-title").inputValue(), "Put the new prices on the site");
+  const ticket = async () => (await page.evaluate(() => window.ark.call("board"))).items.find((w) => w.title === "Put the new prices on the site");
+  assert.deepEqual([(await ticket()).state, (await ticket()).owner], ["doing", "writer"], "at work on the board too");
+  await shot(page, "now-ticket-working");
+  await page.getByRole("region", { name: "Today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
+  assert.equal((await ticket()).state, "done");
+  await panel.getByText("Reading the price list, then I update the page.").waitFor();
+  await shot(page, "now-ticket-done");
+}
+scenarios["now-ticket"] = nowTicket;
 
 const NARRATION = "Reading the notes slowly, one line at a time, so that a window can reload in between. ".repeat(3).trim();
 

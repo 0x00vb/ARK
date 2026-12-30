@@ -1651,6 +1651,27 @@ async fn the_board_is_worked_by_the_person_and_the_agents() {
     .await;
 }
 
+/// An agent at work is a row of Now and a ticket on the board; the row opens that ticket, where
+/// the agent says what it does.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_at_work_is_followed_from_now_on_its_ticket() {
+    let words = "The new prices are on the page. ".repeat(8);
+    drive_app(
+        "now-ticket",
+        vec![
+            call(
+                "board.update",
+                json!({ "comment": "Reading the price list, then I update the page." }),
+            ),
+            say(&words, false),
+            say(&words, false),
+        ],
+        Duration::from_millis(250),
+        true,
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_keeps_working_in_the_background_while_another_runs() {
     let save = Completion {

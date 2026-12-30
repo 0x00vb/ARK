@@ -13,7 +13,7 @@ before(async () => { browser = await webkit.launch({ headless: true }); });
 after(async () => { await browser?.close(); });
 
 // The real page over a runtime that records what it is asked: uploads, sends, steering.
-async function fixture(run) {
+async function fixture(run, { width = 1100, coarse = false } = {}) {
   const project = { id: "a", name: "Notes", workspace: "/notes" };
   const chats = [{ id: "chat-a", title: "First draft", project: "a" }, { id: "chat-b", title: "Second draft", project: "a" }];
   let current = chats[0];
@@ -82,7 +82,7 @@ async function fixture(run) {
     finally { pending--; }
   });
   await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  const context = await browser.newContext({ viewport: { width: 1100, height: 760 } });
+  const context = await browser.newContext({ viewport: { width, height: 760 }, hasTouch: coarse, isMobile: coarse && !!process.env.ARK_UI_BROWSER });
   const page = await context.newPage(); page.setDefaultTimeout(5000);
   page.on("pageerror", (error) => errors.push(error.message));
   const settle = async () => {
@@ -232,6 +232,35 @@ test("while the agent works a picture queues with its words instead of steering"
   assert.equal(await page.locator("#queue .queued-t").innerText(), "and this");
   assert.equal(await chips(page).count(), 0);
 }));
+
+const LONG = /^Add to this job, or (⌘↩|Ctrl\+Enter) to do it next$/;
+for (const [width, coarse, says] of [[1180, false, LONG], [390, false, /^Add to this job$/], [1180, true, /^Add to this job$/]]) {
+  test(`while the agent works the box says what Enter does (${width}${coarse ? ", touch" : ""})`, () => fixture(async (page, { calls, settle }) => {
+    const input = page.locator("#input");
+    await input.fill("start");
+    await input.press("Enter");
+    await page.waitForFunction(() => document.querySelector("#composer").dataset.running === "true");
+    assert.match(await input.getAttribute("placeholder"), says);
+    if (process.env.ARK_UI_SHOTS && !coarse) {
+      await mkdir(process.env.ARK_UI_SHOTS, { recursive: true });
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((mode) => window.arkTheme.setMode(mode), theme);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: resolve(process.env.ARK_UI_SHOTS, `running-${width}-${theme}.png`), animations: "disabled" });
+      }
+    }
+    if (coarse) return;
+    await input.fill("and this");
+    await input.press("Enter");
+    await settle();
+    assert.deepEqual(calls.filter((c) => c.method === "steer").map((c) => c.params.text), ["and this"], "Enter adds to the running job");
+    await input.fill("then that");
+    await input.press("Meta+Enter");
+    await page.locator("#queue .queued-t", { hasText: "then that" }).waitFor();
+    await settle();
+    assert.equal(calls.filter((c) => c.method === "steer").length, 1, "⌘Enter waits for its turn");
+  }, { width, coarse }));
+}
 
 test("a picture stays with its chat while another chat is shown", () => fixture(async (page) => {
   await dropFiles(page, [["shot.png", "image/png"]]);

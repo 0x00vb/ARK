@@ -5,7 +5,8 @@
 // the text and go with the message; one sent while the agent works is queued (steering carries
 // text only).
 
-import { h, icon, clear, clip, $ } from "./dom.js";
+import { h, icon, clear, clip, $, touch } from "./dom.js";
+import { label } from "./keys.js";
 import { registry, viewForCommand } from "./ext.js";
 import { addFiles, chooseFiles } from "./drop.js";
 import { thumb, baseName } from "./thumbs.js";
@@ -295,7 +296,9 @@ export class Composer {
     this.form.dataset.running = String(on);
     this.paintSend();
     this.send.setAttribute("aria-label", on ? "Stop" : "Send");
-    this.input.placeholder = on ? "Message the agent" : this.placeholder || "Ask anything";
+    // A screen without a keyboard, or a narrow window, has no room or use for the shortcut.
+    const short = touch() || this.form.closest("[data-compact=true]");
+    this.input.placeholder = !on ? this.placeholder || "Ask anything" : short ? "Add to this job" : label("Add to this job, or ⌘↩ to do it next");
   }
 
   /// Name the model on its button: the app's words when it draws the picker. With nothing

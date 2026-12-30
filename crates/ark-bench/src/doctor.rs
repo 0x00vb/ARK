@@ -28,7 +28,7 @@ pub enum Signature {
     /// Any other turn the person had to push ("y?", "continue").
     #[serde(rename = "stall.nudged")]
     StallNudged,
-    /// A turn that never finished, with later turns after it.
+    /// An interrupted turn the next one did not run again, or the last one an hour later.
     #[serde(rename = "turn.dead")]
     TurnDead,
     /// A one-line reply that says work was done, with no tool call.
@@ -37,7 +37,7 @@ pub enum Signature {
     /// A tool whose result came more than [`LONG_WAIT_SECS`] after its call.
     #[serde(rename = "tool.long_wait")]
     ToolLongWait,
-    /// The same tool call made twice in one turn.
+    /// More than 1 in 5 of a turn's tool calls repeated an earlier one.
     #[serde(rename = "calls.repeated")]
     CallsRepeated,
     /// The model provider had to be asked again.
@@ -176,7 +176,8 @@ fn turns(db: &Connection, since: Option<OffsetDateTime>, out: &mut Scan) -> Resu
                 chat: chat.clone(),
                 index: *index,
             };
-            for (signature, detail) in turn_findings(turn, next) {
+            let stale = OffsetDateTime::now_utc() - when > time::Duration::HOUR;
+            for (signature, detail) in turn_findings(turn, next, stale) {
                 out.findings.push(Finding {
                     signature,
                     place: place.clone(),
@@ -189,7 +190,7 @@ fn turns(db: &Connection, since: Option<OffsetDateTime>, out: &mut Scan) -> Resu
     Ok(())
 }
 
-fn turn_findings(turn: &Value, next: Option<&Value>) -> Vec<(Signature, String)> {
+fn turn_findings(turn: &Value, next: Option<&Value>, stale: bool) -> Vec<(Signature, String)> {
     let metrics = &turn["metrics"];
     let count = |key: &str| metrics[key].as_u64().unwrap_or(0);
     let answer = text(turn, "answer");
@@ -209,13 +210,15 @@ fn turn_findings(turn: &Value, next: Option<&Value>) -> Vec<(Signature, String)>
         }
         _ => {}
     }
-    if incomplete && next.is_some() {
+    // The same request next means it ran again. With no next turn, it may still resume.
+    let left = next.map_or(stale, |t| text(t, "input") != text(turn, "input"));
+    if incomplete && left {
         out.push((Signature::TurnDead, text(turn, "input").to_string()));
     }
     if no_calls && one_line && !cancelled && claims_work(answer) {
         out.push((Signature::ClaimUncalled, answer.to_string()));
     }
-    if count("duplicate_tool_calls") > 0 {
+    if count("duplicate_tool_calls").saturating_mul(5) > count("tool_calls") {
         out.push((
             Signature::CallsRepeated,
             format!(
@@ -511,6 +514,42 @@ mod tests {
             &[],
         );
         assert!(scan(dir.path(), None).unwrap().findings.is_empty());
+    }
+
+    #[test]
+    fn an_interrupted_turn_that_ran_again_is_not_dead() {
+        const AT: &str = "2026-12-25T05:00:00Z";
+        let mut cut = turn("build it", "", 0, AT);
+        cut["incomplete"] = json!(true);
+        let again = turn("build it", "Built the page.\n\nOpened it.", 2, AT);
+        let dir = store(&[("a", 0, cut), ("a", 1, again)], &[]);
+        assert!(scan(dir.path(), None).unwrap().findings.is_empty());
+    }
+
+    #[test]
+    fn repeats_are_reported_only_above_one_in_five_calls() {
+        const AT: &str = "2026-12-25T05:00:00Z";
+        let mut at_limit = turn("clean it", "Cleaned.\n\nAll good.", 10, AT);
+        at_limit["metrics"]["duplicate_tool_calls"] = json!(2);
+        let mut above = at_limit.clone();
+        above["metrics"]["duplicate_tool_calls"] = json!(3);
+        let dir = store(&[("a", 0, at_limit), ("b", 0, above)], &[]);
+        let found = scan(dir.path(), None).unwrap().findings;
+        assert_eq!(signatures(&found), ["calls.repeated"]);
+        assert_eq!(found[0].detail, "3 repeated of 10");
+    }
+
+    #[test]
+    fn an_interrupted_last_turn_is_dead_after_an_hour() {
+        let now = OffsetDateTime::now_utc().format(&Rfc3339).unwrap();
+        let mut old = turn("build it", "", 0, "2020-01-01T00:00:00Z");
+        old["incomplete"] = json!(true);
+        let mut fresh = turn("ship it", "", 0, &now);
+        fresh["incomplete"] = json!(true);
+        let dir = store(&[("a", 0, old), ("b", 0, fresh)], &[]);
+        let found = scan(dir.path(), None).unwrap().findings;
+        assert_eq!(signatures(&found), ["turn.dead"]);
+        assert_eq!(found[0].detail, "build it");
     }
 
     #[test]

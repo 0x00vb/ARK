@@ -771,3 +771,43 @@ pub(crate) fn task_display(task: &TaskRecord) -> &str {
         _ => word,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_is_refused_for_what_it_lacks_and_keeps_its_id_as_a_task() {
+        let refused = |input: Value| MessageInput::parse(&input).err().map(|e| e.to_string());
+        let long = "x".repeat(ark_runtime::steer::MAX_STEERING_CONTEXT + 1);
+        for (input, says) in [
+            (
+                serde_json::json!({ "agent": "", "text": "hi" }),
+                "a message needs an agent",
+            ),
+            (
+                serde_json::json!({ "agent": "a", "text": " " }),
+                "a message needs text",
+            ),
+            (
+                serde_json::json!({ "agent": "a", "text": "hi", "thread": "" }),
+                "a conversation is named by its id",
+            ),
+            (
+                serde_json::json!({ "agent": "a", "text": "hi", "context": long }),
+                "message context exceeds its size limit",
+            ),
+            (
+                serde_json::json!({ "agent": "a", "text": "hi", "request_id": "" }),
+                "a bounded message request is required",
+            ),
+        ] {
+            assert_eq!(refused(input).as_deref(), Some(says));
+        }
+        assert!(refused(serde_json::json!({ "agent": "a" })).is_some());
+        let input = serde_json::json!({ "agent": "a", "text": "hi", "request_id": "r1" });
+        let task = MessageInput::parse(&input).unwrap().into_task();
+        assert_eq!(task["input"]["request_id"], "r1");
+        assert_eq!(task["input"]["task"]["objective"], "hi");
+    }
+}

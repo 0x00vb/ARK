@@ -1,3 +1,16 @@
+# Core 0.82.0: Now says what each agent did, HTML designs, Plugins and Skills as one screen (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.82.0 (2026-12-29), over v0.81.0 |
+| Asked | The owner: Plugins, Skills, Studio and POS clean with clear main actions, Studio kept in the sidebar and drawing HTML; Now says what the agents did without losing it once read |
+| Change | ADR 0182 (an HTML file is drawn in a frame that reaches nothing), ADR 0183 (what was done stays until it is cleared), `CHANGELOG.md` 0.82.0 |
+| Plans | `../board/evidence/studio-screens-20261229/PLAN.md`, `../board/evidence/now-20261229/PLAN.md` |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | A page that uses WebRTC is not cut off by the preview's policy. Failed work on another computer opens its chat; Try again is only for this one. The person's own turns are never marked new in Now |
+| Not verified | The native window by hand, a real phone, two real computers, a live model |
+| Next | iPhone: HTML designs (card 4aad0d93), what each agent did (card 1d908008) |
+
 # Core 0.81.0: one permission per agent, commands in its chat, its steps while it works (2026-12-29)
 
 | Item | State |

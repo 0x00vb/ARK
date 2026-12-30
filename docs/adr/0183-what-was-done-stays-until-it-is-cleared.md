@@ -1,6 +1,6 @@
 # 0183. What was done stays until it is cleared, with what it left
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-29
 Amends: 0043 (the mark of an item)
 

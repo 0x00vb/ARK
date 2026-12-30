@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-12-29
+
 ### Breaking
 
 - `ark_interact::attention::Item` has a new field, `done`.
@@ -21,6 +23,10 @@
 - Plugins and Skills are one screen: the tabs and the search in one bar, what you have first, one action in each row, and the same action at the top of its page. What is so reads as words ("Connected"), not as a button that cannot be pressed.
 - A skill is added with Add. Removing it offers Undo in place of a question. Which computer it is on shows only when it is another one.
 - Being signed out no longer reads as a failure in Plugins.
+
+### Fixed
+
+- The Processes panel fits its output without a resize loop.
 
 ## [0.81.0] - 2026-12-29
 

@@ -1,3 +1,14 @@
+# Core 0.84.0: a simpler task panel, agents do several tasks at once, one project at a time in the sidebar (2026-12-30)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.84.0 (2026-12-30), over v0.83.0 |
+| Asked | The owner: no limit errors, whole titles, a description, icons, a panel like Linear; agents that work instead of waiting |
+| Change | ADR 0134 and 0172 amendments (2026-12-30), `CHANGELOG.md` 0.84.0 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | A schedule has no description of its own. The iPhone app shows titles and descriptions as before (board a609a118) |
+| Not verified | Two real computers, a live model |
+
 # Core 0.83.0: a message to a working agent on another computer is its next task (2026-12-30)
 
 | Item | State |

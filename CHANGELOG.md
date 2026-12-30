@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.84.0] - 2026-12-30
+
+### Breaking
+
+- `ark_orchestrate::TaskSpec` has a new field, `title`: a struct literal must name it, or start from `TaskSpec::new`.
+
 ### Added
 
 - In the sidebar, a click on a project's name shows only that project; a second click shows all again. Works with Enter and Space too.

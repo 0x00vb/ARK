@@ -467,7 +467,7 @@ async fn reach_against_sshd() {
         "700"
     );
     assert_eq!(
-        c.exec("stat -c %a /home/reach/.local/share/fake/fake")
+        c.exec("stat -L -c %a /home/reach/.local/share/fake/fake")
             .trim(),
         "755"
     );
@@ -495,7 +495,7 @@ async fn reach_against_sshd() {
     assert_eq!(again.facts.version.as_deref(), Some("fake 1.0"));
     assert_eq!(again.facts.sha256.as_deref(), Some(v1.sha256.as_str()));
 
-    // A new version replaces the program, keeps the one before, and restarts the service.
+    // A new version replaces the program, restarts the service and, proved, is the only one kept.
     let v2 = build(dir, "2.0");
     let up2 = setup(
         &session,
@@ -509,7 +509,9 @@ async fn reach_against_sshd() {
     .await
     .unwrap();
     assert!(up2.installed && up2.started.restarted);
-    assert!(c.ok("grep -q 'fake 1.0' /home/reach/.local/share/fake/fake.previous"));
+    assert!(c.ok(
+        "cd /home/reach/.local/share/fake && [ fake -ef fake.good ] && [ $(ls builds | wc -l) = 1 ]"
+    ));
 
     // The tunnel answers, with the token and the contract's environment.
     let tunnel = Tunnel::open(&ssh, &target, &dir.join("t"), &done.started.socket).unwrap();

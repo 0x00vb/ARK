@@ -4,7 +4,7 @@
 //!
 //! | Path | Holds |
 //! |---|---|
-//! | `~/.local/share/<name>/<name>` | the program (0755, in a 0700 folder), with `<name>.previous` |
+//! | `~/.local/share/<name>/<name>` | the program (0755, in a 0700 folder), in `builds/<sha256>`; `<name>` and `<name>.good` are links |
 //! | `~/.local/state/<name>/sock/serve.sock` | the socket it serves on, in a 0700 folder |
 //! | `~/.local/state/<name>/serve.log`, `serve.pid` | without `systemd --user`: its output and process |
 //! | `~/.config/systemd/user/<name>.service` | with `systemd --user`: the service |
@@ -192,6 +192,12 @@ pub async fn setup(
 
 /// The lock that setting up, starting and removing share: a folder of process ids in `$q`. Each
 /// adds its own, then leaves with `result=busy` if another one is alive.
+macro_rules! alive {
+    () => {
+        r#"alive() { kill -0 "$1" 2>/dev/null && { grep -qaF "$b" "/proc/$1/cmdline" 2>/dev/null || ps -o command= -p "$1" 2>/dev/null | grep -qF "$b"; }; }"#
+    };
+}
+
 macro_rules! lock {
     () => {
         r#"say() { echo "result=$1"; exit 0; }
@@ -262,8 +268,8 @@ if [ -f \"$pf\" ]; then
   if [ -n \"$o\" ] && kill -0 \"$o\" 2>/dev/null && { grep -qaF \"$b\" \"/proc/$o/cmdline\" 2>/dev/null || ps -o command= -p \"$o\" 2>/dev/null | grep -qF \"$b\"; }; then kill \"$o\"; fi
 fi
 rm -rf \"$s\"
-rm -f \"$pf\" \"$st/serve.log\" \"$b\" \"$b.previous\"
-rm -rf \"$q\"; rm -f \"$d/.${b##*/}.unproved\"
+rm -f \"$pf\" \"$st/serve.log\" \"$b\" \"$b.good\" \"$b.previous\"
+rm -rf \"$q\" \"$d/builds\"; rm -f \"$d/.${b##*/}.link\"
 rmdir \"$st\" \"$d\" 2>/dev/null
 if [ -n \"$store\" ]; then rm -rf -- \"$store\"; fi
 exit 0";
@@ -639,7 +645,7 @@ elif command -v loginctl >/dev/null 2>&1; then loginctl show-user \"$u\" -p Ling
 for s in /usr/sbin/sshd /usr/local/sbin/sshd; do
   if [ -x \"$s\" ]; then \"$s\" -T 2>/dev/null | grep -Ei '^(allowstreamlocalforwarding|disableforwarding) ' | sed 's/^/sshd=/'; break; fi
 done
-if [ -x \"$b\" ] && [ ! -e \"${b%/*}/.${b##*/}.unproved\" ]; then
+if [ -x \"$b\" ] && { [ ! -L \"$b\" ] || [ \"$b\" -ef \"$b.good\" ]; }; then
   echo installed=yes
   if command -v sha256sum >/dev/null 2>&1; then echo \"sha256=$(sha256sum \"$b\")\"
   elif command -v shasum >/dev/null 2>&1; then echo \"sha256=$(shasum -a 256 \"$b\")\"; fi
@@ -649,77 +655,90 @@ fi
 exit 0";
 
 /// Puts the program there and runs it, in one script that finishes on that computer even when
-/// ssh drops. Nothing changes until there is room and the new program has said its version
-/// there. The swap is by names: the program before stays as `.previous`, and `.unproved` stays
-/// until the new one has answered and the same process still answers 5 s later. Its last line is
-/// `result=` and one of `swapped`, `mismatch`, `full`, `unfit` (it does not run there; in these
-/// three nothing changed), `busy`, `starting` (alive and silent: left alone, as it may be
-/// converting data), `restored` (it ended; the one before runs again), `old-down` (the one before
-/// is back but does not answer) or `down` (there was none before).
+/// ssh drops. Each build is kept as `builds/<sha256>`; the link `<name>` says which one runs and
+/// `<name>.good` the last that proved itself: it answered and the same process still answered
+/// 5 s later. Nothing changes until there is room and the new program has said its version
+/// there, and every change is one rename, so after a reboot any run starts from the top. Its last
+/// line is `result=` and one of `swapped`, `mismatch`, `full`, `unfit` (it does not run there; in
+/// these three nothing changed), `busy`, `starting` (alive and silent: left alone, as it may be
+/// converting data), `restored` (it ended; the good one runs again), `old-down` (the good one is
+/// back but does not answer yet) or `down` (nothing runs).
 ///
-/// Data: a program refuses a store whose immutable-record version it does not know, so the one
-/// before comes back whenever the new one's process ended.
+/// Data: a program refuses a store whose immutable-record version it does not know, so when the
+/// good one ends too, the new one is put back in place and started.
 const SWAP: &str = concat!(
     r#"d=$1; n=$2; want=$3; size=$4; state=$5; socks=$6; sock=$7; wait=$8; start=$9; text=${10}; limit=${11}; how=${12}; who=${13}; probe=${14}
 shift 14
-mkdir -p "$d" "$state" "$socks" && chmod 700 "$d" "$state" "$socks" || exit 1
+mkdir -p "$d/builds" "$state" "$socks" && chmod 700 "$d" "$state" "$socks" || exit 1
 free=$(df -Pk "$d" 2>/dev/null | awk 'NR==2 {print $4}')
 [ -z "$free" ] || [ "$free" -ge $((size / 512 + 1)) ] || { cat >/dev/null; echo result=full; exit 0; }
 q="$d/.$n.lock"
 "#,
     lock!(),
+    "\n",
+    alive!(),
     r#"
-t="$d/.$n.new.$$"; mark="$d/.$n.unproved"
+b="$d/$n"; t="$d/.$n.new.$$"
 trap 'rm -f "$t" "$q/$$"; rmdir "$q" 2>/dev/null' EXIT
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum "$1")
+  elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 "$1")
+  else h=$2; fi
+  echo "${h%% *}"
+}
 cat > "$t" || say full
 [ $(wc -c < "$t") -eq "$size" ] || say mismatch
-if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum "$t")
-elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 "$t")
-else h=$want; fi
-[ "${h%% *}" = "$want" ] || say mismatch
+[ "$(hash_of "$t" "$want")" = "$want" ] || say mismatch
 chmod 755 "$t" || exit 1
 trap '' HUP PIPE
 sh -c "$probe" sh "$t" >/dev/null </dev/null & p=$!
-i=0; while kill -0 $p 2>/dev/null; do [ $i -lt 100 ] || { kill -9 $p; say unfit; }; sleep 0.1; i=$((i+1)); done
+i=0; while kill -0 $p 2>/dev/null; do [ $i -lt 300 ] || { kill -9 $p; say unfit; }; sleep 0.1; i=$((i+1)); done
 wait $p || say unfit
 find "$d" -name ".$n.new.*" -mmin +60 -exec rm -f {} \;
 pid() { p=$(sh -c "$how" sh "$who" 2>/dev/null); [ "$p" = 0 ] || echo "$p"; }
-live() { p=$(pid); [ -n "$p" ] && kill -0 "$p" 2>/dev/null; }
+live() { p=$(pid); [ -n "$p" ] && alive "$p"; }
 answers() { case $(sh -c "$wait" sh "$sock" "$1" "$how" "$who") in up*) return 0;; *slow) return 3;; esac; return 1; }
-# Starts what is in place: 0 proved, 1 it ended or did not start, 3 alive and silent.
+point() { ln -sf "$1" "$d/.$n.link" && mv -f "$d/.$n.link" "$2" && sync || exit 1; }
+# A plain file from an older install is the good one.
+if [ -f "$b" ] && [ ! -L "$b" ]; then
+  o=builds/$(hash_of "$b" before)
+  [ "$b" -ef "$d/$o" ] || ln -f "$b" "$d/$o" || exit 1
+  point "$o" "$b.good"; point "$o" "$b"
+fi
+new=builds/$want; was=$(readlink "$b"); good=$(readlink "$b.good")
+sync
+mv -f "$t" "$d/$new" || exit 1
+[ "$was" = "$new" ] && live && ! answers 0 && say starting
+# Runs build $1: 0 proved, 1 it ended or did not start, 3 alive and silent.
 up() {
-  live || rm -f "$sock"
-  why=$(trap - HUP PIPE; printf %s "$text" | sh -c "$start" sh "$@" 2>&1) || return 1
+  point "$1" "$b"; shift
+  # An old socket must not answer for this start; it is put back if nothing was started.
+  mv -f "$sock" "$sock~" 2>/dev/null
+  why=$(trap - HUP PIPE; printf %s "$text" | sh -c "$start" sh "$@" 2>&1) || { mv -f "$sock~" "$sock" 2>/dev/null; return 1; }
+  rm -f "$sock~"
   answers "$limit" || return
   o=$(pid); sleep 5
   [ "$(pid)" = "$o" ] && live || return 1
   answers 0
 }
-back() {
-  [ "$d/$n.previous" -ef "$d/$n" ] || mv -f "$d/$n.previous" "$d/$n" || exit 1
-  rm -f "$mark"
-  for i in 1 2 3; do
-    up "$@"; case $? in 0) return 0;; 3) break;; esac
-    sleep 1
-  done
-  answers 0
+run_new() {
+  up "$new" "$@"
+  case $? in 3) say starting;; 1) return 1;; esac
+  point "$new" "$b.good"
+  for f in "$d/builds"/*; do [ "$f" -ef "$b" ] || rm -f "$f"; done
+  rm -f "$b.previous"
+  say swapped
 }
-if [ -e "$mark" ]; then
-  if live && ! answers 0; then say starting; fi
-  up "$@"; case $? in 0) rm -f "$mark";; 3) say starting;; *) back "$@";; esac
-fi
-if [ -e "$d/$n" ] && ! cmp -s "$t" "$d/$n"; then
-  [ "$d/$n.previous" -ef "$d/$n" ] || ln -f "$d/$n" "$d/$n.previous" || exit 1
-  : > "$mark" || exit 1
-fi
-sync
-mv -f "$t" "$d/$n" || exit 1
-up "$@"
-case $? in 0) rm -f "$mark"; say swapped;; 3) say starting;; esac
-echo "$why" >&2
-[ -e "$mark" ] || say down
-back "$@" && say restored
-say old-down"#
+run_new "$@"
+# In a subshell: with ssh gone, a failed write must not stay buffered in this shell.
+(echo "$why" >&2)
+[ -n "$good" ] && [ "$good" != "$new" ] || say down
+for i in 1 2 3; do
+  up "$good" "$@"; case $? in 0) say restored;; 3) say old-down;; esac
+  sleep 1
+done
+run_new "$@"
+say down"#
 );
 
 /// The script that runs the service there, its arguments, its input, and whether systemd runs it.
@@ -759,9 +778,10 @@ if [ \"$r\" = 1 ]; then systemctl --user reset-failed \"$u\" >/dev/null 2>&1 || 
 elif systemctl --user is-active --quiet \"$u\"; then echo running
 else systemctl --user start \"$u\"; echo restarted; fi";
 
-const BACKGROUND: &str = "pf=$1; log=$2; r=$3; b=$4; shift 4
-alive() { kill -0 \"$1\" 2>/dev/null && { grep -qaF \"$b\" \"/proc/$1/cmdline\" 2>/dev/null || ps -o command= -p \"$1\" 2>/dev/null | grep -qF \"$b\"; }; }
-o=$(cat \"$pf\" 2>/dev/null || true)
+const BACKGROUND: &str = concat!(
+    "pf=$1; log=$2; r=$3; b=$4; shift 4\n",
+    alive!(),
+    "\no=$(cat \"$pf\" 2>/dev/null || true)
 if [ -n \"$o\" ] && alive \"$o\"; then
   if [ \"$r\" != 1 ]; then echo running; exit 0; fi
   kill \"$o\"
@@ -775,7 +795,8 @@ else
   nohup \"$@\" >> \"$log\" 2>&1 < /dev/null &
 fi
 echo $! > \"$pf\"
-echo restarted";
+echo restarted"
+);
 
 const LAUNCHD: &str = "set -e
 dir=$1; f=$2; label=$3; r=$4; pf=$5; b=$6
@@ -987,7 +1008,7 @@ impl Session {
                 let words = if result == "result=down" {
                     format!("The new version is on {there} but did not start")
                 } else {
-                    format!("The new version on {there} did not start; the one that was there is back but is not answering")
+                    format!("The new version on {there} did not start; the one that was there is back and has not answered yet")
                 };
                 let mut f = Failure::new(Step::Start, Kind::NotStarted, words);
                 f.log = self.service_log(&p, systemd).await;
@@ -1233,8 +1254,10 @@ mod swap_tests {
     use std::io::Write as _;
     use std::process::{Child, Command, Stdio};
 
-    const OLD: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n: > \"$SOCK\"\nexec sleep 40\n# old\n";
-    const NEW: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n: > \"$SOCK\"\nexec sleep 40\n# new\n";
+    const OLD: &str =
+        "#!/bin/sh\n[ \"$1\" ] && exit 0\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n# old\n";
+    const NEW: &str =
+        "#!/bin/sh\n[ \"$1\" ] && exit 0\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n# new\n";
     const DIES: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\nexit 0\n";
 
     /// Writes `text` from a child, so no test thread holds a file that another one runs.
@@ -1256,11 +1279,19 @@ mod swap_tests {
         String::from_utf8(out.stdout).unwrap()
     }
 
+    /// Stops the script dead after its `$CUT`th change of a file, as a reboot would.
+    const CUT: &str = "k=0; step() { k=$((k+1)); [ $k != \"$CUT\" ] || kill -9 $$; }\n\
+        mv() { command mv \"$@\"; r=$?; step; return $r; }\n\
+        ln() { command ln \"$@\"; r=$?; step; return $r; }\n\
+        rm() { command rm \"$@\"; r=$?; step; return $r; }\n";
+
     struct There {
         home: tempfile::TempDir,
         p: Paths,
         limit: &'static str,
         fail: &'static str,
+        curl: bool,
+        cut: u32,
     }
 
     impl There {
@@ -1284,6 +1315,8 @@ mod swap_tests {
                 p,
                 limit: "30",
                 fail: "",
+                curl: true,
+                cut: 0,
             }
         }
 
@@ -1297,11 +1330,23 @@ mod swap_tests {
             );
             let size = build.len().to_string();
             let path = std::env::var("PATH").unwrap();
+            let mut wait = WAIT.replace("-S ", "-e ");
+            if !self.curl {
+                wait = wait.replace("command -v curl", "false");
+            }
             Command::new("sh")
-                .args(["-c", SWAP, "sh", &p.dir, "x", &sum[..64], &size])
+                .args([
+                    "-c",
+                    &format!("{CUT}{SWAP}"),
+                    "sh",
+                    &p.dir,
+                    "x",
+                    &sum[..64],
+                    &size,
+                ])
                 .args([&p.state, &p.sock_dir, &p.socket])
                 // The real wait; the fake programs make a plain file for a socket.
-                .args([&WAIT.replace("-S ", "-e "), UNIT, "[unit]\n"])
+                .args([&wait, UNIT, "[unit]\n"])
                 .args([
                     self.limit,
                     SYSTEMD_PID,
@@ -1309,6 +1354,7 @@ mod swap_tests {
                     r#"exec "$1" --version"#,
                 ])
                 .env("FAIL", self.fail)
+                .env("CUT", self.cut.to_string())
                 .args([&p.unit_dir, &p.unit, &p.unit_name])
                 .arg("1")
                 .env("HOME", self.home.path())
@@ -1337,10 +1383,29 @@ mod swap_tests {
             std::fs::read_to_string(&self.p.bin).unwrap()
         }
 
-        fn previous(&self) -> Option<String> {
-            std::fs::read_to_string(format!("{}.previous", self.p.bin)).ok()
+        fn good(&self) -> Option<String> {
+            std::fs::read_to_string(format!("{}.good", self.p.bin)).ok()
         }
 
+        fn kept(&self) -> usize {
+            let builds = format!("{}/builds", self.p.dir);
+            std::fs::read_dir(builds).unwrap().count()
+        }
+
+        fn starts(&self) -> String {
+            std::fs::read_to_string(self.home.path().join("n")).unwrap()
+        }
+
+        /// What a reboot leaves: no process, its number in the pid file maybe taken by another.
+        fn reboot(&self) -> Child {
+            let pid = self.home.path().join("pid");
+            let script = "kill $(cat \"$1\" 2>/dev/null) 2>/dev/null || :";
+            sh(script, pid.to_str().unwrap(), "");
+            let other = Command::new("sleep").arg("60").spawn().unwrap();
+            std::fs::write(pid, other.id().to_string()).unwrap();
+            let _ = std::fs::remove_file(&self.p.socket);
+            other
+        }
         fn answers(&self) -> bool {
             std::path::Path::new(&self.p.socket).exists()
         }
@@ -1352,13 +1417,13 @@ mod swap_tests {
     }
 
     #[test]
-    fn a_first_install_then_a_good_build_keeps_the_old_one() {
+    fn a_first_install_then_a_good_build_leaves_only_the_new_one() {
         let there = There::new();
         assert_eq!(there.run(OLD), "result=swapped");
-        assert_eq!((there.bin().as_str(), there.previous()), (OLD, None));
+        assert_eq!((there.bin().as_str(), there.kept()), (OLD, 1));
         assert_eq!(there.run(NEW), "result=swapped");
-        assert_eq!(there.bin(), NEW);
-        assert_eq!(there.previous().as_deref(), Some(OLD));
+        assert_eq!((there.bin().as_str(), there.kept()), (NEW, 1));
+        assert_eq!(there.good().as_deref(), Some(NEW));
         assert!(!std::path::Path::new(&format!("{}/.x.lock", there.p.dir)).exists());
     }
 
@@ -1372,40 +1437,62 @@ mod swap_tests {
         assert!(there.answers());
     }
 
-    fn marked(there: &There) -> bool {
-        std::path::Path::new(&format!("{}/.x.unproved", there.p.dir)).exists()
-    }
-
     #[test]
     fn a_slow_first_start_is_waited_for() {
         const SLOW: &str =
-            "#!/bin/sh\n[ \"$1\" ] && exit 0\nsleep 2\n: > \"$SOCK\"\nexec sleep 40\n";
+            "#!/bin/sh\n[ \"$1\" ] && exit 0\nsleep 2\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
         let there = There::new();
         there.run(OLD);
         assert_eq!(there.run(SLOW), "result=swapped");
-        assert_eq!((there.bin().as_str(), marked(&there)), (SLOW, false));
+        assert_eq!(there.good().as_deref(), Some(SLOW));
     }
 
+    const SILENT: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\nwhile :; do sleep 1; done\n";
+
     #[test]
-    fn a_silent_program_is_left_alone() {
-        const SILENT: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\nexec sleep 40\n";
+    fn a_silent_program_is_left_alone_and_does_not_block_the_next_build() {
         let mut there = There::new();
         there.run(OLD);
         there.limit = "1";
         assert_eq!(there.run(SILENT), "result=starting");
-        assert_eq!(there.run(NEW), "result=starting");
-        assert_eq!((there.bin().as_str(), marked(&there)), (SILENT, true));
-        assert_eq!(there.previous().as_deref(), Some(OLD));
+        assert_eq!(there.run(SILENT), "result=starting");
+        assert_eq!(there.starts().trim(), "2", "restarted while starting");
+        assert_eq!(there.good().as_deref(), Some(OLD));
+        assert_eq!(there.run(NEW), "result=swapped");
+        assert_eq!(there.bin(), NEW);
     }
 
     #[test]
-    fn a_build_that_dies_is_replaced_at_once() {
+    fn a_pid_that_is_now_another_process_is_not_the_program() {
         let mut there = There::new();
-        there.limit = "300";
         there.run(OLD);
-        let started = std::time::Instant::now();
-        assert_eq!(there.run(DIES), "result=restored");
-        assert!(started.elapsed().as_secs() < 30);
+        there.limit = "1";
+        there.run(SILENT);
+        let mut other = there.reboot();
+        assert_eq!(there.run(SILENT), "result=starting");
+        assert_eq!(there.starts().trim(), "3");
+        let _ = (other.kill(), other.wait());
+    }
+
+    #[test]
+    fn a_new_one_that_converts_and_dies_once_stays() {
+        const READS_V1: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
+        const ONCE: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n: > \"$SOCK.v2\"\n[ -f \"$SOCK.once\" ] || { : > \"$SOCK.once\"; exit 1; }\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
+        let there = There::new();
+        there.run(READS_V1);
+        assert_eq!(there.run(ONCE), "result=swapped");
+        assert_eq!(there.bin(), ONCE);
+        assert!(there.answers());
+    }
+
+    #[test]
+    fn an_old_socket_does_not_answer_for_a_silent_program_without_curl() {
+        let mut there = There::new();
+        there.curl = false;
+        there.run(OLD);
+        there.limit = "1";
+        assert_eq!(there.run(SILENT), "result=starting");
+        assert_eq!(there.good().as_deref(), Some(OLD));
     }
 
     #[test]
@@ -1422,7 +1509,7 @@ mod swap_tests {
         let there = There::new();
         there.run(OLD);
         assert_eq!(there.run("#!/bin/sh\nexit 127\n"), "result=unfit");
-        assert_eq!((there.bin().as_str(), there.previous()), (OLD, None));
+        assert_eq!((there.bin().as_str(), there.kept()), (OLD, 1));
     }
 
     #[test]
@@ -1436,21 +1523,44 @@ mod swap_tests {
             "#!/bin/sh\necho h\necho x 0 0 0\n",
         );
         assert_eq!(there.run(NEW), "result=full");
-        assert_eq!((there.bin().as_str(), there.previous()), (OLD, None));
+        assert_eq!((there.bin().as_str(), there.kept()), (OLD, 1));
     }
 
     #[test]
-    fn a_reboot_after_the_rename_keeps_the_good_one() {
-        let there = There::new();
-        there.run(OLD);
-        let bin = &there.p.bin;
-        std::fs::hard_link(bin, format!("{bin}.previous")).unwrap();
-        let next = format!("{bin}.next");
-        sh("cat > \"$1\" && chmod 755 \"$1\"", &next, DIES);
-        std::fs::rename(next, bin).unwrap();
-        std::fs::write(format!("{}/.x.unproved", there.p.dir), "").unwrap();
-        assert_eq!(there.run(NEW), "result=swapped");
-        assert_eq!(there.previous().as_deref(), Some(OLD));
+    fn a_reboot_between_any_two_steps_leaves_a_whole_program_and_the_next_run_ends_it() {
+        for (build, ends, left) in [(NEW, "result=swapped", NEW), (DIES, "result=restored", OLD)] {
+            // Each cut is a computer of its own, so they run side by side.
+            std::thread::scope(|all| {
+                let cuts: Vec<_> = (1..=24)
+                    .map(|cut| all.spawn(move || cut_at(cut, build, ends, left)))
+                    .collect();
+                let whole = cuts.into_iter().map(|c| c.join().unwrap()).filter(|w| *w);
+                assert!((1..16).contains(&whole.count()), "cuts past the last step");
+            });
+        }
+    }
+
+    /// True when the script has fewer than `cut` steps, so it ran whole.
+    fn cut_at(cut: u32, build: &str, ends: &str, left: &str) -> bool {
+        let mut there = There::new();
+        // A plain file, as an older install left it.
+        std::fs::create_dir_all(&there.p.dir).unwrap();
+        sh("cat > \"$1\" && chmod 755 \"$1\"", &there.p.bin, OLD);
+        there.cut = cut;
+        let first = there.run(build);
+        if !first.is_empty() {
+            assert_eq!(first, ends);
+            return true;
+        }
+        let mut other = there.reboot();
+        let now = there.bin();
+        assert!(now == OLD || now == build, "step {cut}: {now}");
+        there.cut = 0;
+        assert_eq!(there.run(build), ends, "step {cut}");
+        assert_eq!(there.bin(), left, "step {cut}");
+        assert_eq!(there.good().as_deref(), Some(left), "step {cut}");
+        let _ = (other.kill(), other.wait());
+        false
     }
 
     #[test]
@@ -1464,23 +1574,24 @@ mod swap_tests {
     }
 
     #[test]
-    fn with_no_start_working_the_old_one_stays_and_stays_reachable() {
+    fn with_no_start_working_the_one_running_stays_reachable() {
         let mut there = There::new();
         there.run(OLD);
-        there.fail = "2 3 4 5";
-        assert_eq!(there.run(NEW), "result=restored");
-        assert_eq!(there.bin(), OLD);
+        there.fail = "2 3 4 5 6";
+        assert_eq!(there.run(NEW), "result=down");
+        assert_eq!(there.good().as_deref(), Some(OLD));
         assert!(there.answers());
     }
 
     #[test]
     fn an_old_program_that_cannot_read_the_store_says_so() {
-        const READS_V1: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\nexec sleep 40\n";
+        const READS_V1: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
         const CONVERTS: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\n: > \"$SOCK.v2\"\nexit 1\n";
         let there = There::new();
         assert_eq!(there.run(READS_V1), "result=swapped");
-        assert_eq!(there.run(CONVERTS), "result=old-down");
-        assert_eq!(there.bin(), READS_V1);
+        assert_eq!(there.run(CONVERTS), "result=down");
+        assert_eq!(there.bin(), CONVERTS);
+        assert_eq!(there.good().as_deref(), Some(READS_V1));
     }
 
     #[test]
@@ -1520,20 +1631,6 @@ mod swap_tests {
             assert_eq!(result(there.send(NEW, &sent, "0")), "result=mismatch");
             assert_eq!(there.bin(), OLD);
         }
-    }
-
-    #[test]
-    fn a_script_cut_before_the_rename_leaves_the_old_one() {
-        let there = There::new();
-        there.run(OLD);
-        let mut child = there.spawn(NEW, "0");
-        let input = child.stdin.take();
-        child.kill().unwrap();
-        child.wait().unwrap();
-        drop(input);
-        assert_eq!(there.bin(), OLD);
-        assert_eq!(there.run(NEW), "result=swapped");
-        assert_eq!(there.previous().as_deref(), Some(OLD));
     }
 
     #[test]

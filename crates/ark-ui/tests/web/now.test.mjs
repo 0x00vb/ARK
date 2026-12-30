@@ -256,7 +256,8 @@ test("with a project picked, what needs you shows from every project and the cou
   const needs = page.locator(".now-group[aria-label='Needs you'] .now-rows > *");
   await page.getByText("Pick a supplier").waitFor();
   assert.equal(await needs.count(), 3, "the question, the task and the failure");
-  assert.equal(await page.locator("[data-view='now'] > :last-child").first().textContent(), "3");
+  assert.equal(await page.locator("[data-view='now'] > :last-child").first().textContent(), "4", "and what is not seen yet");
+  assert.equal(await row(page, "Sweep the floor").count(), 1);
   assert.equal(await row(page, "Count the cups").count(), 0, "done work follows the pick");
   assert.equal(await row(page, "Old chore").count(), 1, "done work of no known agent stays");
   assert.equal(await page.locator(".now-group[aria-label='Working']").count(), 0);
@@ -266,6 +267,7 @@ test("with a project picked, what needs you shows from every project and the cou
   list: [
     item("cups", "zed", 10, "Count the cups", "40.", { project: "b", done: { seen: true } }),
     item("chore", "nobody", 11, "Old chore", "Done.", { project: "b", done: { seen: true } }),
+    item("floor", "zed", 9, "Sweep the floor", "Swept.", { project: "b" }),
     item("oven", "zed", 12, "Fix the oven", "missing credential", { id: "failed/oven/1", kind: "failed", project: "b" }),
   ],
 }));

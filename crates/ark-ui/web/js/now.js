@@ -193,7 +193,8 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
   function read() {
     const inScope = store.deps.scopeFilter();
     const today = dayFrom(0), items = store.items();
-    // What needs the person shows whatever project is picked, as it is counted; the rest follows it.
+    // What needs the person and what they have not seen show whatever project is picked, as they
+    // are counted; the rest follows it.
     const asked = questions().filter((q) => !q.agent || q.where || agents.some((a) => a.name === q.agent));
     const followed = (n) => { const a = agentOf(n); return !a || inScope(a); };
     const working = agents.filter((a) => inScope(a) && !a.program && (a.running?.length || viewOf(a).working) && !asked.some((q) => q.agent === a.name));
@@ -203,7 +204,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
       working: working.map((a) => ({ agent: a, doing: items.find((w) => w.owner === a.name && w.project === a.project && w.status === "doing")?.title || a.live?.find((c) => c.mark !== "asking")?.title || a.preview || "" })),
       today: items.filter((w) => w.state === "todo" && w.status !== "ask" && readDue(w.due) && readDue(w.due).day <= today).sort((a, b) => readDue(a.due).ms - readDue(b.due).ms),
       failed: waiting.done.filter((n) => n.kind === "failed"),
-      days: byDay(waiting.done.filter((n) => n.kind !== "failed" && followed(n))),
+      days: byDay(waiting.done.filter((n) => n.kind !== "failed" && (!n.done?.seen || followed(n)))),
     };
   }
 

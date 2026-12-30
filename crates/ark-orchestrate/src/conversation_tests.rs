@@ -381,7 +381,7 @@ async fn a_turn_that_was_stopped_hands_off_no_work() {
     o.cancel(&turn).unwrap();
     let refused = o
         .inner
-        .work_later("source", &turn, "read the filings")
+        .work_later("source", &turn, "read the filings", "")
         .await;
     assert!(refused.is_err(), "a stopped turn handed work off");
     assert!(
@@ -3543,7 +3543,10 @@ async fn a_task_a_schedule_made_for_one_run_ends_with_it_and_the_persons_own_wai
             (made_by_run, made_by_run),
             "{after:?}"
         );
-        assert!(after.log.iter().any(|step| step.text.contains("stopped")));
+        assert!(after
+            .log
+            .iter()
+            .any(|step| step.text == "It did not finish."));
     }
 }
 

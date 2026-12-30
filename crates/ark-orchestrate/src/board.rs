@@ -11,7 +11,7 @@
 //! |---|---|
 //! | A task linked to an item moves it to `doing` with that agent as owner | the board shows who works on what without the agent saying so |
 //! | An item an agent works on (an open task) cannot be handed to another agent | two agents never do the same work |
-//! | A linked task that fails marks the item blocked with the error | the failure is seen where the work is tracked |
+//! | A linked task that fails marks the item blocked, in calm words ([`calm`]) | the failure is seen where the work is tracked; its reason stays on the task |
 //! | The last open linked task finishing moves the item to `done` | done means done; the planner may move it back |
 //! | A worker's brief carries its item: title, note, the last steps | an agent continues work another agent or session left |
 //! | The log keeps the last [`LOG_KEPT`] steps | history is a summary, not a transcript |
@@ -19,7 +19,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::brief::clip;
-use crate::record::now_ms;
+use crate::record::{now_ms, stopped_words, TaskRecord};
 
 /// The record kind items are stored under, per project.
 pub(crate) const WORK: &str = "orch_work";
@@ -160,6 +160,101 @@ impl std::fmt::Display for Due {
     }
 }
 
+/// The longest title of an item or goal made from words, in characters.
+pub const TITLE: usize = 80;
+
+/// The longest description of an item, in characters.
+pub const NOTE: usize = 8_000;
+
+/// The line of work that failed: the reason stays on the task and in its chat.
+const FAILED: &str = "It did not finish.";
+
+/// What a person reads on an item for the error that ended its work: never a task's id, a
+/// limit's name or a time (ADR 0172).
+pub(crate) fn calm(error: &str) -> &'static str {
+    stopped_words(error).unwrap_or(FAILED)
+}
+
+/// The one way words become an item's title and description. Words that fit on one line of
+/// [`TITLE`] characters are the title. Longer words give a title of their first line, sentence
+/// or whole words, and all of them go into the description, before the `note` given.
+pub fn titled(words: &str, note: &str) -> (String, String) {
+    let words = words.trim();
+    if words.chars().count() <= TITLE && !words.contains('\n') {
+        return (words.to_string(), clip(note, NOTE));
+    }
+    let note = match note.trim() {
+        "" => words.to_string(),
+        note if note.starts_with(words) => note.to_string(),
+        note => format!("{words}\n\n{note}"),
+    };
+    (short(words), clip(&note, NOTE))
+}
+
+fn short(words: &str) -> String {
+    let line = words
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("");
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = |text: &str| text.trim_end_matches(['.', ':', ',', ';', ' ']).to_string();
+    let Some((limit, next)) = line.char_indices().nth(TITLE) else {
+        return end(&line);
+    };
+    let sentence = line[..limit + next.len_utf8()]
+        .match_indices([' '])
+        .find(|(at, _)| {
+            line[..*at].ends_with(['.', '!', '?'])
+                && !line[at + 1..].starts_with(char::is_lowercase)
+        });
+    if let Some((at, _)) = sentence {
+        return end(&line[..at]);
+    }
+    let head = &line[..limit + next.len_utf8()];
+    let at = [", ", ": ", "; "]
+        .iter()
+        .filter_map(|mark| head.rfind(mark))
+        .max()
+        .filter(|at| line[..*at].chars().count() >= TITLE / 2)
+        .or_else(|| head.rfind(' '))
+        .unwrap_or(limit);
+    end(&line[..at])
+}
+
+/// An item as it is read. Records saved before titles were whole and lines were calm hold a
+/// title cut with "…" and a failure's own words: the first is made again from the brief of its
+/// task, the second is said calmly.
+pub(crate) fn shown<'a>(item: &mut WorkItem, task: impl Fn(&str) -> Option<&'a TaskRecord>) {
+    let tasks: Vec<&TaskRecord> = item.tasks.iter().filter_map(|id| task(id)).collect();
+    if let Some(stem) = item.title.strip_suffix('…') {
+        let brief = tasks
+            .iter()
+            .map(|t| ark_runtime::scrub_text(t.objective.trim()))
+            .find(|objective| objective.starts_with(stem));
+        if let Some(brief) = brief {
+            (item.title, item.note) = titled(&brief, &item.note);
+        }
+    }
+    let stored = |text: &str| match text.split_once(" failed: ") {
+        Some((id, error)) if id.starts_with("t-") && !id.contains(' ') => Some(calm(error)),
+        _ => stopped_words(text).or_else(|| {
+            tasks
+                .iter()
+                .any(|t| t.error.as_deref() == Some(text))
+                .then_some(FAILED)
+        }),
+    };
+    if let Some(words) = item.blocked.as_deref().and_then(stored) {
+        item.blocked = Some(words.to_string());
+    }
+    for step in &mut item.log {
+        let text = step.text.strip_prefix("blocked: ").unwrap_or(&step.text);
+        if let Some(words) = stored(text) {
+            step.text = words.to_string();
+        }
+    }
+}
+
 /// The longest page of a board, in bytes.
 pub const BODY_MAX: usize = 64 * 1024;
 
@@ -265,14 +360,15 @@ pub struct WorkItem {
 }
 
 impl WorkItem {
-    pub(crate) fn new(project: &str, board: &str, by: &str, title: &str) -> Self {
+    pub(crate) fn new(project: &str, board: &str, by: &str, words: &str) -> Self {
         let now = now_ms();
+        let (title, note) = titled(words, "");
         let mut w = WorkItem {
             id: format!("w-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]),
             project: project.to_string(),
             board: board.to_string(),
-            title: clip(title, 200),
-            note: String::new(),
+            title,
+            note,
             state: WorkState::Todo,
             owner: None,
             blocked: None,
@@ -616,6 +712,72 @@ mod tests {
         assert_eq!(summary(&[], &[]), "There are no boards yet.");
         assert!(site.is_goal("  launch   THE site "));
         assert!(!site.is_goal("Launch the app"));
+    }
+
+    const BRIEF: &str = "Ajustar y verificar en navegador local las landings de demanda, en el worktree existente repo-landings-demanda (rama ark/landings-demanda, commit fe1c1e40).\n1. En los rubros...";
+
+    #[test]
+    fn long_words_give_a_whole_title_and_go_into_the_description() {
+        let (title, note) = titled(BRIEF, "");
+        assert_eq!(
+            title,
+            "Ajustar y verificar en navegador local las landings de demanda"
+        );
+        assert_eq!(note, BRIEF);
+        assert_eq!(titled(BRIEF, &note).1, BRIEF, "not written twice");
+        assert_eq!(
+            titled("Fix the login page. Then deploy.\nDetails.", "Ask Rosa.").1,
+            "Fix the login page. Then deploy.\nDetails.\n\nAsk Rosa."
+        );
+        assert_eq!(
+            titled("Fix the login page. Then deploy.\nDetails.", "").0,
+            "Fix the login page. Then deploy"
+        );
+        let two = "Fix the sign in page of the shop e.g. the button that does nothing. Then write the report of it for Rosa";
+        assert_eq!(
+            titled(two, "").0,
+            "Fix the sign in page of the shop e.g. the button that does nothing"
+        );
+        let words = "word ".repeat(40);
+        assert_eq!(titled(&words, "").0, "word ".repeat(16).trim());
+        assert_eq!(titled(&"A".repeat(200), "").0, "A".repeat(TITLE));
+        let exact = "é".repeat(TITLE);
+        assert_eq!(titled(&exact, ""), (exact.clone(), String::new()));
+        assert_eq!(
+            titled("Write it.", "why"),
+            ("Write it.".into(), "why".into())
+        );
+        assert_eq!(WorkItem::new("p", "b", PERSON, BRIEF).note, BRIEF);
+    }
+
+    #[test]
+    fn an_old_record_is_shown_with_a_whole_title_and_calm_words() {
+        let mut task: TaskRecord = serde_json::from_str(crate::record::tests::STORED).unwrap();
+        task.objective = BRIEF.into();
+        let mut item = item("a", WorkState::Doing, 0.0);
+        item.title = "Ajustar y verificar en navegador local las landings de…".into();
+        item.tasks = vec![task.id.clone()];
+        item.blocked = Some("t-5d43c7dd failed: budget exceeded: time: 3600s".into());
+        item.step("w", "t-5d43c7dd failed: budget exceeded: time: 3600s");
+        shown(&mut item, |id| (id == task.id).then_some(&task));
+        assert_eq!(
+            item.title,
+            "Ajustar y verificar en navegador local las landings de demanda"
+        );
+        assert_eq!(item.note, BRIEF);
+        let calm = "It stopped here before it was done.";
+        assert_eq!(item.blocked.as_deref(), Some(calm));
+        assert_eq!(item.log.last().unwrap().text, calm);
+        for (stored, said) in [
+            ("t-1 failed: the model is down", FAILED),
+            ("budget exceeded: tokens: 4007240 of 4000000", calm),
+            ("needs the logo", "needs the logo"),
+            ("the upload failed: ask Rosa", "the upload failed: ask Rosa"),
+        ] {
+            item.blocked = Some(stored.into());
+            shown(&mut item, |_| None);
+            assert_eq!(item.blocked.as_deref(), Some(said));
+        }
     }
 
     #[test]

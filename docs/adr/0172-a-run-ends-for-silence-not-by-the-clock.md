@@ -35,3 +35,11 @@ making progress is continued up to 3 times, as before (ADR 0154).
 ## Amendment 2026-12-30: cached tokens do not end a run
 
 The token limit counts new tokens: the prompt that did not come from the provider's cache, and the completion. A run that works was ended because each step sends the same conversation again (0154).
+
+## Amendment (2026-12-30)
+
+| Point | Decision |
+|---|---|
+| Words on a board item | `WorkItem.blocked` holds no task id, limit name or seconds. A stopped run: the lines of `stopped_words`. A failed one: "It did not finish.". The reason stays on the task and in its chat. Older records are said the same way when read (`board::shown`) |
+| A run that goes on by itself | Its item stays in progress with no line. If the next run cannot start, the item says it stopped |
+

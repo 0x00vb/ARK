@@ -961,7 +961,7 @@ impl TaskRecord {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1180,7 +1180,7 @@ mod tests {
         assert_eq!(task.state, TaskState::Done);
     }
 
-    const STORED: &str = r#"{"id":"t-1","project":"p","owner":"w","objective":"x","context":"","origin":{"by":"external"},"parent":null,"children":[],"after":[],"inputs":[],"state":"queued","waiting_on":null,"attempts":0,"max_attempts":1,"budget":{"max_steps":null,"max_tokens":null,"max_model_calls":null,"timeout_secs":null,"max_delegations":null},"usage":{"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"model_calls":0,"tool_calls":0,"steps":0,"measured":true},"result":null,"error":null,"outputs":[],"tool_calls":[],"rules":[],"rules_held_back":0,"brief_tokens":0,"model":"","created_ms":1,"started_ms":null,"finished_ms":null,"run_ms":0,"pid":null,"reported":false}"#;
+    pub(crate) const STORED: &str = r#"{"id":"t-1","project":"p","owner":"w","objective":"x","context":"","origin":{"by":"external"},"parent":null,"children":[],"after":[],"inputs":[],"state":"queued","waiting_on":null,"attempts":0,"max_attempts":1,"budget":{"max_steps":null,"max_tokens":null,"max_model_calls":null,"timeout_secs":null,"max_delegations":null},"usage":{"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"model_calls":0,"tool_calls":0,"steps":0,"measured":true},"result":null,"error":null,"outputs":[],"tool_calls":[],"rules":[],"rules_held_back":0,"brief_tokens":0,"model":"","created_ms":1,"started_ms":null,"finished_ms":null,"run_ms":0,"pid":null,"reported":false}"#;
 
     #[test]
     fn a_task_stored_in_each_state_loads_and_saves_back_unchanged() {

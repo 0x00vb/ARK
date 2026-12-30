@@ -98,11 +98,12 @@ impl WorkData {
         (goal, by): (&str, &str),
         owner: &str,
         task: &TaskRecord,
-        title: &str,
+        (title, note): (String, String),
     ) -> Result<(Board, bool, WorkItem), OrchError> {
         let made = !self.boards.values().any(|board| board.is_goal(goal));
         let board = self.ensure_board(tx, project, by, goal, None)?;
-        let mut item = WorkItem::new(project, &board.id, by, title);
+        let mut item = WorkItem::new(project, &board.id, by, &title);
+        (item.title, item.note) = (title, note);
         item.move_to(WorkState::Doing, None);
         item.handed = true;
         item.owner = Some(owner.to_string());
@@ -132,14 +133,14 @@ impl WorkData {
     }
 
     fn apply(&self, item: &mut WorkItem, by: &str, change: WorkChange) -> Result<(), OrchError> {
+        shown(item, |id| self.tasks.get(id));
         if let Some(title) = change.title {
             if title.trim().is_empty() {
                 return Err(OrchError::NotAllowed("an item needs a title".into()));
             }
-            item.title = clip(title.trim(), 200);
-        }
-        if let Some(note) = change.note {
-            item.note = clip(&note, 4000);
+            (item.title, item.note) = titled(&title, change.note.as_deref().unwrap_or(&item.note));
+        } else if let Some(note) = change.note {
+            item.note = clip(&note, NOTE);
         }
         if let Some(owner) = change.owner {
             let owner = match owner.trim() {
@@ -365,22 +366,26 @@ impl Inner {
                 .any(|task| !task.state.is_final());
             // An item a schedule made for this run alone ends with the run, however it went: the
             // next run makes its own, and the schedule says how the last one ended.
-            let ends_with_run = !others_open
-                && match &task.schedule {
-                    Some(schedule) => tx
-                        .get_record(SCHEDULE, schedule)?
-                        .map(serde_json::from_value::<ScheduleRecord>)
-                        .transpose()?
-                        .is_some_and(|s| s.task.item.is_none()),
-                    None => false,
-                };
+            let schedule = match &task.schedule {
+                Some(schedule) => tx
+                    .get_record(SCHEDULE, schedule)?
+                    .map(serde_json::from_value::<ScheduleRecord>)
+                    .transpose()?,
+                None => None,
+            };
+            let ends_with_run =
+                !others_open && schedule.as_ref().is_some_and(|s| s.task.item.is_none());
+            // A run that goes on by itself leaves its item in progress, with no line.
+            let goes_on = schedule
+                .as_ref()
+                .is_some_and(|s| continuation_of(task, s).is_some());
             let stop = |item: &mut WorkItem, why: String| {
                 item.step(&task.owner, why.clone());
                 if ends_with_run {
                     item.move_to(WorkState::Done, Some(now_ms()));
                     item.blocked = None;
                 } else if item.state() != WorkState::Done {
-                    item.blocked = Some(why);
+                    item.blocked = (!goes_on).then_some(why);
                 }
             };
             match task.state {
@@ -396,15 +401,8 @@ impl Inner {
                     }
                 }
                 TaskState::Failed => {
-                    let why = match task.stopped_early() {
-                        Some(why) => why.to_string(),
-                        None => format!(
-                            "{} failed: {}",
-                            task.id,
-                            clip(task.error.as_deref().unwrap_or("no reason given"), 200)
-                        ),
-                    };
-                    stop(item, why);
+                    let why = calm(task.error.as_deref().unwrap_or_default());
+                    stop(item, task.stopped_early().unwrap_or(why).to_string());
                 }
                 TaskState::Cancelled => {
                     item.step(&task.owner, format!("{} was cancelled", task.id));
@@ -423,6 +421,25 @@ impl Inner {
             tx.put_record(WORK, id, &serde_json::to_value(&item)?)?;
             tx.put_record(SETTLED, &receipt_id, &receipt)?;
             Ok(((), vec![changed(item, &task.owner)]))
+        })
+    }
+
+    /// The card of a run that was to go on and will not: it says it stopped.
+    pub(super) fn stop_card(&self, task: &str) -> Result<(), OrchError> {
+        self.with_work(|data, tx| {
+            let open = |id: &String| data.tasks.get(id).is_some_and(|t| !t.state.is_final());
+            let Some(item) = data.items.values_mut().find(|item| {
+                item.state() == WorkState::Doing
+                    && item.tasks.iter().any(|id| id == task)
+                    && !item.tasks.iter().any(open)
+            }) else {
+                return Ok(((), vec![]));
+            };
+            let by = item.owner.clone().unwrap_or_else(|| PERSON.to_string());
+            item.set_blocked(&by, Some(calm(BUDGET_EXCEEDED).to_string()));
+            tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
+            let event = changed(item, &by);
+            Ok(((), vec![event]))
         })
     }
 
@@ -486,7 +503,7 @@ impl Inner {
             };
             let mut item = WorkItem::new(self.project.id.as_str(), &board.id, by, title.trim());
             item.outside = outside.to_string();
-            change.title = None;
+            change.title = Some(title.to_string());
             item.move_to(
                 change.state.take().unwrap_or(WorkState::Todo),
                 Some(now_ms()),

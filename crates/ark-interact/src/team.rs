@@ -692,8 +692,10 @@ pub async fn check(
     })
 }
 
-fn same_title(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+/// Whether an item's title is the one `asked` for: long words are cut to a title.
+fn same_title(a: &str, asked: &str) -> bool {
+    let asked = ark_orchestrate::board::titled(asked, "").0;
+    a.trim().eq_ignore_ascii_case(&asked)
 }
 
 fn open_outside(o: &Orchestrator) -> usize {
@@ -1121,4 +1123,16 @@ pub fn status(o: &Orchestrator, program: &str) -> Result<Value> {
         "tasks": tasks,
         "schedules": schedules,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_title;
+
+    #[test]
+    fn a_long_task_title_still_names_the_item_it_made() {
+        let asked = format!("Write the copy of the site, {}", "with care ".repeat(12));
+        let made = ark_orchestrate::board::titled(&asked, "").0;
+        assert!(same_title(&made, &asked) && !same_title("Write", &asked));
+    }
 }

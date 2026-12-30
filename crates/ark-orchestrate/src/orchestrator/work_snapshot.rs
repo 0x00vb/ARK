@@ -167,6 +167,8 @@ fn entry(
         .collect::<Result<Vec<_>, _>>()?;
     general.sort_by_key(|(receipt, _, _)| (receipt.turn, receipt.created_ms));
     let failures = resolution::failures(tx, user, &item, &tasks, &general)?;
+    let mut item = item;
+    crate::board::shown(&mut item, |id| tasks.iter().find(|task| task.id == id));
     Ok(WorkEntry {
         targets: submissions
             .iter()

@@ -304,6 +304,11 @@ impl Adapter for GroupTools {
     }
 }
 
+/// The `title` a hand-off may give its card.
+fn title_property() -> Value {
+    json!({ "type": "string", "description": "up to 80 characters: what is done when it is done, in the person's language" })
+}
+
 /// `work.later`: hand the turn's own work to the background and answer later in the same chat
 /// (ADR 0118). Registered only for a chat turn: the person's or a group chat's.
 pub(crate) struct LaterTools {
@@ -330,7 +335,8 @@ impl Adapter for LaterTools {
             "type": "object",
             "required": ["brief"],
             "properties": {
-                "brief": { "type": "string", "maxLength": 8000, "description": "what to find out or do, with everything it needs" }
+                "brief": { "type": "string", "maxLength": 8000, "description": "what to find out or do, with everything it needs" },
+                "title": title_property()
             }
         }))]
     }
@@ -357,7 +363,12 @@ impl Adapter for LaterTools {
             .upgrade()
             .ok_or_else(|| AdapterError::Tool("the orchestrator is gone".into()))?;
         let already = orch
-            .work_later(&self.agent, &self.task, brief)
+            .work_later(
+                &self.agent,
+                &self.task,
+                brief,
+                input.get("title").and_then(Value::as_str).unwrap_or(""),
+            )
             .await
             .map_err(|e| AdapterError::Tool(e.to_string()))?;
         Ok(ActionOutput::json(json!({
@@ -585,6 +596,7 @@ impl Adapter for AgentTools {
             "properties": {
                 "to": { "type": "string", "description": format!("the agent's name: {}; also agents you created{}", self.contact_list(), self.across_note()) },
                 "objective": { "type": "string", "maxLength": 8000, "description": if self.comes_back { "self-contained brief; returns immediately; when every colleague you started has finished, their results come back to this chat and you continue" } else { "self-contained brief; returns immediately, no waiting or automatic reply" } },
+                "title": title_property(),
                 "context": { "type": "string", "maxLength": 16000, "description": "necessary information only; the recipient does not see your transcript" }
             }
         }));
@@ -611,6 +623,7 @@ impl Adapter for AgentTools {
                     "properties": {
                         "to": { "type": "string", "enum": names },
                         "objective": { "type": "string", "description": "what the agent must achieve" },
+                        "title": title_property(),
                         "context": { "type": "string", "description": "only what it needs to know; it does not see your conversation" },
                         "artifacts": { "type": "array", "items": { "type": "string" }, "description": "art:<id> of artifacts it may use" },
                         "wait": { "type": "boolean", "description": "wait for the result (default true); false returns the task id at once" }
@@ -1019,7 +1032,9 @@ impl Adapter for AgentTools {
                             &self.task,
                             label.clone(),
                             named.project.clone(),
-                            &TaskSpec::new(s("objective")).context(s("context")),
+                            &TaskSpec::new(s("objective"))
+                                .context(s("context"))
+                                .title(s("title")),
                         )
                         .await
                         .map_err(|e| AdapterError::Tool(e.to_string()))?;
@@ -1056,7 +1071,9 @@ impl Adapter for AgentTools {
                                     &self.agent,
                                     &self.task,
                                     &other,
-                                    TaskSpec::new(s("objective")).context(s("context")),
+                                    TaskSpec::new(s("objective"))
+                                        .context(s("context"))
+                                        .title(s("title")),
                                 )
                                 .await
                                 .map_err(|e| AdapterError::Tool(e.to_string()))?;
@@ -1076,7 +1093,9 @@ impl Adapter for AgentTools {
                         &self.agent,
                         &self.task,
                         &to,
-                        TaskSpec::new(s("objective")).context(s("context")),
+                        TaskSpec::new(s("objective"))
+                            .context(s("context"))
+                            .title(s("title")),
                     )
                     .await
                     .map_err(|e| AdapterError::Tool(e.to_string()))?;
@@ -1103,6 +1122,7 @@ impl Adapter for AgentTools {
                     .unwrap_or_default();
                 let spec = TaskSpec::new(s("objective"))
                     .context(s("context"))
+                    .title(s("title"))
                     .artifacts(artifacts);
                 if spec.objective.is_empty() {
                     return Err(AdapterError::bad_input(action, "an objective is required"));
@@ -1753,6 +1773,7 @@ impl Adapter for ChatTools {
                 "properties": {
                     "to": { "type": "string", "description": "the agent's name" },
                     "objective": { "type": "string", "description": "what the agent must achieve" },
+                    "title": title_property(),
                     "context": { "type": "string", "description": "only what it needs to know; it does not see this conversation" },
                     "item": { "type": "string", "description": "the board item (w-…) this task works on; the item then follows the task" },
                     "wait": { "type": "boolean", "description": if self.chat.is_some() { "wait for the result (default true); false returns at once, the task runs on and its result is posted in this chat" } else { "wait for the result (default true); false returns at once and the task runs on" } }
@@ -1846,7 +1867,9 @@ impl Adapter for ChatTools {
                 let to = crate::names::resolve(s("to"), &live)
                     .map_err(|e| AdapterError::bad_input(action, e))?;
                 let to = to.as_str();
-                let mut spec = TaskSpec::new(s("objective")).context(s("context"));
+                let mut spec = TaskSpec::new(s("objective"))
+                    .context(s("context"))
+                    .title(s("title"));
                 if spec.objective.is_empty() {
                     return Err(AdapterError::bad_input(action, "an objective is required"));
                 }
@@ -2095,8 +2118,8 @@ impl Adapter for BoardTools {
                             "type": "object",
                             "required": ["title"],
                             "properties": {
-                                "title": { "type": "string", "description": "short, what is done when it is done" },
-                                "note": { "type": "string" },
+                                "title": { "type": "string", "description": "up to 80 characters: what is done when it is done, in the person's language" },
+                                "note": { "type": "string", "description": "the description: where the detail goes" },
                                 "due": { "type": "string", "description": "YYYY-MM-DD" },
                                 "owner": { "type": "string", "description": match self.writer {
                                     BoardWriter::Chat => "an agent, or user for the person",
@@ -2124,8 +2147,8 @@ impl Adapter for BoardTools {
                     "blocked": { "type": "string" },
                     "due": { "type": "string", "description": "YYYY-MM-DD; empty clears it" },
                     "owner": { "type": "string" },
-                    "note": { "type": "string" },
-                    "title": { "type": "string" }
+                    "note": { "type": "string", "description": "the description: where the detail goes" },
+                    "title": { "type": "string", "description": "up to 80 characters" }
                 }
             })),
             ActionDescriptor::new(

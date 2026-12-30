@@ -1011,8 +1011,9 @@ impl Inner {
         agent: &str,
         task: &str,
         brief: &str,
+        title: &str,
     ) -> Result<bool, OrchError> {
-        self.hand_off(agent, task, brief, None).await
+        self.hand_off(agent, task, brief, title, None).await
     }
 
     /// Open a listed chat of the same agent on the model the person named, with `brief` as its
@@ -1088,7 +1089,7 @@ impl Inner {
             title: format!("{} · {}", clip(title.trim(), 60), model.name),
             model: model.clone(),
         };
-        let already = self.hand_off(agent, task, brief, Some(opened)).await?;
+        let already = self.hand_off(agent, task, brief, "", Some(opened)).await?;
         Ok((model, already))
     }
 
@@ -1101,6 +1102,7 @@ impl Inner {
         agent: &str,
         task: &str,
         brief: &str,
+        title: &str,
         opened: Option<Opened>,
     ) -> Result<bool, OrchError> {
         let _guard = self.conversations.lock().await;
@@ -1200,7 +1202,10 @@ impl Inner {
                 lane.set_execution_mode(&self.engine, lane.execution_mode_revision(), mode)?;
             }
         }
-        let mut spec = TaskSpec::new(brief).work(task).thread(lane.id().as_str());
+        let mut spec = TaskSpec::new(brief)
+            .title(title)
+            .work(task)
+            .thread(lane.id().as_str());
         spec.later = true;
         if opened.is_some() {
             spec.opened = true;

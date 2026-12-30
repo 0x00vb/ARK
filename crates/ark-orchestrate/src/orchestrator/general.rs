@@ -509,8 +509,9 @@ impl Orchestrator {
                                 .error
                                 .clone()
                                 .unwrap_or_else(|| "the conversation was interrupted".into());
-                            item.blocked = Some(error.clone());
-                            item.step(PERSON, clip(&error, 200));
+                            let why = crate::board::calm(&error);
+                            item.blocked = Some(why.to_string());
+                            item.step(PERSON, why);
                         }
                         GeneralWorkState::Cancelled => {
                             item.move_to(WorkState::Todo, None);

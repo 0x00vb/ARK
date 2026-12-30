@@ -582,10 +582,15 @@ async fn a_continuation_that_cannot_start_counts_as_a_failure() {
         ],
     );
     let o = app.agent(m).await;
+    let w = o
+        .add_work("user", "The report", WorkChange::default())
+        .unwrap();
     let s = o
         .schedule(
             "w",
-            TaskSpec::new("write link/out.md").expect(["link/out.md"]),
+            TaskSpec::new("write link/out.md")
+                .expect(["link/out.md"])
+                .item(&w.id),
             When::every_minutes(60),
         )
         .unwrap();
@@ -605,6 +610,42 @@ async fn a_continuation_that_cannot_start_counts_as_a_failure() {
         after.partial()
     );
     assert_eq!(o.schedule_runs(&s.id, 10).len(), 1);
+    until("its card says it stopped", || {
+        o.work_item(&w.id).unwrap().blocked.as_deref()
+            == Some("It stopped here before it was done.")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_card_of_a_run_that_goes_on_by_itself_carries_no_line() {
+    let app = App::new();
+    let m = Script::new("script", vec![put("a.md"), put("b.md"), answer("finished")]);
+    let o = app.agent(m).await;
+    let w = o
+        .add_work("user", "The report", WorkChange::default())
+        .unwrap();
+    let mut events = o.subscribe();
+    let s = o
+        .schedule(
+            "w",
+            TaskSpec::new("write it")
+                .item(&w.id)
+                .budget(Budget::default().model_calls(1)),
+            When::every_minutes(60),
+        )
+        .unwrap();
+    o.run_schedule_now(&s.id).await.unwrap();
+    until("the continuation ends", || {
+        o.work_item(&w.id).unwrap().state() == ark_orchestrate::WorkState::Done
+    })
+    .await;
+    assert_eq!(o.schedule_runs(&s.id, 10).len(), 2);
+    while let Ok(event) = events.try_recv() {
+        if let EventKind::Work { item, .. } = event.kind {
+            assert_eq!(item.blocked, None);
+        }
+    }
 }
 
 #[tokio::test]

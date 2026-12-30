@@ -358,6 +358,10 @@ impl Budget {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TaskSpec {
     pub objective: String,
+    /// The title of the card made for it ([`crate::board::TITLE`]); without one the card's
+    /// title comes from the objective.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// What the agent needs to know beyond the objective. The agent does not see the
     /// conversation of whoever created the task, only this.
     #[serde(default)]
@@ -456,6 +460,11 @@ impl TaskSpec {
     }
     pub fn context(mut self, c: impl Into<String>) -> Self {
         self.context = c.into();
+        self
+    }
+    /// An empty one is none.
+    pub fn title(mut self, title: &str) -> Self {
+        self.title = Some(title.trim().to_string()).filter(|t| !t.is_empty());
         self
     }
     pub fn artifacts<S: Into<String>>(mut self, ids: impl IntoIterator<Item = S>) -> Self {

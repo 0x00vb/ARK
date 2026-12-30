@@ -11,6 +11,7 @@
 - A program's tasks for one agent run at once: each takes a chat of its own that is free, else a new one. Before, they waited for each other.
 - A Claude, Codex or OpenCode subscription runs 8 tasks at a time, not 2: as many as ARK runs in all. `ARK_<ACCOUNT>_CONCURRENCY` still sets it.
 - The token limits of a run and of an agent's day count new tokens only, not the ones the provider had cached. A long run was ended at 4,000,000 when most of it was the same conversation sent again.
+- A board item's title is at most 80 characters and never cut with "…": longer words give a short title and the whole text as its description. `agents.start`, `agents.delegate` and `work.later` take an optional `title`, and `TaskSpec` has a `title` field (ADR 0134). A client's work item has `note`.
 
 ### Fixed
 
@@ -20,6 +21,7 @@
 - A picture of a page taken right after it opened no longer fails with "Not attached to an active page".
 - A task that waits for its agent or for a free place says "waiting for its turn", not that the agent is busy or how many slots an account has.
 - A command with a wrong path says which path is missing, not that a program is not installed.
+- A board item no longer shows a task id, a limit's name or seconds: it says why it stopped, or "It did not finish.". Items saved before are shown that way too (ADR 0172).
 
 ## [0.83.0] - 2026-12-30
 

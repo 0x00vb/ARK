@@ -55,6 +55,8 @@ pub struct WorkView {
     pub id: String,
     pub project: String,
     pub title: String,
+    /// Its description.
+    pub note: String,
     pub target: Option<ark_orchestrate::WorkTarget>,
     pub start_receipt: Option<String>,
     pub conversation: Option<String>,
@@ -223,7 +225,10 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
     let summary = retained_answer(&entry).map(|answer| clip(&answer, 600));
     let error = unresolved
         .last()
-        .map(|failure| clip(&failure.error, 500))
+        .map(|failure| {
+            ark_orchestrate::stopped_words(&failure.error)
+                .map_or_else(|| clip(&failure.error, 500), str::to_string)
+        })
         .or_else(|| {
             (!entry.missing_tasks.is_empty()).then(|| "Some work records are unavailable".into())
         })
@@ -284,6 +289,7 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
         id: entry.item.id,
         project: entry.item.project,
         title: entry.item.title,
+        note: entry.item.note,
         conversation: entry.item.conversation,
         conversation_missing: entry.conversation_missing,
         root_task: entry.item.tasks.first().cloned(),

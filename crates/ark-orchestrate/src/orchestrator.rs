@@ -34,7 +34,8 @@ use ark_tools::{action_matches, Registry};
 use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::board::{
-    self, rank_before, Board, WorkChange, WorkItem, WorkState, BOARD, FIRST_GOAL, PERSON, WORK,
+    self, calm, rank_before, shown, titled, Board, WorkChange, WorkItem, WorkState, BOARD,
+    FIRST_GOAL, NOTE, PERSON, WORK,
 };
 use crate::brief::{clip, Brief};
 use crate::event::{EventKind, OrchEvent};
@@ -264,6 +265,15 @@ fn limit_error(limit: &str) -> String {
 }
 
 /// Not a run that went in circles: it would do the same again.
+/// Why another run carries on from `run`, when one does.
+fn continuation_of(run: &TaskRecord, s: &ScheduleRecord) -> Option<String> {
+    let held = match run.previous_run {
+        None => 0,
+        Some(_) => s.continuations(),
+    };
+    partial_stop(run).filter(|_| held < crate::schedule::MAX_CONTINUATIONS && !s.paused())
+}
+
 fn partial_stop(run: &TaskRecord) -> Option<String> {
     if run.looped
         || run.daily_capped()
@@ -1579,7 +1589,11 @@ impl Orchestrator {
     /// [`crate::board`].
     pub fn board(&self) -> Vec<WorkItem> {
         let st = self.inner.state.lock().unwrap();
-        board::ordered(st.work.values().cloned().collect())
+        let mut items: Vec<WorkItem> = st.work.values().cloned().collect();
+        for item in &mut items {
+            board::shown(item, |id| st.tasks.get(id).map(|t| &t.record));
+        }
+        board::ordered(items)
     }
 
     /// The project's boards, the latest activity first.
@@ -1616,7 +1630,10 @@ impl Orchestrator {
     }
 
     pub fn work_item(&self, id: &str) -> Option<WorkItem> {
-        self.inner.state.lock().unwrap().work.get(id).cloned()
+        let st = self.inner.state.lock().unwrap();
+        let mut item = st.work.get(id).cloned()?;
+        board::shown(&mut item, |id| st.tasks.get(id).map(|t| &t.record));
+        Some(item)
     }
 
     /// Add an item, at the end of its column unless `change.before` places it. `by` is who adds
@@ -2442,10 +2459,8 @@ impl Inner {
         }
         let mut refused = Vec::new();
         let first = run.previous_run.is_none();
-        let held = if first { 0 } else { s.continuations() };
         let partial = partial_stop(run);
-        let continuing =
-            partial.is_some() && held < crate::schedule::MAX_CONTINUATIONS && !s.paused();
+        let continuing = continuation_of(run, &s).is_some();
         let count = if s.counted() == Some(run.id.as_str()) {
             Count::Skip
         } else {
@@ -2553,6 +2568,11 @@ impl Inner {
         }) else {
             return;
         };
+        if let Some(task) = &changed.last_task {
+            if let Err(error) = self.stop_card(task) {
+                tracing::error!(%task, %error, "could not update its work item");
+            }
+        }
         if !failed || changed.failures() < MAX_FAILURES {
             return;
         }
@@ -3876,7 +3896,7 @@ impl Inner {
                             (goal, by),
                             owner,
                             &record,
-                            &card_title(&spec.objective),
+                            card_words(&spec),
                         )?;
                         record.item = Some(w.id.clone());
                         made_board = made.then_some((board, by.clone()));
@@ -6987,7 +7007,7 @@ impl Inner {
                             (goal, by),
                             &owner,
                             &record,
-                            &card_title(&spec.objective),
+                            card_words(spec),
                         )?;
                         record.item = Some(w.id.clone());
                         made_board = made.then_some((board, by.clone()));
@@ -7601,7 +7621,7 @@ fn from_elsewhere(st: &State, task: &str) -> bool {
 
 /// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent
 /// starts or delegates, and work a turn hands on to later, gets a card on the board of the
-/// request it serves (the goal is that request's first line), owned by the agent that does it.
+/// request it serves (the goal is that request's title), owned by the agent that does it.
 fn card_goal(
     st: &State,
     spec: &TaskSpec,
@@ -7618,27 +7638,29 @@ fn card_goal(
     };
     let root = Inner::conversation_root(st, from).ok()?;
     let request = &st.tasks.get(&root)?.record.objective;
-    let goal = card_title(request);
+    let goal = derived_title(&ark_runtime::scrub_text(request)).0;
     (!goal.is_empty()).then_some((goal, by))
 }
 
-/// The first line of a request or brief, cut at a word near 60 characters.
-fn card_title(text: &str) -> String {
-    let text = ark_runtime::scrub_text(text);
-    let line = text
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    if line.chars().count() <= 60 {
-        return line.trim_end_matches(['.', ':', ',']).to_string();
+/// The title and description made from a request or brief alone: a title that is a sentence
+/// drops its full stop.
+fn derived_title(words: &str) -> (String, String) {
+    let (title, note) = board::titled(words, "");
+    (title.trim_end_matches(['.', ':', ',']).to_string(), note)
+}
+
+/// The title and description of the card made for a hand-off: the title it was given, with the
+/// brief as its description, else both from the brief.
+fn card_words(spec: &TaskSpec) -> (String, String) {
+    let brief = ark_runtime::scrub_text(spec.objective.trim());
+    match spec.title.as_deref().map(str::trim) {
+        Some(title) if !title.is_empty() => {
+            let title = ark_runtime::scrub_text(title);
+            let note = if brief == title { "" } else { &brief };
+            board::titled(&title, note)
+        }
+        _ => derived_title(&brief),
     }
-    let cut: String = line.chars().take(60).collect();
-    let cut = match cut.rfind(' ') {
-        Some(i) if i > 30 => &cut[..i],
-        _ => cut.as_str(),
-    };
-    format!("{}…", cut.trim_end_matches(['.', ':', ',', ' ']))
 }
 
 /// The process stops in this run: its answers carry into the run that continues it.

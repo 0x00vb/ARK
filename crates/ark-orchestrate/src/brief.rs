@@ -132,13 +132,17 @@ impl Brief<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let from_brief = self
-            .item
-            .is_some_and(|w| w.handed && w.note.trim().is_empty() && earlier.is_empty());
+        // Its description is then empty or the brief itself.
+        let from_brief = self.item.is_some_and(|w| {
+            let note = w.note.trim_end_matches('…').trim();
+            w.handed
+                && earlier.is_empty()
+                && ark_runtime::scrub_text(t.objective.trim()).starts_with(note)
+        });
         if let Some(w) = self.item.filter(|_| !from_brief) {
             let _ = write!(s, "\n== BOARD ITEM ==\n{} {}\n", w.id, w.title);
             if !w.note.trim().is_empty() {
-                let _ = writeln!(s, "Note: {}", clip(&w.note, 600));
+                let _ = writeln!(s, "Note: {}", clip(&w.note, crate::board::NOTE));
             }
             let skip = earlier.len().saturating_sub(ITEM_STEPS);
             for st in &earlier[skip..] {

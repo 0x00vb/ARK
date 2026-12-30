@@ -402,7 +402,8 @@ async fn a_failure_blocks_the_item_a_retry_clears_it_and_a_cancel_puts_it_back()
     let after = o.work_item(&w.id).unwrap();
     assert_eq!(after.state(), WorkState::Doing);
     let blocked = after.blocked.clone().unwrap();
-    assert!(blocked.starts_with(&format!("{t} failed")), "{blocked}");
+    assert_eq!(blocked, "It did not finish.");
+    assert!(done.error.unwrap().contains("the model is down"));
     // Blocked on an agent: not the person's to answer.
     assert!(!after.needs_person());
     writer.fail.store(0, Ordering::SeqCst);
@@ -430,6 +431,88 @@ async fn a_failure_blocks_the_item_a_retry_clears_it_and_a_cancel_puts_it_back()
     let w = o2.work_item(&w.id).unwrap();
     assert_eq!(w.state(), WorkState::Todo);
     assert!(w.log.last().unwrap().text.ends_with("was cancelled"));
+}
+
+#[tokio::test]
+async fn a_hand_off_makes_a_card_with_a_whole_title_and_its_brief_as_the_description() {
+    let brief = "Ajustar y verificar en navegador local las landings de demanda, en el worktree existente repo-landings-demanda (rama ark/landings-demanda, commit fe1c1e40).\n1. En los rubros...";
+    let f = fixture(Script::new("chat", vec![]));
+    let lead = Script::new(
+        "lead",
+        vec![
+            calls(vec![
+                (
+                    "agents.delegate",
+                    json!({ "to": "writer", "objective": brief }),
+                ),
+                (
+                    "agents.delegate",
+                    json!({ "to": "editor", "objective": brief, "title": "Landings verificadas" }),
+                ),
+            ]),
+            answer("done"),
+        ],
+    );
+    let writer = Script::new("writer", vec![answer("ok")]);
+    let editor = Script::new("editor", vec![answer("ok")]);
+    let o = orch(
+        &f,
+        vec![
+            ("lead", lead),
+            ("writer", writer.clone()),
+            ("editor", editor),
+        ],
+    );
+    for name in ["writer", "editor"] {
+        o.spawn(AgentSpec::new(name).model(name)).await.unwrap();
+    }
+    o.spawn(AgentSpec::new("lead").model("lead").delegates_to(["*"]))
+        .await
+        .unwrap();
+    o.run("lead", TaskSpec::new("Fix the landings"))
+        .await
+        .unwrap();
+    let card = |owner: &str| {
+        o.board()
+            .into_iter()
+            .find(|w| w.owner.as_deref() == Some(owner))
+            .unwrap()
+    };
+    assert_eq!(
+        card("writer").title,
+        "Ajustar y verificar en navegador local las landings de demanda"
+    );
+    assert_eq!(card("writer").note, brief);
+    assert_eq!(card("editor").title, "Landings verificadas");
+    assert_eq!(card("editor").note, brief);
+    let asked = writer.texts().remove(0);
+    assert!(!asked.contains("== BOARD ITEM =="), "{asked}");
+}
+
+#[tokio::test]
+async fn a_long_title_from_board_add_or_a_change_is_split_not_cut() {
+    let f = fixture(Script::new("chat", vec![]));
+    let o = orch(&f, vec![]);
+    let long = format!("Write the copy of the site, {}", "with care ".repeat(12));
+    let w = o
+        .add_work(PERSON, &long, WorkChange::default().note("Ask Rosa."))
+        .unwrap();
+    assert_eq!(
+        w.title,
+        "Write the copy of the site, with care with care with care with care with care"
+    );
+    assert_eq!(w.note, format!("{}\n\nAsk Rosa.", long.trim()));
+    let w = o
+        .change_work(PERSON, &w.id, WorkChange::default().title("Short"))
+        .unwrap();
+    assert_eq!(
+        (w.title.as_str(), w.note.contains("Ask Rosa.")),
+        ("Short", true)
+    );
+    let w = o
+        .change_work(PERSON, &w.id, WorkChange::default().note("n".repeat(8_000)))
+        .unwrap();
+    assert_eq!(w.note.len(), 8_000);
 }
 
 #[tokio::test]

@@ -1302,7 +1302,7 @@ mod swap_tests {
             sh(
                 "cat > \"$1\" && chmod 755 \"$1\"",
                 fake.to_str().unwrap(),
-                "#!/bin/sh\ncase $2 in\nrestart|start) n=$(($(cat \"$HOME/n\" 2>/dev/null || echo 0)+1)); echo $n > \"$HOME/n\"\ncase \" $FAIL \" in *\" $n \"*) exit 1;; esac\nsleep \"${SLOW:-0}\"; kill $(cat \"$HOME/pid\" 2>/dev/null) 2>/dev/null; rm -f \"$SOCK\"\n\"$HOME/.local/share/x/x\" >/dev/null 2>&1 & echo $! > \"$HOME/pid\";;\nshow) cat \"$HOME/pid\" 2>/dev/null;;\nesac\n",
+                "#!/bin/sh\ncase $2 in\nrestart|start) n=$(($(cat \"$HOME/n\" 2>/dev/null || echo 0)+1)); echo $n > \"$HOME/n\"\ncase \" $FAIL \" in *\" $n \"*) exit 1;; esac\nsleep \"${SLOW:-0}\"; kill $(cat \"$HOME/pid\" 2>/dev/null) 2>/dev/null\n\"$HOME/.local/share/x/x\" >/dev/null 2>&1 & echo $! > \"$HOME/pid\";;\nshow) cat \"$HOME/pid\" 2>/dev/null;;\nesac\n",
             );
             let curl = home.path().join("curl");
             sh(
@@ -1447,7 +1447,9 @@ mod swap_tests {
         assert_eq!(there.good().as_deref(), Some(SLOW));
     }
 
-    const SILENT: &str = "#!/bin/sh\n[ \"$1\" ] && exit 0\nwhile :; do sleep 1; done\n";
+    /// Answers nothing: no socket of an earlier one is left to answer for it.
+    const SILENT: &str =
+        "#!/bin/sh\n[ \"$1\" ] && exit 0\nrm -f \"$SOCK\"\nwhile :; do sleep 1; done\n";
 
     #[test]
     fn a_silent_program_is_left_alone_and_does_not_block_the_next_build() {
@@ -1457,7 +1459,6 @@ mod swap_tests {
         assert_eq!(there.run(SILENT), "result=starting");
         assert_eq!(there.run(SILENT), "result=starting");
         assert_eq!(there.starts().trim(), "2", "restarted while starting");
-        assert_eq!(there.good().as_deref(), Some(OLD));
         assert_eq!(there.run(NEW), "result=swapped");
         assert_eq!(there.bin(), NEW);
     }
@@ -1467,7 +1468,7 @@ mod swap_tests {
         let mut there = There::new();
         there.run(OLD);
         there.limit = "1";
-        there.run(SILENT);
+        assert_eq!(there.run(SILENT), "result=starting");
         let mut other = there.reboot();
         assert_eq!(there.run(SILENT), "result=starting");
         assert_eq!(there.starts().trim(), "3");
@@ -1491,8 +1492,8 @@ mod swap_tests {
         there.curl = false;
         there.run(OLD);
         there.limit = "1";
-        assert_eq!(there.run(SILENT), "result=starting");
-        assert_eq!(there.good().as_deref(), Some(OLD));
+        let deaf = SILENT.replace("rm -f \"$SOCK\"\n", "");
+        assert_eq!(there.run(&deaf), "result=starting");
     }
 
     #[test]

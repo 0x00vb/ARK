@@ -437,6 +437,29 @@ async fn an_opened_chat_runs_on_the_named_model_and_its_result_continues_the_ask
 }
 
 #[tokio::test]
+async fn the_chat_an_agent_that_asks_opens_is_in_ask_first_even_from_an_auto_chat() {
+    use ark_sdk::prelude::ark_core::ExecutionMode;
+    let w = world();
+    w.agents().await;
+    let spec = w.o.agent("ceo").unwrap().spec.allow_mutate(false);
+    w.o.spawn(spec).await.unwrap();
+    let asking = w.o.default_thread("ceo").unwrap();
+    let mut chat = Session::open(w.ark.engine(), &asking).unwrap().unwrap();
+    let revision = chat.execution_mode_revision();
+    chat.set_execution_mode(w.ark.engine(), revision, ExecutionMode::Auto)
+        .unwrap();
+
+    w.plan(&[open("deepseek v4", "Build what PLAN.md says")]);
+    w.o.run("ceo", said(BUILD_ON_DEEPSEEK)).await.unwrap();
+    w.finish().await;
+
+    let [opened] = w.opened().try_into().expect("one opened chat");
+    let thread = opened.thread.expect("a chat of its own");
+    let stored = Session::open(w.ark.engine(), &thread).unwrap().unwrap();
+    assert_eq!(stored.execution_mode(), ExecutionMode::Manual);
+}
+
+#[tokio::test]
 async fn an_unknown_or_tied_model_makes_nothing_and_lists_the_ready_ones() {
     let w = world();
     w.agents().await;

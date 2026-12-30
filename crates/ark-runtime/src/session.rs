@@ -116,6 +116,20 @@ impl SessionUsage {
     }
 }
 
+/// What is chosen for a new chat. Whatever is left out is the default.
+#[derive(Clone, Debug, Default)]
+pub struct NewChat {
+    /// Chosen by a trusted caller, else a new one.
+    pub id: Option<SessionId>,
+    pub model: Option<String>,
+    /// `None`: nobody chose a mode, so it is Auto.
+    pub mode: Option<ExecutionMode>,
+    pub title: String,
+    pub background: bool,
+    /// The work item it is the conversation of.
+    pub work_item: Option<String>,
+}
+
 /// The persisted header of a session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionRecord {
@@ -183,6 +197,20 @@ impl SessionRecord {
         } else {
             self.execution_mode
         }
+    }
+
+    /// The record of a new chat, not stored yet ([`Session::create`] stores it).
+    pub fn new_chat(project: ProjectId, chat: NewChat) -> Self {
+        let id = chat.id.unwrap_or_default();
+        let mut record = Self::empty(id, project, CarryPolicy::default(), chat.model);
+        record.title = clip(&chat.title, 80);
+        record.background = chat.background;
+        record.work_item = chat.work_item;
+        if let Some(mode) = chat.mode.filter(|mode| *mode != record.execution_mode) {
+            record.execution_mode = mode;
+            record.execution_mode_revision = 1;
+        }
+        record
     }
 
     pub fn empty(
@@ -813,47 +841,15 @@ pub struct Session {
 }
 
 impl Session {
-    /// Start a new, empty session in `project`.
-    pub fn start(engine: &Engine, project: &ProjectId) -> Result<Session, AgentError> {
-        Self::start_with(engine, project, CarryPolicy::default())
-    }
-
-    /// Start a new, empty session with an identity chosen by a trusted caller.
-    pub fn start_named(
-        engine: &Engine,
-        id: SessionId,
-        project: &ProjectId,
-    ) -> Result<Session, AgentError> {
-        Self::start_named_with_model(engine, id, project, CarryPolicy::default(), None)
-    }
-
-    pub fn start_named_model(
-        engine: &Engine,
-        id: SessionId,
-        project: &ProjectId,
-        model: String,
-    ) -> Result<Session, AgentError> {
-        Self::start_named_with_model(engine, id, project, CarryPolicy::default(), Some(model))
-    }
-
-    pub fn start_with(
+    /// Start the chat `chat` describes in `project`. Every chat is started here, or, where it is
+    /// stored inside another write, made by [`SessionRecord::new_chat`].
+    pub fn create(
         engine: &Engine,
         project: &ProjectId,
-        policy: CarryPolicy,
+        chat: NewChat,
     ) -> Result<Session, AgentError> {
-        Self::start_named_with_model(engine, SessionId::new(), project, policy, None)
-    }
-
-    fn start_named_with_model(
-        engine: &Engine,
-        id: SessionId,
-        project: &ProjectId,
-        policy: CarryPolicy,
-        model: Option<String>,
-    ) -> Result<Session, AgentError> {
-        let record = SessionRecord::empty(id, project.clone(), policy, model);
         let s = Session {
-            record,
+            record: SessionRecord::new_chat(project.clone(), chat),
             recent: Vec::new(),
             unread: Vec::new(),
             goal: None,
@@ -867,6 +863,39 @@ impl Session {
             &serde_json::to_value(&s.record)?,
         )?;
         Ok(s)
+    }
+
+    /// [`Session::create`] with nothing chosen.
+    pub fn start(engine: &Engine, project: &ProjectId) -> Result<Session, AgentError> {
+        Self::create(engine, project, NewChat::default())
+    }
+
+    #[cfg(test)]
+    fn start_named(
+        engine: &Engine,
+        id: SessionId,
+        project: &ProjectId,
+    ) -> Result<Session, AgentError> {
+        let chat = NewChat {
+            id: Some(id),
+            ..NewChat::default()
+        };
+        Self::create(engine, project, chat)
+    }
+
+    #[cfg(test)]
+    fn start_named_model(
+        engine: &Engine,
+        id: SessionId,
+        project: &ProjectId,
+        model: String,
+    ) -> Result<Session, AgentError> {
+        let chat = NewChat {
+            id: Some(id),
+            model: Some(model),
+            ..NewChat::default()
+        };
+        Self::create(engine, project, chat)
     }
 
     /// Reopen a session by id or unique id prefix.
@@ -2771,5 +2800,16 @@ mod tests {
         let u = s.unfinished(&engine).unwrap().unwrap();
         assert_eq!(u.error.as_deref(), Some("boom"));
         assert!(!u.stopped);
+    }
+
+    #[test]
+    fn a_new_chats_title_is_cut_as_a_renamed_ones_is() {
+        let long = "x".repeat(200);
+        let chat = NewChat {
+            title: long.clone(),
+            ..NewChat::default()
+        };
+        let record = SessionRecord::new_chat(ProjectId("p".into()), chat);
+        assert_eq!(record.title, clip(&long, 80));
     }
 }

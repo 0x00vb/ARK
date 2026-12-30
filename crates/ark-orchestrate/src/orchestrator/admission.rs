@@ -1,6 +1,6 @@
 use super::*;
-use ark_core::{Artifact, SessionId};
-use ark_runtime::session::{CarryPolicy, SessionRecord};
+use ark_core::Artifact;
+use ark_runtime::session::SessionRecord;
 use serde::{Deserialize, Serialize};
 
 pub(super) const SUBMISSION: &str = "orch_work_submission";
@@ -607,14 +607,15 @@ impl Inner {
                     }
                     conversation.clone()
                 } else {
-                    let mut header = SessionRecord::empty(
-                        SessionId::new(),
+                    let header = SessionRecord::new_chat(
                         self.project.id.clone(),
-                        CarryPolicy::default(),
-                        Some(model.clone()),
+                        NewChat {
+                            model: Some(model.clone()),
+                            title: spec.objective.trim().to_string(),
+                            work_item: Some(item.id.clone()),
+                            ..NewChat::default()
+                        },
                     );
-                    header.title = clip(spec.objective.trim(), 120);
-                    header.work_item = Some(item.id.clone());
                     tx.create_session(header.id.as_str(), &serde_json::to_value(&header)?)?;
                     let conversation = header.id.to_string();
                     if item.conversation.is_none() { item.conversation = Some(conversation.clone()); }

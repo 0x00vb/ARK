@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ark_sdk::prelude::ark_core::{Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::{CompactReport, STATE_DIGEST_ITEMS};
+use ark_sdk::prelude::ark_runtime::{CompactReport, NewChat, STATE_DIGEST_ITEMS};
 use ark_sdk::prelude::*;
 
 use crate::activity::{self, Activity, ActivityKind};
@@ -821,7 +821,11 @@ impl Siblings {
     ) -> anyhow::Result<Interaction> {
         let mut ark = self.ark.clone();
         ark.follow_current_model();
-        let session = ark.start_named_session(id, project)?;
+        let chat = NewChat {
+            id: Some(id),
+            ..NewChat::default()
+        };
+        let session = Session::create(ark.engine(), project, chat)?;
         self.open_session(ark, session, approver)
     }
 
@@ -837,7 +841,12 @@ impl Siblings {
     ) -> anyhow::Result<Interaction> {
         let mut ark = self.ark.clone();
         ark.set_router(router);
-        let session = ark.start_named_session_model(id, project, spec)?;
+        let chat = NewChat {
+            id: Some(id),
+            model: Some(spec),
+            ..NewChat::default()
+        };
+        let session = Session::create(ark.engine(), project, chat)?;
         self.open_session(ark, session, approver)
     }
 

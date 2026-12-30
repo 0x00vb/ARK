@@ -4,7 +4,7 @@
 
 use super::*;
 use ark_core::{ExecutionMode, Note, ProjectMemory};
-use ark_runtime::session::{CarryPolicy, SessionRecord};
+use ark_runtime::session::SessionRecord;
 use ark_store::Belongings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -283,14 +283,8 @@ impl Inner {
                 .transpose()?,
             None => None,
         };
-        let mut session = kept.unwrap_or_else(|| {
-            SessionRecord::empty(
-                ark_core::SessionId::new(),
-                scope.clone(),
-                CarryPolicy::default(),
-                None,
-            )
-        });
+        let mut session =
+            kept.unwrap_or_else(|| SessionRecord::new_chat(scope.clone(), NewChat::default()));
         // Another agent of this name: what the person allowed the one before is not its.
         let left = self.away(&record.scope)?;
         if !left.is_some_and(|away| bundle.moves.contains(&away.id)) {

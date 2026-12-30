@@ -1322,20 +1322,20 @@ impl Inner {
             (chat, t.origin.clone(), agent_record)
         };
         refuse_program(&record)?;
-        let mut lane = Session::start(&self.engine, &ProjectId(record.scope.clone()))?;
+        let asking = Session::open(&self.engine, &chat)?;
+        let mut lane = NewChat {
+            mode: asking.map(|asking| asking.execution_mode()),
+            ..NewChat::default()
+        };
         match &opened {
-            None => lane.set_background(&self.engine)?,
+            None => lane.background = true,
             Some(o) => {
-                lane.set_model(&self.engine, o.model.id.clone())?;
-                lane.set_title(&self.engine, &o.title)?;
+                lane.model = Some(o.model.id.clone());
+                lane.title = o.title.clone();
             }
         }
-        if let Some(asking) = Session::open(&self.engine, &chat)? {
-            let mode = asking.execution_mode();
-            if mode != ark_core::ExecutionMode::Auto {
-                lane.set_execution_mode(&self.engine, lane.execution_mode_revision(), mode)?;
-            }
-        }
+        let scope = ProjectId(record.scope.clone());
+        let lane = Session::create(&self.engine, &scope, agent_chat(&record.spec, lane))?;
         let mut spec = TaskSpec::new(brief)
             .title(title)
             .work(task)

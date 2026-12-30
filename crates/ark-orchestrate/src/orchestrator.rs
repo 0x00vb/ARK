@@ -26,7 +26,7 @@ use ark_runtime::rules::{select, RULES_BUDGET};
 use ark_runtime::skills;
 use ark_runtime::{
     AgentProfile, ApprovalDecision, ApprovalGate, ApprovalRequest, Approver, CancelToken, Engine,
-    Harness, HarnessEvent, Post, RuleBook, RulesTool, Session, Steering,
+    Harness, HarnessEvent, NewChat, Post, RuleBook, RulesTool, Session, Steering,
 };
 use ark_sdk::Ark;
 use ark_tools::{action_matches, Registry};
@@ -6796,11 +6796,9 @@ impl Inner {
 
     /// A new chat of `agent`, in the agent's own setting: Auto, or Ask first.
     pub(super) fn new_chat(&self, agent: &AgentRecord) -> Result<Session, OrchError> {
-        let mut session = Session::start(&self.engine, &ProjectId(agent.scope.clone()))?;
-        if !agent.spec.allow_mutate {
-            session.set_execution_mode(&self.engine, 0, ark_core::ExecutionMode::Manual)?;
-        }
-        Ok(session)
+        let chat = agent_chat(&agent.spec, NewChat::default());
+        let scope = ProjectId(agent.scope.clone());
+        Ok(Session::create(&self.engine, &scope, chat)?)
     }
 
     /// A new chat for a program's work, set to ask: what the person types there later reads
@@ -6810,8 +6808,11 @@ impl Inner {
         scope: &ProjectId,
         mode: ark_core::ExecutionMode,
     ) -> Result<String, OrchError> {
-        let mut session = Session::start(&self.engine, scope)?;
-        session.set_execution_mode(&self.engine, 0, mode)?;
+        let chat = NewChat {
+            mode: Some(mode),
+            ..NewChat::default()
+        };
+        let session = Session::create(&self.engine, scope, chat)?;
         Ok(session.id().to_string())
     }
 
@@ -7855,6 +7856,14 @@ impl Inner {
         });
         Ok(delivered)
     }
+}
+
+/// `chat` as a chat of an agent set to `spec`: one that asks has none in Auto (ADR 0181).
+fn agent_chat(spec: &AgentSpec, mut chat: NewChat) -> NewChat {
+    if !spec.allow_mutate && chat.mode != Some(ark_core::ExecutionMode::Plan) {
+        chat.mode = Some(ark_core::ExecutionMode::Manual);
+    }
+    chat
 }
 
 /// Asks the orchestrator's gate on behalf of one agent's task, so the person sees who asks.

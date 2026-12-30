@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- A chat is started by `Session::create` with a `NewChat`. `Session::start_named`, `start_named_model`, `start_with`, `Ark::start_named_session` and `start_named_session_model` are gone.
 - Removed, nothing used them: `ark_core::CapabilityCatalog::slugs`, `ark_model::Cli::install_blocker` (use `install_blocker_where`), `ark_model::cli::session_prompt` and `render_delta`, `ark_reach::Ssh::unshared`, `ark_runtime::distill::common_distiller` (use `DistillerSet::with_common`), `ark_store::Store::records_in_states`, and on a record transaction `create_execution_session`, `execution_invocation`, `quota_used`, `records_matching_states`, `records_states_after` and `records_matching_due`.
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
 
@@ -22,6 +23,8 @@
 
 ### Fixed
 
+- A chat that an agent set to Ask first opens says Ask first, not Auto.
+- The title of a chat made for work is cut at the same 80 characters as every other title.
 - A new network connection no longer reads the computer's certificates again: 0.6 ms instead of 106, and no wait in line when many start together (`ark_os::http`). A certificate added while ARK runs counts after a restart.
 - A message to a chat on another computer keeps its pictures, its mode and `queue`. One that cannot go is refused and nothing is sent.
 - A task from outside that waited for another now opens its own chat if the program's chat is busy when it can start, instead of waiting its turn there. It keeps the same permissions.

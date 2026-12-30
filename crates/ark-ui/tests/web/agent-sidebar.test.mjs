@@ -132,7 +132,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       control.added = params;
       return null;
     },
-    sessions: (params) => params.general ? structuredClone(generalChats) : structuredClone(generalChats.filter((chat) => chat.project === (params.project || summary.project.id))),
+    sessions: async (params) => (params.general && await control.holdGeneral, 0) || params.general ? structuredClone(generalChats) : structuredClone(generalChats.filter((chat) => chat.project === (params.project || summary.project.id))),
     agents: async (params) => {
       assert.deepEqual(params, { all: true });
       control.agentsCalls++;
@@ -464,6 +464,33 @@ test("ARK opens its newest chat with turns, in its own folder", () => fixture(as
   { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(HOUR), project: "b", project_name: "Writing" },
   { id: "chat-a", title: "First draft", turns: 2, updated_at: iso(2 * HOUR), project: "a", project_name: "Notes" },
 ] }));
+
+// The latest chat is looked up before it opens; what the person asks for meanwhile wins.
+const general = [{ id: "chat-z", title: "Trip", turns: 2, updated_at: iso(1000), project: "a", project_name: "Notes" }, { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(HOUR), project: "b", project_name: "Notes" }];
+for (const [name, ask, landed] of [
+  ["a new chat", (page) => page.keyboard.press("Meta+n"), () => window.ark.summary().session.id.startsWith("new-")],
+  ["another chat", (page) => page.evaluate(() => window.ark.openSession("chat-a")), () => window.ark.summary().session.id === "chat-a"],
+  ["another project", (page) => page.evaluate(() => window.ark.openProject("b")), () => window.ark.summary().session.id === "chat-b"],
+]) {
+  test(`ARK's latest chat does not open over ${name} asked for meanwhile`, () => fixture(async (page, { calls, control }) => {
+    let release;
+    control.holdGeneral = new Promise((resolve) => { release = resolve; });
+    const asked = page.waitForRequest((request) => (request.postData() || "").includes('"general":true'));
+    await page.locator('#agents .agent-btn[data-key="ark"]').click();
+    await asked;
+    await ask(page);
+    await page.waitForFunction(landed);
+    const chosen = await page.evaluate(() => window.ark.summary().session.id);
+    await page.locator("#input").fill("for this chat");
+    const answered = page.waitForResponse((response) => (response.request().postData() || "").includes('"general":true'));
+    release();
+    await answered;
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => window.ark.summary().session.id), chosen);
+    assert.equal(await page.locator("#input").inputValue(), "for this chat");
+    assert.equal(calls.some((call) => call.method === "open_session" && call.params.id === "chat-z"), false);
+  }, { general }));
+}
 
 test("⌘N, the tile menu and /new start a chat with the agent in view", () => fixture(async (page, { calls }) => {
   await page.keyboard.press("Meta+n");

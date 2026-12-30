@@ -215,6 +215,7 @@ const api = {
   // A code to sign in another device (Settings › Devices, ADR 0047).
   pairCode: () => transport.pairCode(),
   openSession: (id) => {
+    opens++;
     leaveStart();
     return openChat(id);
   },
@@ -1184,6 +1185,7 @@ async function arriveAt(project) {
 
 /// A new chat with ARK: in `project`, else in the folder shown now.
 async function arkNewChat(project) {
+  opens++; // a chat asked for after another wins over it
   await api.ready();
   if (registry.newChat && project && project !== currentLocation().project) {
     try { await arriveAt(project); } catch (error) { toast(error.message); return false; }
@@ -1377,7 +1379,9 @@ async function openEntry(entry) {
     return true;
   }
   if (entry.ark) {
+    const view = viewRequest;
     const newest = (await arkChats())[0];
+    if (mine !== opens || view !== viewRequest) return false;
     if (!newest) return arkNewChat();
     if (newest.id === state.sessionId && !detachedWindow) return showConversation();
     await api.openSession(newest.id);
@@ -1393,8 +1397,9 @@ async function openEntry(entry) {
   }
   // This computer's agent while the window shows a chat on another one: its chats are listed here.
   if (!await homeFor(entry, mine)) return false;
+  const view = viewRequest;
   const latest = (await agentChats(entry))[0];
-  if (mine !== opens) return false;
+  if (mine !== opens || view !== viewRequest) return false;
   // The default chat opens without an id: the view knows it before it lists the agent's chats.
   return api.openAgentChat(entry.name, { project: entry.project, conversation: latest && !latest.default ? latest.id : undefined });
 }

@@ -111,7 +111,7 @@ impl WorkData {
         let board = self.ensure_board(tx, project, by, goal, None)?;
         let mut item = WorkItem::new(project, &board.id, by, &title);
         (item.title, item.note) = (title, note);
-        item.move_to(WorkState::Doing, None);
+        item.apply(WorkEvent::Start, false, 0)?;
         item.handed = true;
         item.owner = Some(owner.to_string());
         item.outside = task.outside.clone();
@@ -215,6 +215,31 @@ impl WorkData {
     }
 }
 
+/// Whether any run of the item works: a task of an agent, or a turn of the person's own.
+pub(super) fn working(
+    tx: &RecordTransaction<'_>,
+    tasks: &HashMap<String, TaskRecord>,
+    item: &WorkItem,
+) -> Result<bool, OrchError> {
+    let mut runs = item.tasks.iter().filter_map(|id| tasks.get(id));
+    if runs.any(|task| !task.state.is_final()) {
+        return Ok(true);
+    }
+    for value in tx.list_records(admission::SUBMISSION)? {
+        let submission: admission::Submission = serde_json::from_value(value)?;
+        if submission.receipt.work == item.id
+            && matches!(submission.target, WorkTarget::General { .. })
+            && matches!(
+                general::state(tx, &submission.receipt)?,
+                GeneralWorkState::Pending | GeneralWorkState::Starting | GeneralWorkState::Running
+            )
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn claimable(
     tasks: &HashMap<String, TaskRecord>,
     damaged: &std::collections::HashSet<String>,
@@ -307,9 +332,7 @@ impl Inner {
                     {
                         claimable(&data.tasks, &data.damaged, item, &task.owner)?;
                         item.blocked = None;
-                        if item.state() != WorkState::Doing {
-                            item.move_to(WorkState::Doing, None);
-                        }
+                        item.apply(WorkEvent::Start, false, 0)?;
                         item.step(&task.owner, "running it again");
                         tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
                         tx.delete_record(SETTLED, &format!("{}/{}", item.id, task.id))?;
@@ -369,12 +392,7 @@ impl Inner {
             if tx.get_record(SETTLED, &receipt_id)?.as_ref() == Some(&receipt) {
                 return Ok(((), vec![]));
             }
-            let others_open = item
-                .tasks
-                .iter()
-                .filter(|id| *id != &task.id)
-                .filter_map(|id| data.tasks.get(id))
-                .any(|task| !task.state.is_final());
+            let working = working(tx, &data.tasks, item)?;
             // An item a schedule made for this run alone ends with the run, however it went: the
             // next run makes its own, and the schedule says how the last one ended.
             let schedule = match &task.schedule {
@@ -385,7 +403,7 @@ impl Inner {
                 None => None,
             };
             let ends_with_run =
-                !others_open && schedule.as_ref().is_some_and(|s| s.task.item.is_none());
+                !working && schedule.as_ref().is_some_and(|s| s.task.item.is_none());
             // A run that goes on by itself leaves its item in progress, with no line.
             let goes_on = schedule
                 .as_ref()
@@ -393,39 +411,35 @@ impl Inner {
             let stop = |item: &mut WorkItem, why: String| {
                 item.step(&task.owner, why.clone());
                 if ends_with_run {
-                    item.move_to(WorkState::Done, Some(now_ms()));
+                    item.apply(WorkEvent::Close, working, now_ms())?;
                     item.blocked = None;
                 } else if item.state() != WorkState::Done {
                     item.blocked = (!goes_on).then_some(why);
                 }
+                Ok::<_, board::Refused>(())
             };
             match task.state {
                 TaskState::Done if task.stopped_early().is_some() => {
-                    stop(item, task.stopped_early().unwrap_or_default().to_string());
+                    stop(item, task.stopped_early().unwrap_or_default().to_string())?;
                 }
                 TaskState::Done => {
                     let said = clip(task.result.as_deref().unwrap_or(""), 200);
                     item.step(&task.owner, format!("finished it: {said}"));
-                    if !others_open && item.state() != WorkState::Done {
-                        item.move_to(WorkState::Done, Some(now_ms()));
+                    item.apply(WorkEvent::Finish, working, now_ms())?;
+                    if item.state() == WorkState::Done {
                         item.blocked = None;
                     }
                 }
                 TaskState::Failed => {
                     let why = calm(task.error.as_deref().unwrap_or_default());
-                    stop(item, task.stopped_early().unwrap_or(why).to_string());
+                    stop(item, task.stopped_early().unwrap_or(why).to_string())?;
                 }
                 TaskState::Cancelled => {
                     item.step(&task.owner, "it was cancelled");
                     // A card made for that hand-off ends with it (ADR 0134); a planned item
                     // goes back to do.
-                    if !others_open && item.state() == WorkState::Doing {
-                        if item.handed || ends_with_run {
-                            item.move_to(WorkState::Done, Some(now_ms()));
-                        } else {
-                            item.move_to(WorkState::Todo, None);
-                        }
-                    }
+                    let done = item.handed || ends_with_run;
+                    item.apply(WorkEvent::Cancel { done }, working, now_ms())?;
                 }
                 _ => return Ok(((), vec![])),
             }
@@ -519,10 +533,8 @@ impl Inner {
             item.outside = outside.to_string();
             item.note.clear();
             change.title = Some(title.to_string());
-            item.move_to(
-                change.state.take().unwrap_or(WorkState::Todo),
-                Some(now_ms()),
-            );
+            let column = change.state.take().unwrap_or(WorkState::Todo);
+            item.apply(WorkEvent::Move(column), false, now_ms())?;
             item.rank = data.rank(&item, change.before.take().as_deref());
             data.apply(&mut item, by, change)?;
             tx.insert_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
@@ -589,34 +601,6 @@ impl Inner {
                 }
                 crate::board::agent_owner(by, change.owner.as_deref())?;
             }
-            if (by == PERSON || agent) && change.state.is_some_and(|state| state != item.state()) {
-                let active_task = item.tasks.iter().any(|id| {
-                    data.tasks
-                        .get(id)
-                        .is_some_and(|task| !task.state.is_final())
-                });
-                let mut active_general = false;
-                for value in tx.list_records(admission::SUBMISSION)? {
-                    let submission: admission::Submission = serde_json::from_value(value)?;
-                    if submission.receipt.work == item.id
-                        && matches!(submission.target, WorkTarget::General { .. })
-                    {
-                        active_general |= matches!(
-                            general::state(tx, &submission.receipt)?,
-                            GeneralWorkState::Pending
-                                | GeneralWorkState::Starting
-                                | GeneralWorkState::Running
-                        );
-                    }
-                }
-                if active_task || active_general {
-                    return Err(OrchError::InProgress(if agent {
-                        "its state follows the task working on it; change its note or what blocks it instead".into()
-                    } else {
-                        "wait for this execution to finish before changing its status".into()
-                    }));
-                }
-            }
             let to = change
                 .board
                 .take()
@@ -632,7 +616,14 @@ impl Inner {
             }
             let moved = change.state.is_some() || change.before.is_some() || to.is_some();
             if let Some(state) = change.state.take() {
-                item.set_state(by, state);
+                let working = state != item.state() && working(tx, &data.tasks, &item)?;
+                item.set_state(by, state, working).map_err(|_| {
+                    OrchError::InProgress(if agent {
+                        "its state follows the task working on it; change its note or what blocks it instead".into()
+                    } else {
+                        "wait for this execution to finish before changing its status".into()
+                    })
+                })?;
             }
             if moved {
                 item.rank = data.rank(&item, change.before.as_deref());

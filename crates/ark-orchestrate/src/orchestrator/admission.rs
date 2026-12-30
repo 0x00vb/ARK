@@ -745,7 +745,7 @@ impl Inner {
                     }
                     item.tasks.push(task.id.clone());
                     item.owner = Some(agent.name.clone());
-                    item.move_to(WorkState::Doing, None);
+                    item.apply(WorkEvent::Start, false, 0)?;
                     item.blocked = None;
                     item.step(
                         &agent.name,
@@ -754,7 +754,7 @@ impl Inner {
                     tx.insert_record(TASK, &task.id, &serde_json::to_value(&task)?)?;
                     Some(task)
                 } else {
-                    item.move_to(WorkState::Doing, None);
+                    item.apply(WorkEvent::Start, false, 0)?;
                     item.blocked = None;
                     None
                 };

@@ -1839,6 +1839,9 @@ async fn general_work_records_a_real_sdk_turn_and_keeps_its_result_after_convers
         )
         .unwrap_err();
     assert!(refused.to_string().contains("wait for this execution"));
+    let done = crate::board::WorkChange::default().state(WorkState::Done);
+    let chat = o.change_work(crate::tools::CHAT, &receipt.work, done);
+    assert!(chat.is_err(), "the chat moved a ticket with a run working");
     assert_eq!(o.work_item(&receipt.work).unwrap().state(), before.state());
     let crate::GeneralWorkStart::Ready { input, .. } = o.begin_general_work(&receipt.id).unwrap()
     else {
@@ -1953,6 +1956,8 @@ async fn cancelled_general_receipt_survives_reopen_and_cannot_claim_a_later_turn
     ));
     assert!(o.cancel_unstarted_general_work(&receipt.id).unwrap());
     assert!(!o.cancel_unstarted_general_work(&receipt.id).unwrap());
+    let column = o.work_item(&receipt.work).unwrap().state();
+    assert_eq!(column, WorkState::Todo, "nothing works on it");
     assert!(o
         .admit_work(
             crate::WorkTarget::General { model: None },
@@ -3896,4 +3901,51 @@ async fn saving_another_field_of_an_old_record_keeps_its_stored_words() {
         (st.work[&id].title.as_str(), st.work[&id].note.as_str()),
         (cut, "")
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_stays_doing_while_the_persons_own_run_is_still_going() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ark_model::MockProvider::new(
+        "test",
+        vec![ark_model::Completion {
+            content: "my part is done".into(),
+            tool_calls: vec![],
+            usage: Default::default(),
+        }],
+    ));
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider.clone())
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("project", "test").unwrap();
+    let models = crate::Models::builder()
+        .default_model("test")
+        .provider("test", provider)
+        .build();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(Arc::new(models))
+        .build()
+        .unwrap();
+    let receipt = o
+        .admit_work(
+            crate::WorkTarget::General { model: None },
+            TaskSpec::new("the person's part"),
+            "desktop",
+            "one",
+        )
+        .await
+        .unwrap();
+    o.spawn(AgentSpec::new("writer")).await.unwrap();
+    let spec = TaskSpec::new("the agent's part").item(&receipt.work);
+    let task = o.submit("writer", spec).unwrap();
+    assert_eq!(
+        o.wait(&task).await.unwrap().state,
+        crate::record::TaskState::Done
+    );
+    let column = o.work_item(&receipt.work).unwrap().state();
+    assert_eq!(column, crate::board::WorkState::Doing);
 }

@@ -126,17 +126,17 @@ report "$(SKIP_TESTS=1 scan "task state is written outside crates/ark-orchestrat
   '(\.state[[:space:]]*=[[:space:]]*TaskState::|state:[[:space:]]*TaskState::|task\.record\.state[[:space:]]*=[^=])' \
   'crates/ark-orchestrate/src/record.rs|' $rust_src)"
 
-# 2. A work item changes state only through WorkItem::move_to (board.rs).
+# 2. A work item changes column only through WorkItem::apply (board.rs).
 # shellcheck disable=SC2086
-report "$(SKIP_TESTS=1 scan "work item state is written outside board.rs: use WorkItem::move_to" \
+report "$(SKIP_TESTS=1 scan "work item state is written outside board.rs: send a WorkEvent to WorkItem::apply" \
   '(\.state[[:space:]]*=[[:space:]]*WorkState::|state:[[:space:]]*WorkState::)' \
   'crates/ark-orchestrate/src/board.rs|' $rust_src)"
 report "$(awk '
   /^#\[cfg\(test\)\]/ { exit }
   /^[[:space:]]*(pub(\([a-z]+\))? )?fn [a-z_0-9]+/ { name = $0; sub(/.*fn /, "", name); sub(/[^a-z_0-9].*/, "", name) }
   /^[[:space:]]*\/\// { next }
-  /\.state[[:space:]]*=[^=]/ && !/= Some\(/ && name != "move_to" {
-    printf "%s:%d: work item state is written outside WorkItem::move_to\n", FILENAME, FNR
+  /\.state[[:space:]]*=[^=]/ && !/= Some\(/ && name != "apply" {
+    printf "%s:%d: work item state is written outside WorkItem::apply\n", FILENAME, FNR
   }' crates/ark-orchestrate/src/board.rs)"
 
 # 2b. A stored turn's end (cancelled, incomplete, error, pid, pid_start, ran_out) is written only

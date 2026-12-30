@@ -168,6 +168,11 @@ impl Orchestrator {
                 .items
                 .get_mut(&submission.receipt.work)
                 .ok_or_else(|| OrchError::NotAllowed("the work item is unavailable".into()))?;
+            if !work::working(tx, &data.tasks, item)? {
+                let done = item.handed;
+                item.apply(WorkEvent::Cancel { done }, false, now_ms())?;
+                item.blocked = None;
+            }
             item.step(PERSON, "cancelled before starting");
             tx.put_record(WORK, &item.id, &serde_json::to_value(&*item)?)?;
             Ok((
@@ -486,15 +491,11 @@ impl Orchestrator {
             tx.insert_record(GENERAL_RESULT, id, &serde_json::to_value(&result)?)?;
             let mut events = Vec::new();
             if let Some(item) = data.items.get_mut(&submission.receipt.work) {
-                let open = item
-                    .tasks
-                    .iter()
-                    .filter_map(|id| data.tasks.get(id))
-                    .any(|task| !task.state.is_final());
-                if !open {
+                if !work::working(tx, &data.tasks, item)? {
+                    let at_ms = result.at_ms.unwrap_or_else(now_ms);
                     match result.state {
                         GeneralWorkState::Completed => {
-                            item.move_to(WorkState::Done, result.at_ms);
+                            item.apply(WorkEvent::Finish, false, at_ms)?;
                             item.blocked = None;
                             item.step(
                                 PERSON,
@@ -510,11 +511,14 @@ impl Orchestrator {
                                 .clone()
                                 .unwrap_or_else(|| "the conversation was interrupted".into());
                             let why = crate::board::calm(&error);
-                            item.blocked = Some(why.to_string());
+                            if item.state() != WorkState::Done {
+                                item.blocked = Some(why.to_string());
+                            }
                             item.step(PERSON, why);
                         }
                         GeneralWorkState::Cancelled => {
-                            item.move_to(WorkState::Todo, None);
+                            let done = item.handed;
+                            item.apply(WorkEvent::Cancel { done }, false, at_ms)?;
                             item.blocked = None;
                             item.step(PERSON, "cancelled");
                         }

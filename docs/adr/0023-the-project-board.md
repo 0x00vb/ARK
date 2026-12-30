@@ -83,3 +83,18 @@ piece of work).
 Check: `crates/ark-orchestrate/tests/board.rs`,
 `agents_share_the_board_and_change_only_their_own_items` and
 `an_agent_on_the_board_keeps_to_its_place`.
+
+## Amendment 2026-12-30: one table for the columns
+
+`board::transition` says how an item changes column and `WorkItem::apply` is the only writer.
+
+| Event | To do | Doing | Done |
+|---|---|---|---|
+| A run began or goes on | Doing | Doing | Doing |
+| A run ended well, or a run made for the item alone failed | Done | Done | Done |
+| A run was cancelled | To do | To do (Done for a hand-off card, ADR 0134) | Done |
+| The person, their chat or an agent moves it | there | there | there |
+
+While another run works (an agent's task or the person's own turn), a run's end moves nothing
+and a move to another column is refused. A question, a restart, or an agent taking or leaving
+the item moves nothing.

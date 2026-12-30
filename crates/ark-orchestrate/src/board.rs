@@ -66,6 +66,53 @@ pub enum WorkState {
     Done,
 }
 
+/// What happens to an item's column. [`transition`] says where each leaves it. A run that
+/// waits for the person, a restart, or an agent that takes or leaves the item moves nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorkEvent {
+    /// A run of it began or goes on: started, handed on, run again.
+    Start,
+    /// A run ended well.
+    Finish,
+    /// A run was cancelled. `done`: the item was made for that run alone.
+    Cancel { done: bool },
+    /// A run made for this item alone failed or stopped early.
+    Close,
+    /// The person, their chat or an agent moved it.
+    Move(WorkState),
+}
+
+/// A move while a run works on the item.
+#[derive(Debug, thiserror::Error)]
+#[error("a run is working on this item")]
+pub(crate) struct Refused;
+
+impl From<Refused> for crate::OrchError {
+    fn from(refused: Refused) -> Self {
+        Self::InProgress(refused.to_string())
+    }
+}
+
+/// The one place that says how an item changes column. `working`: another run of it works.
+pub(crate) fn transition(
+    state: WorkState,
+    event: WorkEvent,
+    working: bool,
+) -> Result<WorkState, Refused> {
+    use WorkEvent as E;
+    use WorkState as S;
+    Ok(match (state, event) {
+        (_, E::Start) => S::Doing,
+        (state, E::Move(to)) if to == state => state,
+        (_, E::Move(_)) if working => return Err(Refused),
+        (_, E::Move(to)) => to,
+        (state, _) if working => state,
+        (S::Done, _) | (_, E::Finish | E::Close) => S::Done,
+        (S::Doing, E::Cancel { done: true }) => S::Done,
+        (_, E::Cancel { .. }) => S::Todo,
+    })
+}
+
 /// What a task is to the person, the one word every screen shows: [`WorkState`] is what the
 /// board keeps, and this reads its runs too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -509,25 +556,39 @@ impl WorkItem {
         self.done_ms
     }
 
-    /// The one place an item changes column: `done_ms` is when it finished, kept only in Done.
-    pub(crate) fn move_to(&mut self, state: WorkState, done_ms: Option<u64>) {
-        self.state = state;
-        self.done_ms = if state == WorkState::Done {
-            done_ms
-        } else {
-            None
-        };
+    /// The one place an item changes column ([`transition`]). `done_ms` is when it finished
+    /// (`at_ms` as it enters Done), kept only in Done.
+    pub(crate) fn apply(
+        &mut self,
+        event: WorkEvent,
+        working: bool,
+        at_ms: u64,
+    ) -> Result<(), Refused> {
+        let next = transition(self.state, event, working)?;
+        if next != WorkState::Done {
+            self.done_ms = None;
+        } else if self.state != next {
+            self.done_ms = Some(at_ms);
+        }
+        self.state = next;
+        Ok(())
     }
 
-    pub(crate) fn set_state(&mut self, by: &str, state: WorkState) {
+    pub(crate) fn set_state(
+        &mut self,
+        by: &str,
+        state: WorkState,
+        working: bool,
+    ) -> Result<(), Refused> {
         if self.state == state {
-            return;
+            return Ok(());
         }
-        self.move_to(state, Some(now_ms()));
+        self.apply(WorkEvent::Move(state), working, now_ms())?;
         if state == WorkState::Done {
             self.blocked = None;
         }
         self.step(by, format!("moved it to {}", state.label()));
+        Ok(())
     }
 
     pub(crate) fn set_owner(&mut self, by: &str, owner: Option<String>) {
@@ -725,9 +786,38 @@ mod tests {
     fn item(id: &str, state: WorkState, rank: f64) -> WorkItem {
         let mut w = WorkItem::new("p", "b", PERSON, id);
         w.id = id.into();
-        w.move_to(state, None);
+        w.apply(WorkEvent::Move(state), false, 0).unwrap();
         w.rank = rank;
         w
+    }
+
+    #[test]
+    fn every_column_change_is_a_row_of_the_table() {
+        use WorkEvent::{Cancel, Close, Finish, Move, Start};
+        use WorkState::{Doing as I, Done as D, Todo as T};
+        let (keep, gone) = (Cancel { done: false }, Cancel { done: true });
+        // Where each event leaves a To do, a Doing and a Done item; `None` is refused.
+        let row = |event, working, want: [Option<WorkState>; 3]| {
+            for (from, want) in WorkState::ALL.into_iter().zip(want) {
+                let got = transition(from, event, working).ok();
+                assert_eq!(got, want, "{from:?} {event:?} working={working}");
+            }
+        };
+        for working in [false, true] {
+            row(Start, working, [Some(I); 3]);
+        }
+        row(Finish, false, [Some(D); 3]);
+        row(Close, false, [Some(D); 3]);
+        row(keep, false, [Some(T), Some(T), Some(D)]);
+        row(gone, false, [Some(T), Some(D), Some(D)]);
+        for event in [Finish, Close, keep, gone] {
+            row(event, true, [Some(T), Some(I), Some(D)]);
+        }
+        for to in WorkState::ALL {
+            row(Move(to), false, [Some(to); 3]);
+            let same = |from| (from == to).then_some(to);
+            row(Move(to), true, [same(T), same(I), same(D)]);
+        }
     }
 
     #[test]
@@ -798,9 +888,11 @@ mod tests {
     #[test]
     fn the_board_is_ordered_by_column_then_place_and_done_latest_first() {
         let mut d1 = item("d1", WorkState::Todo, 0.0);
-        d1.move_to(WorkState::Done, Some(1));
+        d1.apply(WorkEvent::Move(WorkState::Done), false, 1)
+            .unwrap();
         let mut d2 = item("d2", WorkState::Todo, 0.0);
-        d2.move_to(WorkState::Done, Some(2));
+        d2.apply(WorkEvent::Move(WorkState::Done), false, 2)
+            .unwrap();
         let v = ordered(vec![
             d1,
             item("t2", WorkState::Todo, 2.0),
@@ -816,12 +908,12 @@ mod tests {
     fn changes_leave_a_short_history() {
         let mut w = WorkItem::new("p", "b", "chat", "Draft chapter 3");
         w.set_owner("chat", Some("writer".into()));
-        w.set_state("writer", WorkState::Doing);
-        w.set_state("writer", WorkState::Doing);
+        w.set_state("writer", WorkState::Doing, false).unwrap();
+        w.set_state("writer", WorkState::Doing, false).unwrap();
         w.set_blocked("writer", Some("needs the outline".into()));
         w.set_owner("writer", Some(PERSON.into()));
         assert!(w.needs_person());
-        w.set_state(PERSON, WorkState::Done);
+        w.set_state(PERSON, WorkState::Done, false).unwrap();
         assert!(w.blocked.is_none() && w.done_ms().is_some() && !w.needs_person());
         let steps: Vec<&str> = w.log.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(
@@ -850,7 +942,7 @@ mod tests {
         let mut a = WorkItem::new("p", &site.id, "chat", "Write the copy");
         a.blocked = Some("needs the logo".into());
         let mut b = WorkItem::new("p", &book.id, "chat", "Draft it");
-        b.move_to(WorkState::Done, None);
+        b.apply(WorkEvent::Move(WorkState::Done), false, 1).unwrap();
         assert_eq!(
             summary(&[site.clone(), book], &[a, b]),
             "Boards: \"Launch the site\" (1 to do, 0 in progress, 0 done, 1 blocked); \"Chapter 3\" (0 to do, 0 in progress, 1 done)."
@@ -978,9 +1070,10 @@ mod tests {
     #[test]
     fn done_ms_is_kept_only_while_an_item_is_done() {
         let mut w = item("a", WorkState::Todo, 0.0);
-        w.move_to(WorkState::Done, Some(7));
+        w.apply(WorkEvent::Move(WorkState::Done), false, 7).unwrap();
         assert_eq!((w.state(), w.done_ms()), (WorkState::Done, Some(7)));
-        w.move_to(WorkState::Doing, Some(9));
+        w.apply(WorkEvent::Move(WorkState::Doing), false, 9)
+            .unwrap();
         assert_eq!((w.state(), w.done_ms()), (WorkState::Doing, None));
     }
 

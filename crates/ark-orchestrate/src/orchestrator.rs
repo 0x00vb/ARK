@@ -33,8 +33,8 @@ use ark_tools::{action_matches, Registry};
 use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::board::{
-    self, calm, described, rank_before, shown, Board, WorkChange, WorkItem, WorkState, BOARD,
-    FAILED, FIRST_GOAL, PERSON, WORK,
+    self, calm, described, rank_before, shown, Board, WorkChange, WorkEvent, WorkItem, WorkState,
+    BOARD, FAILED, FIRST_GOAL, PERSON, WORK,
 };
 use crate::brief::{clip, Brief};
 use crate::event::{EventKind, OrchEvent};
@@ -3947,9 +3947,7 @@ impl Inner {
                         work::claimable(&data.tasks, &data.damaged, w, owner)?;
                         w.tasks.push(id.clone());
                         w.owner = Some(owner.to_string());
-                        if w.state() != WorkState::Doing {
-                            w.move_to(WorkState::Doing, None);
-                        }
+                        w.apply(WorkEvent::Start, false, 0)?;
                         w.blocked = None;
                         w.step(owner, format!("started it: {}", clip(&spec.objective, 100)));
                         tx.put_record(WORK, &w.id, &serde_json::to_value(&w)?)?;

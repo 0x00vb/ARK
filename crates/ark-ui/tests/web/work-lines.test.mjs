@@ -255,6 +255,7 @@ test("while a turn runs the chat holds what the agent says and one line, which o
   assert.match(await line.locator(".elapsed").innerText(), /^1m 10s · esc to stop$/);
   assert.equal(await line.isDisabled(), true, "no step yet: nothing to open");
   await page.evaluate(() => { window.say("Let me look."); for (let n = 1; n <= 6; n++) { window.step(n); window.done(n); } window.say("Found the cause."); window.step(7); });
+  await page.clock.runFor(100);
   assert.equal(await box.locator(".act:visible, .work:visible").count(), 0);
   assert.deepEqual(await box.locator(".prose:visible").allInnerTexts(), ["Let me look.", "Found the cause."]);
   assert.equal(await line.locator(".shimmer").innerText(), "Working", "never a step's words");
@@ -290,7 +291,7 @@ test("a step that takes long says in the live line what it is for or waits for, 
   await page.evaluate(() => { window.step(1, "Waiting for the tests"); });
   await page.clock.runFor(1000);
   assert.equal(await line.locator(".shimmer").innerText(), "Working", "a short step does not change the line");
-  await page.clock.runFor(240000);
+  await page.clock.fastForward(240000);
   assert.equal(await line.locator(".shimmer").innerText(), "Waiting for the tests");
   assert.match(await line.locator(".elapsed").innerText(), /^4m( 1s)? · esc to stop$/, "the step's time, not the turn's");
   assert.equal(await box.locator(".act:visible").count(), 0);
@@ -502,6 +503,7 @@ test("an opened step shows what it did and what came back; the rest is one fold 
     window.opened();
   }, command);
   const box = page.locator("#open-box");
+  await box.locator(".working-line").click();
   await box.locator(".act-line").click();
   const body = box.locator(".act-more .call-body");
   await body.waitFor();

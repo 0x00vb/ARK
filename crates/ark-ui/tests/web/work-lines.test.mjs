@@ -273,7 +273,11 @@ test("while a turn runs the chat holds what the agent says and one line, which o
   assert.equal(await box.locator(".act:visible").count(), 8, "steps that come later are in sight too");
   await line.click();
   assert.equal(await box.locator(".work:visible").count(), 0);
+  const places = () => box.evaluate((el) => [...el.querySelectorAll(".prose, .working-line, .worked")].map((n) => Math.round(n.getBoundingClientRect().top)));
+  await page.evaluate(() => window.say("Found it."));
+  const before = await places();
   await page.evaluate(() => window.end());
+  assert.deepEqual(await places(), before, "the line changes its words in its place: no text moves");
   assert.equal(await box.locator(".work:visible, .working-line").count(), 0);
   assert.equal(await box.locator(".prose:visible").count(), 4, "the messages stay");
   assert.equal(await box.locator(".worked").innerText(), "Worked for 2m 10s");

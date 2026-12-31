@@ -553,7 +553,6 @@ class TurnView {
     this.rest();
     this.state = turnNext(this.state, { type: "done", answered: isAnswered(t) });
     this.closeBlocks();
-    this.worked(t.elapsed_ms);
     if (t.status) this.notice(t.status, "muted");
     // A replayed "stopped" activity already said so, as it did live.
     const stopped = acts.some((a) => a.kind === "stopped");
@@ -561,6 +560,7 @@ class TurnView {
     else if (t.waiting) this.waitsFor(t.unfinished);
     else if (t.unfinished && !(t.interrupted && stopped)) this.notice(t.unfinished, t.interrupted ? "muted" : "error");
     else if (t.answer) this.text(t.answer, true);
+    this.worked(t.elapsed_ms);
     // The chat's last turn did not finish: one way on. It is the person's next message.
     if (t.resume) this.resume();
     this.fileCards();
@@ -666,7 +666,8 @@ class TurnView {
   }
 
   /// A finished turn that took steps says how long it worked, one quiet line that opens them
-  /// (ADR 0131 amendment, 2026-12-15). A turn with no step says nothing.
+  /// (ADR 0131 amendment, 2026-12-15), where the live line was: no text moves when a turn ends.
+  /// A turn with no step says nothing.
   worked(ms) {
     this.workedMs = ms;
     this.agent.querySelector(":scope > .worked")?.remove();
@@ -675,7 +676,7 @@ class TurnView {
     if (!blocks.length) return;
     const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${duration(ms)}` : "Steps";
     const line = h("button.worked", { type: "button", "aria-expanded": String(this.stepsOpen), onclick: () => this.openSteps(!this.stepsOpen) }, h("span", words), icon("chevron-right", "chev"));
-    blocks[0].before(line);
+    [...this.agent.querySelectorAll(":scope > .prose, :scope > .work")].at(-1).after(line);
   }
 
   /// A finished turn shows its answer, not its steps. A block keeps one line only when a step
@@ -1051,6 +1052,7 @@ class TurnView {
     if (this.textEl && !msg.cancelled && !msg.error && !msg.waiting) this.markAnswer();
     else this.textEl?.classList.remove("streaming");
     this.closeBlocks();
+    if (msg.ok && !msg.cancelled && msg.answer && !this.agent.querySelector(".prose.answer")) this.text(msg.answer, true);
     this.worked(msg.elapsed_ms);
     if (msg.waiting) this.waitsFor(msg.waiting);
     else if (msg.error) {
@@ -1058,7 +1060,6 @@ class TurnView {
       // Out of credit: the provider's words, then what to do (the host words it).
       if (msg.out_of_credit) this.notice(msg.out_of_credit.hint, "muted");
     } else if (msg.cancelled && !this.agent.querySelector(".notice:not(.not-handed)")) this.notice("Stopped.", "muted");
-    if (msg.ok && !msg.cancelled && msg.answer && !this.agent.querySelector(".prose.answer")) this.text(msg.answer, true);
     this.fileCards();
     this.placeLinks();
     this.footer(msg.footer, msg.index);

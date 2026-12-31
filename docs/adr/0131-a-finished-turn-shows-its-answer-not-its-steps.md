@@ -95,5 +95,6 @@ replaces what the two amendments above show of the steps of a running turn.
 | The work waits for something else (a usage limit, another agent, a turn to start) | The same line says for what, before any step's words: nothing goes on |
 | A step failed | Nothing: the agent goes on, and it is one of the steps. A denied or refused one keeps its line |
 | A step to review, a picture the Computer took, a question | As before |
+| The turn ends | "Working" becomes "Worked for" in the same place, under the answer and above its files: no text moves. Before, it stood above the first steps |
 
 The turn's state is `working`, `waiting` or `ended`. The folds per message are gone.

@@ -42,6 +42,7 @@
 
 ### Fixed
 
+- Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
 - A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.

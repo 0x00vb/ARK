@@ -4215,3 +4215,78 @@ async fn a_record_without_unanswered_questions_loads() {
     let read: TaskRecord = serde_json::from_value(stored).unwrap();
     assert!(read.missed.is_empty());
 }
+
+/// A message a client sent, whose run died inside a command: it goes on, as other work does.
+#[tokio::test]
+async fn a_sent_message_cut_in_a_command_by_a_restart_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(BlockingWorkProvider {
+        calls: Default::default(),
+        entered: Default::default(),
+        released: tokio::sync::Semaphore::new(1),
+    });
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider.clone())
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("project", "test").unwrap();
+    let models = Arc::new(
+        crate::Models::builder()
+            .default_model("blocked")
+            .provider("blocked", provider.clone())
+            .build(),
+    );
+    let open = || {
+        Orchestrator::builder(&ark, &project)
+            .models(models.clone())
+            .build()
+            .unwrap()
+    };
+    let (id, receipt) = {
+        let o = open();
+        o.spawn(AgentSpec::new("reader")).await.unwrap();
+        let receipt = o
+            .admit_work(
+                crate::WorkTarget::Agent {
+                    name: "reader".into(),
+                },
+                TaskSpec::new("run the tests"),
+                "desktop",
+                "one",
+            )
+            .await
+            .unwrap();
+        let id = receipt.task.clone().unwrap();
+        let scope = ProjectId(o.agent("reader").unwrap().scope);
+        let mut record = o.task(&id).unwrap();
+        record.apply(TaskEvent::Start).unwrap();
+        record.attempts = 1;
+        record.started_ms = Some(1);
+        ark.engine()
+            .store
+            .put_record(
+                "orch_task",
+                &id,
+                project.id.as_str(),
+                &serde_json::json!(record),
+            )
+            .unwrap();
+        let mut call = ark_core::Invocation::new(
+            "process.start",
+            ark_core::RiskTier::Mutate,
+            serde_json::json!({"command": "cargo test"}),
+        );
+        call.status = ark_core::InvocationStatus::Running;
+        call.pid = Some(999_999);
+        call.work = Some(id.clone());
+        ark.engine().store.put_invocation(&scope, &call).unwrap();
+        (id, receipt.id)
+    };
+    let o = open();
+    o.execute_work(&receipt).unwrap();
+    let task = o.wait(&id).await.unwrap();
+    assert_eq!(task.state, TaskState::Done, "{:?}", task.error);
+}

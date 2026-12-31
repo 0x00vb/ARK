@@ -883,15 +883,20 @@ impl Adapter for Change {
         "doc"
     }
     fn actions(&self) -> Vec<ActionDescriptor> {
-        vec![ActionDescriptor::new("doc.save", "save", RiskTier::Mutate)]
+        vec![
+            ActionDescriptor::new("doc.save", "save", RiskTier::Mutate),
+            ActionDescriptor::new("doc.read", "read", RiskTier::Observe),
+        ]
     }
     async fn run(
         &self,
-        _: &str,
+        action: &str,
         input: serde_json::Value,
         _: &RunCtx<'_>,
     ) -> ark_tools::Result<ActionOutput> {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        if action == "doc.save" {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
         Ok(ActionOutput::json(json!({ "saved": input["text"] })))
     }
 }
@@ -1068,58 +1073,114 @@ async fn after_a_restart_a_task_not_yet_started_does_not_wait_for_a_busy_chat() 
     assert_ne!(new.thread, old.thread);
 }
 
-#[tokio::test]
-async fn a_change_cut_short_by_a_restart_is_not_run_again_on_its_own() {
-    let r = Restarts::new();
-    let m = Script::new("m", vec![answer("ran again")]);
+/// An agent `w` whose process died while `action` ran with `input`, as the store keeps it.
+async fn cut_in_a_call(
+    r: &Restarts,
+    m: &Arc<Script>,
+    action: &str,
+    risk: RiskTier,
+    input: serde_json::Value,
+) {
     let scope = {
-        let o = r.orch(&m, None);
-        o.spawn(AgentSpec::new("w").model("m").allow_mutate(true))
-            .await
-            .unwrap();
+        let o = r.orch(m, None);
+        o.spawn(
+            AgentSpec::new("w")
+                .model("m")
+                .tools(["doc.*"])
+                .delegates_to(["v"])
+                .allow_mutate(true),
+        )
+        .await
+        .unwrap();
         r.scope(&o)
     };
-    r.left_open("t-dead0003", "running", json!({ "report_to": null }));
-    // The engine recorded the call as running, in a process that is gone.
-    let mut inv = ark_core::Invocation::new("doc.save", RiskTier::Mutate, json!({"text": "a"}));
+    let mut inv = ark_core::Invocation::new(action, risk, input);
     inv.status = ark_core::InvocationStatus::Running;
     inv.pid = Some(999_999);
     r.ark.engine().store.put_invocation(&scope, &inv).unwrap();
+}
+
+#[tokio::test]
+async fn a_command_cut_by_a_restart_goes_on_and_is_told_what_was_cut() {
+    let r = Restarts::new();
+    let m = Script::new("m", vec![answer("checked, nothing to redo")]);
+    cut_in_a_call(
+        &r,
+        &m,
+        "doc.save",
+        RiskTier::Mutate,
+        json!({"text": "cat notes"}),
+    )
+    .await;
+    r.left_open("t-dead0003", "running", json!({}));
 
     let o = r.orch(&m, None);
-    let t = o.task("t-dead0003").unwrap();
-    assert_eq!(t.state, TaskState::Failed);
-    let error = t.error.unwrap();
-    assert!(
-        error.starts_with(INTERRUPTED) && error.contains("doc.save"),
-        "{error}"
-    );
-    assert!(m.texts().is_empty(), "nothing ran on its own");
-    // The person checks, then runs it again.
-    o.retry("t-dead0003").unwrap();
-    assert_eq!(o.wait("t-dead0003").await.unwrap().state, TaskState::Done);
-
-    // Run again and stopped again with no change under way: the old cut-short call is not
-    // this run's, so it continues.
-    let m2 = Script::new("m2", vec![answer("third time")]);
-    drop(o);
-    let mut rec = r
-        .ark
-        .engine()
-        .store
-        .get_record("orch_task", "t-dead0003")
-        .unwrap()
-        .unwrap();
-    rec["state"] = json!("running");
-    rec["pid"] = json!(999_999);
-    r.ark
-        .engine()
-        .store
-        .put_record("orch_task", "t-dead0003", r.project.id.as_str(), &rec)
-        .unwrap();
-    let o = r.orch(&m2, None);
     let t = o.wait("t-dead0003").await.unwrap();
     assert_eq!(t.state, TaskState::Done, "{:?}", t.error);
+    let told = &m.texts()[0];
+    assert!(
+        told.contains("cut short") && told.contains("doc.save") && told.contains("cat notes"),
+        "{told}"
+    );
+    assert_eq!(r.runs.load(Ordering::SeqCst), 0, "nothing ran on its own");
+}
+
+#[tokio::test]
+async fn a_change_cut_by_a_restart_runs_again_only_after_the_agent_looked() {
+    let r = Restarts::new();
+    let save = || calls(vec![("doc.save", json!({"text": "a"}))]);
+    let m = Script::new(
+        "m",
+        vec![
+            save(),
+            calls(vec![("doc.read", json!({}))]),
+            save(),
+            answer("saved a [inv:1]"),
+        ],
+    );
+    cut_in_a_call(&r, &m, "doc.save", RiskTier::Mutate, json!({"text": "a"})).await;
+    r.left_open("t-dead0004", "running", json!({}));
+
+    let o = r.orch(&m, None);
+    let t = o.wait("t-dead0004").await.unwrap();
+    assert_eq!(t.state, TaskState::Done, "{:?}", t.error);
+    assert!(m.texts()[1].contains("not run yet"), "{}", m.texts()[1]);
+    assert_eq!(r.runs.load(Ordering::SeqCst), 1, "once, after the look");
+    assert!(o.questions().is_empty());
+}
+
+#[tokio::test]
+async fn a_task_cut_while_it_waited_for_another_goes_on() {
+    let r = Restarts::new();
+    let m = Script::new("m", vec![answer("child done"), answer("parent done")]);
+    cut_in_a_call(
+        &r,
+        &m,
+        "agents.wait",
+        RiskTier::Observe,
+        json!({"tasks": ["t-child001"]}),
+    )
+    .await;
+    {
+        let o = r.orch(&m, None);
+        o.spawn(AgentSpec::new("v").model("m")).await.unwrap();
+    }
+    r.left_open(
+        "t-parent01",
+        "waiting",
+        json!({ "children": ["t-child001"] }),
+    );
+    r.left_open(
+        "t-child001",
+        "running",
+        json!({ "owner": "v", "parent": "t-parent01" }),
+    );
+
+    let o = r.orch(&m, None);
+    for id in ["t-parent01", "t-child001"] {
+        let t = o.wait(id).await.unwrap();
+        assert_eq!(t.state, TaskState::Done, "{id}: {:?}", t.error);
+    }
 }
 
 #[cfg(unix)]

@@ -803,12 +803,8 @@ impl Unfinished {
     pub fn cut_short(&self) -> Vec<ark_core::Invocation> {
         self.calls
             .iter()
-            .filter(|c| {
-                // Running: the person's stop dropped it under way (the process lives on).
-                c.risk == ark_core::RiskTier::Mutate
-                    && (c.status == ark_core::InvocationStatus::Running
-                        || c.error.as_deref() == Some(crate::engine::INTERRUPTED_CALL))
-            })
+            // Running too: the person's stop dropped it under way (the process lives on).
+            .filter(|c| crate::engine::may_have_happened(c))
             .cloned()
             .collect()
     }

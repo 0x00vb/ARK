@@ -1997,6 +1997,34 @@ impl Drop for ChatWait {
     }
 }
 
+/// The changes a run finished, a line each for the next brief.
+fn changes_made(calls: &[ark_core::Invocation]) -> Vec<String> {
+    calls
+        .iter()
+        .filter(|i| {
+            i.risk == ark_core::RiskTier::Mutate && i.status == ark_core::InvocationStatus::Ok
+        })
+        .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
+        .collect()
+}
+
+/// The changes a resumed run had under way when it stopped, and a line each for its brief.
+fn cut_by_restart(
+    calls: &[ark_core::Invocation],
+    resumed: bool,
+) -> (Vec<ark_core::Invocation>, Vec<String>) {
+    let cut: Vec<_> = calls
+        .iter()
+        .filter(|i| resumed && ark_runtime::engine::may_have_happened(i))
+        .cloned()
+        .collect();
+    let lines = cut
+        .iter()
+        .map(|i| format!("{} {}", i.action, clip(&i.input.to_string(), 300)))
+        .collect();
+    (cut, lines)
+}
+
 /// Calls a stopped run left open did not finish there.
 fn close_open_calls(t: &mut TaskRecord) {
     for c in t.tool_calls.iter_mut().filter(|c| c.ok.is_none()) {
@@ -3135,13 +3163,10 @@ impl Inner {
     }
 
     /// Load the project's agents and tasks. Work a process that is gone left open is picked up
-    /// again (ADR 0036): it is returned, for [`Inner::recover`] to run. A task that stopped
-    /// during a state-changing call is failed instead: that change may or may not have
-    /// happened, and only the person can tell.
+    /// again (ADR 0036): it is returned, for [`Inner::recover`] to run.
     fn load(&self) -> Result<Vec<String>, OrchError> {
         let store = &self.engine.store;
         let pid = std::process::id();
-        let mut interrupted = Vec::new();
         let mut recover = Vec::new();
         let mut late = Vec::new();
         let mut retired_leases = Vec::new();
@@ -3258,38 +3283,18 @@ impl Inner {
                         close_open_calls(&mut r);
                         carry_decisions(&mut r);
                         let asking = r.asking();
-                        let scope = st.agents.get(&r.owner).map(|a| a.record.scope.clone());
-                        let unsure = match (scope, r.started_ms) {
-                            (Some(scope), Some(started)) if !asking && !pending_result => {
-                                self.change_cut_short(&ProjectId(scope), started)
-                            }
-                            _ => None,
-                        };
-                        if let Some(action) = unsure {
-                            if let Err(refused) = r.apply(TaskEvent::End(Outcome::Failed)) {
-                                refused.report(&r.id);
-                            }
-                            r.error = Some(format!(
-                                "{INTERRUPTED} during {action}, which may or may not have \
-                                 happened. Check, then run the task again"
-                            ));
-                            r.waiting_on = None;
-                            r.question = None;
-                            r.finished_ms = Some(now_ms());
-                            interrupted.push(r.clone());
-                        } else {
-                            // It had started a run: the next one continues it.
-                            recovering = r.attempts > 0 && r.state != TaskState::Pending;
-                            if let Err(refused) = r.apply(TaskEvent::Restart { asking }) {
-                                refused.report(&r.id);
-                            }
-                            if asking {
-                                r.waiting_on = Some(WAITING_PERSON.into());
-                            } else if r.state != TaskState::Suspended {
-                                r.waiting_on = Some(RESTARTED.into());
-                            }
-                            recover.push(r.id.clone());
+                        // It had started a run: the next one continues it, told of a change
+                        // the process stopped in.
+                        recovering = r.attempts > 0 && r.state != TaskState::Pending;
+                        if let Err(refused) = r.apply(TaskEvent::Restart { asking }) {
+                            refused.report(&r.id);
                         }
+                        if asking {
+                            r.waiting_on = Some(WAITING_PERSON.into());
+                        } else if r.state != TaskState::Suspended {
+                            r.waiting_on = Some(RESTARTED.into());
+                        }
+                        recover.push(r.id.clone());
                     }
                 }
                 if r.state.is_final() {
@@ -3370,19 +3375,6 @@ impl Inner {
             if let Some(t) = st.tasks.get(id) {
                 self.save_task(&t.record);
             }
-        }
-        for r in interrupted {
-            self.save_task(&r);
-            self.emit(EventKind::TaskFinished {
-                task: r.id.clone(),
-                state: r.state,
-                result: None,
-                error: r.error.clone(),
-                usage: r.usage,
-                run_ms: r.run_ms,
-            });
-            self.work_follows(&r)?;
-            self.report_back(&r);
         }
         for id in late {
             self.report_late(&id);
@@ -4135,10 +4127,7 @@ impl Inner {
             let _lease = lease;
             let f = match me.restore_work_result(&id) {
                 Ok(Some(result)) => result,
-                Ok(None) => match me.check_work_recovery(&id) {
-                    Ok(()) => me.drive(&id).await,
-                    Err(error) => Final::failed(error.to_string()),
-                },
+                Ok(None) => me.drive(&id).await,
                 Err(error) => Final::failed(format!("could not read the retained result: {error}")),
             };
             if f.end.is_some() {
@@ -4520,25 +4509,6 @@ impl Inner {
     fn agent_state(&self, agent: &str) -> Option<AgentState> {
         let st = self.state.lock().unwrap();
         st.agents.get(agent).map(|a| a.record.state)
-    }
-
-    /// A state-changing call of an agent, since `started_ms`, that a stopped process left
-    /// running (the engine marks those when it opens). Whether it happened is unknown.
-    fn change_cut_short(&self, scope: &ProjectId, started_ms: u64) -> Option<String> {
-        self.engine
-            .store
-            .list_invocations(scope)
-            .ok()?
-            .into_iter()
-            .filter(|i| i.created_at.unix_timestamp_nanos() / 1_000_000 >= started_ms as i128)
-            .find(|i| {
-                let left_running = i.status == ark_core::InvocationStatus::Running
-                    && !i.pid.is_some_and(|p| process::writer_alive(p, i.pid_start));
-                i.risk == ark_core::RiskTier::Mutate
-                    && (left_running
-                        || i.error.as_deref() == Some(ark_runtime::engine::INTERRUPTED_CALL))
-            })
-            .map(|i| i.action)
     }
 
     /// Run again the work [`Inner::load`] picked up after a restart.
@@ -5453,21 +5423,13 @@ impl Inner {
             .iter()
             .flat_map(|id| self.done_before(id, &scope))
             .collect();
-        let changes = |calls: &[ark_core::Invocation]| -> Vec<String> {
-            calls
-                .iter()
-                .filter(|i| {
-                    i.risk == ark_core::RiskTier::Mutate
-                        && i.status == ark_core::InvocationStatus::Ok
-                })
-                .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
-                .collect()
-        };
-        let done_lines = changes(&done);
-        let earlier_lines = changes(&earlier);
+        let (cut, cut_lines) = cut_by_restart(&done, resumed);
+        let done_lines = changes_made(&done);
+        let earlier_lines = changes_made(&earlier);
         let dep_refs: Vec<&TaskRecord> = deps.iter().collect();
         let brief = Brief {
             done: &done_lines,
+            cut: &cut_lines,
             earlier: &earlier_lines,
             task: &task,
             deps: dep_refs,
@@ -5599,7 +5561,9 @@ impl Inner {
             })
             .rules(selection.clone())
             .skills(catalog)
-            .done_before(done);
+            .done_before(done)
+            .cut_short(cut)
+            .checks_cut_short();
 
         // Work nobody watches uses apps as the agent's setting says. A program outside ARK gets
         // none of that (ADR 0163), and a chat's own mode decides in it.

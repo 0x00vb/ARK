@@ -25,6 +25,13 @@ use crate::plugins::{PluginSpec, PluginStatus, Plugins};
 /// have happened.
 pub const INTERRUPTED_CALL: &str = "interrupted: the process stopped before this call finished";
 
+/// A change that was under way when its run stopped: whether it happened is unknown.
+pub fn may_have_happened(call: &ark_core::Invocation) -> bool {
+    call.risk == ark_core::RiskTier::Mutate
+        && (call.status == ark_core::InvocationStatus::Running
+            || call.error.as_deref() == Some(INTERRUPTED_CALL))
+}
+
 enum ActionAuthorization<'a> {
     Direct(bool),
     Reviewed {

@@ -61,6 +61,7 @@
 - A scheduled task with a helper of its own no longer reads "its agent was deleted", and can be run now.
 - After ARK is closed or crashes, the next run is told which of its commands stopped with it, and the chat says it was interrupted without opening its steps.
 - A chat you stopped has a Continue button by "Stopped.": one press goes on with the work.
+- Work an update or restart cut in the middle of a command goes on by itself in the same chat: the agent is told what was cut and checks before doing it again, instead of the task failing.
 
 ## [0.89.1] - 2026-12-30
 

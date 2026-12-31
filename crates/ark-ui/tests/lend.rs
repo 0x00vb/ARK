@@ -1298,3 +1298,139 @@ async fn a_code_nobody_is_known_to_ask_for_names_no_account() {
     assert!(done.to_string().contains(NO_LENDER), "{done}");
     assert_eq!(lent_today(&unknown).await, 0);
 }
+
+fn place_of(mac: &Mac) -> ark_ui::dial::Membership {
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    ark_ui::dial::membership(mac.dir.path(), &secrets).expect("it joined")
+}
+
+/// `mac` joins `hub` again as `name` with a code for `account`.
+async fn rejoin(
+    hub: &Hub,
+    mac: &Mac,
+    name: &str,
+    account: &str,
+) -> anyhow::Result<ark_ui::dial::Membership> {
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    let code = ark_ui::computers::invite_for(hub.dir.path(), name, account).unwrap();
+    ark_ui::dial::join(mac.dir.path(), &secrets, &hub.url, &code, name).await
+}
+
+async fn computer_names(hub: &Hub) -> Vec<String> {
+    let v = hub.owner.call("computers", json!({})).await.unwrap();
+    let rows = v["computers"].as_array().unwrap();
+    let name = |c: &Value| c["name"].as_str().unwrap().to_string();
+    rows.iter().map(name).collect()
+}
+
+/// The hub reaches the computer it calls `name` with the token it keeps, within 30 s.
+async fn answers(hub: &Hub, name: &str) -> bool {
+    until(30, async || {
+        let (address, token) = hub.host.links().page(name).unwrap();
+        let asked = json!({ "origin": "elsewhere" });
+        let call = Client::new(&address, &token)
+            .call("hub_agents", asked)
+            .await;
+        call.is_ok()
+    })
+    .await
+}
+
+fn live_id(hub: &Hub, credential: &str) -> Option<String> {
+    match Tokens::in_store(hub.dir.path()).check_computer(credential) {
+        ark_ui::access::ComputerCheck::Live(id) => Some(id),
+        _ => None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_computer_from_before_accounts_is_asked_to_join_again_and_then_lends_in_its_place() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("again", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let mac = mac_of(&hub, "mac", None).await;
+    let (_, done) = send(&hub.host, "hi").await;
+    assert!(done.to_string().contains(NO_LENDER), "{done}");
+    let asked = until(10, async || place_of(&mac).join_again).await;
+    assert!(asked, "the hub asks it to join again");
+    let before = place_of(&mac);
+
+    let after = rejoin(&hub, &mac, "another name", OWNER).await.unwrap();
+    assert_eq!(after.computer, before.computer, "its id");
+    assert_eq!(computer_names(&hub).await, ["mac"], "its name, once");
+    assert_eq!(live_id(&hub, &before.credential), None, "the old one ended");
+    assert_eq!(live_id(&hub, &after.credential), Some(before.computer));
+    let kept = mac.tokens.list().unwrap();
+    assert!(kept.iter().all(|t| t.name != before.token_name));
+
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(answers(&hub, "mac").await);
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&mac).await, 1);
+    let place = place_of(&mac);
+    assert!(!place.join_again && !place.removed, "nothing more is asked");
+
+    // And again, now with the account kept.
+    let third = rejoin(&hub, &mac, "mac", OWNER).await.unwrap();
+    assert_eq!(third.computer, after.computer);
+    assert_eq!(computer_names(&hub).await, ["mac"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_teammate_never_takes_the_place_of_the_owners_computer() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("takeover", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let owner = mac(&hub, "mac").await;
+    let place = place_of(&owner);
+    let tries = [
+        ("its name", String::new()),
+        ("its id", place.computer.clone()),
+        ("a made up credential", format!("arkc_{}", "a".repeat(43))),
+        ("its credential", place.credential.clone()),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (i, (what, was)) in tries.into_iter().enumerate() {
+        let token = Tokens::in_store(dir.path())
+            .create_hub(&format!("hub {i}"))
+            .unwrap();
+        let code = ark_ui::computers::invite_for(hub.dir.path(), "mac", TEAMMATE).unwrap();
+        let answer: Value = reqwest::Client::new()
+            .post(format!("{}{}", hub.url, ark_ui::dial::JOIN_PATH))
+            .json(&json!({ "code": code, "name": "mac", "token": token, "was": was }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_ne!(answer["computer"], json!(place.computer), "{what}");
+        assert_eq!(answer["name"], json!(format!("mac {}", i + 2)), "{what}");
+        assert_eq!(
+            live_id(&hub, &place.credential).as_ref(),
+            Some(&place.computer),
+            "{what}"
+        );
+    }
+    assert!(answers(&hub, "mac").await, "the owner's token is kept");
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&owner).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_join_that_fails_leaves_the_place_a_computer_had() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("failed-join", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let before = place_of(&mac);
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    let wrong = ark_ui::dial::join(mac.dir.path(), &secrets, &hub.url, "AAAA-AAAA", "mac").await;
+    assert!(wrong.is_err());
+    assert_eq!(place_of(&mac), before);
+    assert!(answers(&hub, "mac").await);
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+}

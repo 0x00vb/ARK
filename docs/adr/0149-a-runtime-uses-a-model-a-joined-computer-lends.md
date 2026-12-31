@@ -75,6 +75,7 @@ who owns the runtime: the ARK Account the runtime was started for. Unknown means
 | Part | Rule |
 |---|---|
 | Whose computer | A join code carries the account it was made for, and the runtime keeps it with the computer. The program that signed the person in gives it (`computers::invite_for`), or it is the owner's when the owner asks for the code in Settings, Computers (`computer_invite`). The joining computer never says it. A code with no account counts as somebody else's |
+| Joining again | A computer that shows the live credential this runtime gave it is the same installation. With a code for the same account it keeps its id, name, agents and chats, and gets a new credential; the one before ends. The credential is sent only to the address that gave it. A name, an id or a credential with another account's code never takes a place: that computer is a new one ("NAME 2") |
 | Who lends | Only a joined computer of the owner's account |
 | Who is calling | Said once, where the caller is known (`per_agent::started_by_owner`): the app's window, a request with the owner's token, session or paired device (`serve::handle`), the terminal, and a joined computer by its account. A call nobody said this of is not the owner's (`owners_call`) |
 | Whose work | Written on the work when it is made (`StartedBy`) and followed to its start (`TaskRecord::started_by_owner`): what the owner asks, their schedules, group messages and tickets, what continues such work and what their agents give. Another person's, an outside program's and work whose start is not found are refused |
@@ -93,10 +94,12 @@ A client cannot say whose its work is: the runtime writes it from who is calling
 | A schedule, and its runs | The owner's, so it goes on, unless it says another computer asked for it (`from_computer`). A version before 0.77 did not write that, so a teammate's schedule from then reads as the owner's. One the owner made from their second computer cannot be told from a teammate's: it is refused until they make it again |
 | A waiting message | The owner's when it says it was sent here; one from before 0.77 does not say, and is not |
 | A message to an agent, not yet read | Goes into the next turn, as before |
-| A computer that joined | Its account is not known, so it does not lend until it joins again with a code for the account |
+| A computer that joined | Its account is not known, so it does not lend. A runtime that has an owner asks it to join again in the answer to its dial (`ark-join: again`, kept as `Membership::join_again`). An app where the person is signed in does that by itself, with a code for them, and the computer keeps its place |
 
 ### Not covered
 
+- A computer whose store and secrets were copied to another one shows the same credential, so it is
+  the same installation here.
 - A runtime started for no account lends nothing from a joined computer.
 - The account is the one of the join. A computer that later signs out or changes account counts as
   the first one's until it is removed. The work itself keeps "the owner", not an account id: a

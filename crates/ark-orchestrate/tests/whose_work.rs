@@ -263,16 +263,17 @@ async fn a_schedule_kept_before_it_said_whose_it_is_goes_on() {
     let m = Lent::new();
     m.open();
     let app = App::new(m.clone());
-    let (mine, theirs) = {
+    let (mine, moved, theirs) = {
         let o = app.with_agent().await;
         let set = |words: &str| o.schedule("w", TaskSpec::new(words), hourly()).unwrap();
         let mine = set("mine");
+        let moved = set("moved");
         let theirs = serving(true, async { set("theirs") }).await;
-        (mine, theirs)
+        (mine, moved, theirs)
     };
     let store = &app.ark.shared_engine().store;
     let project = app.project.id.as_str();
-    for id in [&mine.id, &theirs.id] {
+    for id in [&mine.id, &moved.id, &theirs.id] {
         let mut kept = store.get_record("orch_schedule", id).unwrap().unwrap();
         let task = kept["task"].as_object_mut().unwrap();
         assert!(task.remove("started_by").is_some());
@@ -287,17 +288,18 @@ async fn a_schedule_kept_before_it_said_whose_it_is_goes_on() {
         ..Default::default()
     };
     // The owner changes it from their other computer: it is still theirs.
-    let changed = async { o.change_schedule(&mine.id, later) };
+    let changed = async { o.change_schedule(&moved.id, later) };
     started_by_owner(true, serving(true, changed))
         .await
         .unwrap();
     let due = o.schedules().iter().filter_map(|s| s.next_ms()).max();
     let runs = o.tick_schedules(due.unwrap()).await;
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3);
     for run in &runs {
         o.wait(run).await.unwrap();
     }
     assert_eq!(m.read("mine"), [true]);
+    assert_eq!(m.read("moved"), [true]);
     assert_eq!(m.read("theirs"), [false], "another computer had asked");
 }
 

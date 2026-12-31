@@ -2992,6 +2992,38 @@ async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
     assert!(heard_it, "the hub hears the Terminal of its anchor");
 }
 
+/// A computer that joins again is the same one: the agents and chats the hub has there go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_that_joins_again_keeps_its_agents_and_chats() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let agents = json!({ "all": true });
+    let before = a.hub.owner.call("agents", agents.clone()).await.unwrap();
+    assert!(before.to_string().contains("scout"), "{before}");
+    let id = membership(store).unwrap().computer;
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, id);
+    let names: Vec<_> = computers(&a.hub).await;
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(names[0]["name"], "laptop");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let known = until(30, async || {
+        let now = a.hub.owner.call("agents", agents.clone()).await.unwrap();
+        now.to_string().contains("scout")
+    });
+    assert!(known.await, "its agent is still listed");
+    let links = a.hub.host.links();
+    let op = a.params("file", "", "files", json!({ "path": "" }));
+    let reached = until(30, async || {
+        links
+            .chat("laptop", "chat_resource", op.clone())
+            .await
+            .is_ok()
+    });
+    assert!(reached.await, "the chat there answers the hub");
+}
+
 /// Leave drops what the hub subscribed to: a computer that joins later (the same hub again)
 /// hears nothing it did not open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

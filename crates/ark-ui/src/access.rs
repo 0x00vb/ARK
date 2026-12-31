@@ -971,6 +971,23 @@ impl Tokens {
         }
     }
 
+    /// The computer that just joined as `new` is the one kept as `kept`: its credential is
+    /// `kept`'s from now on, and the one before ends. Whether `kept` was live to take it.
+    pub(crate) fn rejoin_computer(&self, new: &str, kept: &str) -> anyhow::Result<bool> {
+        self.update(|file| {
+            let codes = &mut file.computer_tokens;
+            let live = |t: &Entry| t.info.name == kept && t.info.expires_ms.is_none();
+            if !codes.iter().any(live) {
+                return Ok(false);
+            }
+            codes.retain(|t| t.info.name != kept);
+            for t in codes.iter_mut().filter(|t| t.info.name == new) {
+                t.info.name = kept.to_string();
+            }
+            Ok(true)
+        })
+    }
+
     /// Whether the computer `id` has a credential that is live (not ended).
     pub(crate) fn computer_live(&self, id: &str) -> bool {
         self.read().is_ok_and(|file| {

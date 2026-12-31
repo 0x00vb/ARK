@@ -47,6 +47,9 @@ pub const PROTOCOL: &str = "2";
 pub const MEMBER_STREAMS: usize = 32;
 /// Where a computer dials.
 pub const PATH: &str = "/hub/v1/dial";
+/// In the runtime's answer to a dial: [`AGAIN`] asks the computer to join again.
+const JOIN_HEADER: &str = "ark-join";
+const AGAIN: &str = "again";
 /// Where a computer trades its code.
 pub const JOIN_PATH: &str = "/hub/v1/join";
 /// Where a computer's agent reaches the person's agents on other computers (ADR 0140).
@@ -455,11 +458,16 @@ where
 }
 
 /// The answer to a WebSocket upgrade with `key` (its `Sec-WebSocket-Key`): it says this
-/// runtime lets the computer open streams.
-pub(crate) fn upgrade_answer(key: &str) -> String {
+/// runtime lets the computer open streams, and with `again` that it should join again
+/// ([`Membership::join_again`]).
+pub(crate) fn upgrade_answer(key: &str, again: bool) -> String {
     let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
+    let again = match again {
+        true => format!("{JOIN_HEADER}: {AGAIN}\r\n"),
+        false => String::new(),
+    };
     format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nark-dial: {PROTOCOL}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nark-dial: {PROTOCOL}\r\n{again}\r\n"
     )
 }
 
@@ -503,6 +511,11 @@ pub struct Membership {
     /// That runtime removed this computer: its token here is revoked, nothing dials.
     #[serde(default)]
     pub removed: bool,
+    /// That runtime does not know whose this computer is (it joined before a code named an
+    /// account, ADR 0149). An app where the person is signed in joins again with a code for
+    /// them: this computer keeps its place there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join_again: bool,
 }
 
 impl std::fmt::Display for Membership {
@@ -557,6 +570,20 @@ fn same_membership(a: &Membership, b: &Membership) -> bool {
         == (&b.url, &b.computer, &b.token_name, b.removed)
 }
 
+/// Keep whether the runtime of `m` asked this computer to join again, unless it joined another
+/// way since.
+fn note_join_again(store: &Path, m: &Membership, join_again: bool) {
+    let Some(now) = joined(store).filter(|now| same_membership(now, m)) else {
+        return;
+    };
+    if now.join_again != join_again {
+        let now = Membership { join_again, ..now };
+        if let Err(e) = keep(store, &now) {
+            tracing::warn!("dial to {m}: {e:#}");
+        }
+    }
+}
+
 /// What the person calls the runtime this computer joined.
 pub(crate) fn team_name(m: &Membership) -> String {
     let host = reqwest::Url::parse(&m.url)
@@ -605,8 +632,10 @@ pub fn checked_url(url: &str) -> anyhow::Result<reqwest::Url> {
 /// Join the runtime at `url` with a `code` made there, as `name`: make a hub token for it here
 /// ([`Tokens::create_hub`]: only the calls a hub makes, never an owner's), trade the code for
 /// this computer's credential, and keep both: the credential in `secrets`, the rest in
-/// `hub.json`. A computer that joined another runtime leaves it first. The serving process
-/// starts dialing within a few seconds.
+/// `hub.json`. One that joined this runtime before shows the credential it has there, and keeps
+/// its place when the code is for the same person; one that joined another runtime leaves it.
+/// When the join fails, what it had joined stays. The serving process starts dialing within a
+/// few seconds.
 pub async fn join(
     store: &Path,
     secrets: &dyn Secrets,
@@ -618,17 +647,20 @@ pub async fn join(
     let url = parsed.as_str().trim_end_matches('/').to_string();
     let host = parsed.host_str().unwrap_or("").to_string();
     let tokens = Tokens::in_store(store);
-    if let Some(old) = joined(store) {
-        let _ = tokens.revoke(&old.token_name);
-        let _ = secrets.delete(&secret_name(&old.computer));
+    let before = membership(store, secrets);
+    let was = before.as_ref().filter(|m| m.url == url);
+    let was = was.map_or("", |m| m.credential.as_str());
+    // The token of the place it has works until the new one is kept.
+    let mut token_name = format!("hub {host}");
+    if before.as_ref().is_some_and(|m| m.token_name == token_name) {
+        token_name.push_str(" 2");
     }
-    let token_name = format!("hub {host}");
     let _ = tokens.revoke(&token_name);
     let token = tokens.create_hub(&token_name)?;
     let answer = async {
         let res = ark_os::http::client()
             .post(format!("{url}{JOIN_PATH}"))
-            .json(&serde_json::json!({ "code": code.trim(), "name": name, "token": token }))
+            .json(&serde_json::json!({ "code": code.trim(), "name": name, "token": token, "was": was }))
             .timeout(Duration::from_secs(20))
             .send()
             .await
@@ -664,12 +696,19 @@ pub async fn join(
         credential,
         token_name,
         removed: false,
+        join_again: false,
     };
     secrets.set(&secret_name(&m.computer), &m.credential)?;
     if let Err(e) = keep(store, &m) {
         let _ = secrets.delete(&secret_name(&m.computer));
         let _ = tokens.revoke(&m.token_name);
         return Err(e);
+    }
+    if let Some(old) = before {
+        let _ = tokens.revoke(&old.token_name);
+        if old.computer != m.computer {
+            let _ = secrets.delete(&secret_name(&old.computer));
+        }
     }
     Ok(m)
 }
@@ -714,16 +753,29 @@ enum Refused {
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// Whether a 101 answer says the runtime lets this computer open streams.
-fn lets_open_streams(res: &tokio_tungstenite::tungstenite::handshake::client::Response) -> bool {
-    res.headers()
-        .get("ark-dial")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim() == PROTOCOL)
+/// What the runtime's 101 answer says beside yes.
+struct Said {
+    /// This computer may open streams.
+    opens: bool,
+    /// [`Membership::join_again`].
+    join_again: bool,
 }
 
-/// The dial, and whether the runtime lets this computer open streams in it.
-async fn dial(m: &Membership) -> Result<(WebSocketStream<Box<dyn Io>>, bool), Refused> {
+impl Said {
+    fn of(res: &tokio_tungstenite::tungstenite::handshake::client::Response) -> Self {
+        let is = |header: &str, value: &str| {
+            let said = res.headers().get(header).and_then(|v| v.to_str().ok());
+            said.is_some_and(|v| v.trim() == value)
+        };
+        Said {
+            opens: is("ark-dial", PROTOCOL),
+            join_again: is(JOIN_HEADER, AGAIN),
+        }
+    }
+}
+
+/// The dial, and what the runtime said with it.
+async fn dial(m: &Membership) -> Result<(WebSocketStream<Box<dyn Io>>, Said), Refused> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let parsed = checked_url(&m.url).map_err(Refused::Other)?;
     let host = parsed.host_str().unwrap_or("").to_string();
@@ -773,7 +825,7 @@ async fn dial(m: &Membership) -> Result<(WebSocketStream<Box<dyn Io>>, bool), Re
         Box::new(tcp)
     };
     match tokio_tungstenite::client_async_with_config(request, io, Some(limits())).await {
-        Ok((ws, res)) => Ok((ws, lets_open_streams(&res))),
+        Ok((ws, res)) => Ok((ws, Said::of(&res))),
         Err(tokio_tungstenite::tungstenite::Error::Http(res)) => {
             let body = res
                 .body()
@@ -914,7 +966,9 @@ pub(crate) async fn member(
             up_for = None;
         }
         match dial(&m).await {
-            Ok((ws, opens)) => {
+            Ok((ws, said)) => {
+                let opens = said.opens;
+                note_join_again(&store, &m, said.join_again);
                 dialed = true;
                 backoff = Duration::from_secs(1);
                 #[cfg(unix)]
@@ -973,6 +1027,8 @@ pub(crate) async fn member(
                     let _ = std::fs::remove_file(path);
                 }
             }
+            // A join since then gave this computer another credential: that one is asked.
+            Err(Refused::Removed) if !joined(&store).is_some_and(|j| same_membership(&j, &m)) => {}
             Err(Refused::Removed) => {
                 if let Err(e) = removed(&store, secrets.as_ref()) {
                     tracing::warn!("dial to {m}: removed there, but {e:#}");
@@ -1397,7 +1453,8 @@ mod tests {
     /// opens, and a computer that does not, still carry the runtime's own.
     #[test]
     fn the_runtime_answers_two_and_the_computer_reads_it() {
-        let answer = upgrade_answer("dGhlIHNhbXBsZSBub25jZQ==");
+        let answer = upgrade_answer("dGhlIHNhbXBsZSBub25jZQ==", false);
+        assert!(!answer.contains(JOIN_HEADER), "{answer}");
         assert!(answer.contains("\r\nark-dial: 2\r\n"), "{answer}");
         let response = |value: Option<&str>| {
             let mut b = tokio_tungstenite::tungstenite::http::Response::builder().status(101);
@@ -1406,10 +1463,10 @@ mod tests {
             }
             b.body(None).unwrap()
         };
-        assert!(lets_open_streams(&response(Some("2"))));
-        assert!(!lets_open_streams(&response(Some("1"))));
+        assert!(Said::of(&response(Some("2"))).opens);
+        assert!(!Said::of(&response(Some("1"))).opens);
         assert!(
-            !lets_open_streams(&response(None)),
+            !Said::of(&response(None)).opens,
             "a version 1 runtime says nothing"
         );
         assert_eq!(VERSION, "1", "a computer asks as version 1 always");
@@ -1510,6 +1567,7 @@ mod tests {
             credential: "kept-elsewhere".into(),
             token_name: "hub test".into(),
             removed: false,
+            join_again: false,
         };
         let secrets: Arc<dyn Secrets> = Arc::new(MemorySecrets::default());
         secrets.set(&secret_name(&id), "kept-elsewhere").unwrap();
@@ -1595,6 +1653,7 @@ mod tests {
             credential: String::new(),
             token_name: "hub x".into(),
             removed: false,
+            join_again: false,
         };
         keep(dir.path(), &m).unwrap();
         tokio::time::timeout(Duration::from_secs(5), task)
@@ -1641,6 +1700,7 @@ mod tests {
             credential: "other".into(),
             token_name: "hub other".into(),
             removed: false,
+            join_again: false,
         };
         secrets.set(&secret_name(&other.computer), "other").unwrap();
         keep(dir.path(), &other).unwrap();

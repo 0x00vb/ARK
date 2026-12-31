@@ -25,6 +25,8 @@ use ark_sdk::prelude::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::access::{ComputerCheck, RedeemedComputer};
+
 /// Whether the store at `store_root` keeps the computer `name`, or kept it and the person
 /// removed it since: an app that moved its own copy here ([`crate::ArkUi::keep_computer`])
 /// forgets that copy then, and never moves it again.
@@ -247,16 +249,21 @@ impl Computers {
     }
 
     /// A computer traded its code: keep it as `name` (another number when taken), with the
-    /// token it gave for this runtime, and link it. Its name here.
+    /// token it gave for this runtime, and link it. One that sent the credential of its place
+    /// here (`was`) keeps that place ([`Self::rejoined`]). Its id and name here.
     pub(crate) fn joined(
         &self,
-        id: &str,
+        new: &RedeemedComputer,
+        was: &str,
         name: &str,
         token: &str,
-        account: &str,
-    ) -> anyhow::Result<String> {
+    ) -> anyhow::Result<(String, String)> {
         anyhow::ensure!(!token.is_empty(), "the computer sent no token");
         let _one = self.joining.lock().unwrap();
+        if let Some(kept) = self.rejoined(new, was, token)? {
+            return Ok(kept);
+        }
+        let (id, account) = (new.id.as_str(), new.account.as_str());
         let base: String = name
             .chars()
             .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
@@ -294,7 +301,48 @@ impl Computers {
             let _ = self.setup.secrets.delete(&secret_name(&name));
             return Err(e);
         }
-        Ok(name)
+        Ok((id.to_string(), name))
+    }
+
+    /// The place of a computer that joins again, by its id and name: it proved to be the same
+    /// installation with the live credential this runtime gave it, and its code is for the same
+    /// account, or it joined before accounts were kept. A name, an id or another account's code
+    /// never takes a place (ADR 0149).
+    fn rejoined(
+        &self,
+        new: &RedeemedComputer,
+        was: &str,
+        token: &str,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let Some(tokens) = self.tokens.get() else {
+            return Ok(None);
+        };
+        let ComputerCheck::Live(id) = tokens.check_computer(was) else {
+            return Ok(None);
+        };
+        let same = |r: &Record| {
+            r.dial.as_deref() == Some(&id) && (r.account.is_empty() || r.account == new.account)
+        };
+        let Some(mut kept) = self.records().into_iter().find(same) else {
+            return Ok(None);
+        };
+        if !tokens.rejoin_computer(&new.id, &id)? {
+            return Ok(None);
+        }
+        kept.account = new.account.clone();
+        self.setup.secrets.set(&secret_name(&kept.name), token)?;
+        self.engine
+            .store
+            .put_record(KIND, &kept.name, "", &serde_json::to_value(&kept)?)?;
+        self.connect(&kept)?;
+        Ok(Some((id, kept.name)))
+    }
+
+    /// Whether the computer `id` should join again: this runtime has an owner, and does not know
+    /// whose that computer is.
+    pub(crate) fn asks_again(&self, id: &str) -> bool {
+        let unknown = |r: &Record| r.dial.as_deref() == Some(id) && r.account.is_empty();
+        self.owner.get().is_some() && self.records().iter().any(unknown)
     }
 
     fn dial_socket(&self, id: &str) -> std::io::Result<PathBuf> {

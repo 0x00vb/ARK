@@ -15,7 +15,8 @@
 
 ### Changed
 
-- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account: by the owner in Settings, Computers, or with `computers::invite_for`. One that joined before joins again.
+- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account: by the owner in Settings, Computers, or with `computers::invite_for`. One that joined before is asked to join again and keeps its place.
+- A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends. A join that fails leaves the place it had.
 - Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).

@@ -1114,6 +1114,49 @@ struct Serving<'a> {
     dialed: bool,
 }
 
+/// `POST` [`crate::dial::JOIN_PATH`]: a computer trades its code for its place here.
+async fn computer_joins<S: AsyncRead + AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    tokens: &Tokens,
+    computers: &crate::computers::Computers,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    let body: Value = serde_json::from_slice(body).unwrap_or_default();
+    let said = |key: &str| body[key].as_str().unwrap_or("");
+    let (status, answer) = if !crate::access::is_hub_token(said("token")) {
+        // Only a hub token: never an owner's power here. A computer older than hub tokens
+        // sends an owner token; its code stays unused.
+        let words = json!({ "error": "Update ARK on this computer" });
+        ("400 Bad Request", words)
+    } else if let Some(new) = tokens.redeem_computer_named(said("code"))? {
+        let asked = match new.name.as_str() {
+            "" => said("name"),
+            named => named,
+        };
+        let (id, name) = match computers.joined(&new, said("was"), asked, said("token")) {
+            Ok(kept) => kept,
+            Err(e) => {
+                let _ = tokens.revoke_computer(&new.id);
+                return Err(e);
+            }
+        };
+        host.emit(json!({ "kind": "computer_joined", "name": name }));
+        let answer = json!({ "computer": id, "credential": new.credential, "name": name });
+        ("200 OK", answer)
+    } else {
+        let words = json!({ "error": "That code did not work. Make a new one there: Settings › Computers." });
+        ("401 Unauthorized", words)
+    };
+    respond(
+        sock,
+        status,
+        "application/json",
+        answer.to_string().as_bytes(),
+    )
+    .await
+}
+
 /// Answer one request whose caller is known.
 async fn route<S: AsyncRead + AsyncWrite + Unpin>(
     mut sock: S,
@@ -1155,58 +1198,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
             if !computers.can_invite() {
                 return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
             }
-            let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
-            let token = body["token"].as_str().unwrap_or("");
-            // Only a hub token: never an owner's power here. A computer older than hub tokens
-            // sends an owner token; its code stays unused.
-            if !crate::access::is_hub_token(token) {
-                return respond(
-                    &mut sock,
-                    "400 Bad Request",
-                    "application/json",
-                    br#"{"error":"Update ARK on this computer"}"#,
-                )
-                .await;
-            }
-            let Some(redeemed) =
-                tokens.redeem_computer_named(body["code"].as_str().unwrap_or(""))?
-            else {
-                let words = json!({ "error": "That code did not work. Make a new one there: Settings › Computers." });
-                return respond(
-                    &mut sock,
-                    "401 Unauthorized",
-                    "application/json",
-                    words.to_string().as_bytes(),
-                )
-                .await;
-            };
-            let crate::access::RedeemedComputer {
-                id,
-                credential,
-                name,
-                account,
-            } = redeemed;
-            let asked = if name.is_empty() {
-                body["name"].as_str().unwrap_or("")
-            } else {
-                name.as_str()
-            };
-            let name = match computers.joined(&id, asked, token, &account) {
-                Ok(name) => name,
-                Err(e) => {
-                    let _ = tokens.revoke_computer(&id);
-                    return Err(e);
-                }
-            };
-            host.emit(json!({ "kind": "computer_joined", "name": name }));
-            let answer = json!({ "computer": id, "credential": credential, "name": name });
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                answer.to_string().as_bytes(),
-            )
-            .await
+            computer_joins(&mut sock, host, tokens, &computers, &req.body).await
         }
         ("POST", crate::dial::REACH_PATH) if surface == ListenerSurface::Full => {
             let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
@@ -1292,7 +1284,8 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
             }) else {
                 return respond(&mut sock, "400 Bad Request", "text/plain", b"websocket").await;
             };
-            sock.write_all(crate::dial::upgrade_answer(key).as_bytes())
+            let again = computers.asks_again(&id);
+            sock.write_all(crate::dial::upgrade_answer(key, again).as_bytes())
                 .await?;
             let ws = crate::dial::server(sock).await;
             places.release();
@@ -1328,7 +1321,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 places.waiting();
                 return busy(&mut sock).await;
             }
-            lend_stream(sock, &host, &req.body).await
+            lend_stream(sock, host, &req.body).await
         }
         // A port of this computer for the runtime that links it (ADR 0164): an owner or hub
         // token in the header. Never a cookie, a query token, a client or a computer.
@@ -1919,7 +1912,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::home(&host).await?;
+            let body = crate::client::home(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -1938,7 +1931,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::done(&host).await?;
+            let body = crate::client::done(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -1957,7 +1950,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::tasks(&host).await?;
+            let body = crate::client::tasks(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -1976,7 +1969,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::chats(&host).await?;
+            let body = crate::client::chats(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -2082,7 +2075,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::projects(&host).await?;
+            let body = crate::client::projects(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -2129,7 +2122,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::computers(&host).await?;
+            let body = crate::client::computers(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -2162,7 +2155,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_open(&host, &owner, &request).await {
+            match crate::client::terminal_open(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2207,7 +2200,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_read(&host, &owner, &request).await {
+            match crate::client::terminal_read(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2252,7 +2245,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_write(&host, &owner, &request).await {
+            match crate::client::terminal_write(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2297,7 +2290,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_resize(&host, &owner, &request).await {
+            match crate::client::terminal_resize(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2342,7 +2335,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_end(&host, &owner, &request).await {
+            match crate::client::terminal_end(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2405,7 +2398,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 .map(str::to_owned)
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             match crate::client::create_chat(
-                &host,
+                host,
                 &device,
                 &input.project,
                 &request_id,
@@ -2501,7 +2494,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             };
-            let host = Arc::clone(&host);
+            let host = Arc::clone(host);
             let chat = chat.to_string();
             let result = result.to_string();
             let file = tokio::task::spawn_blocking(move || {
@@ -2586,7 +2579,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             }
-            let body = crate::client::conversation(&host, id).await?;
+            let body = crate::client::conversation(host, id).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -2997,7 +2990,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                         if credential.0.check(&credential.1).is_none() {
                             return Ok(());
                         }
-                        write_client_event(&mut sock, &host, &owner, &event).await?;
+                        write_client_event(&mut sock, host, &owner, &event).await?;
                     }
                 }
                 None => {
@@ -3019,7 +3012,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                             if credential.0.check(&credential.1).is_none() {
                                 return Ok(());
                             }
-                            write_client_event(&mut output, &host, &owner, &event).await?
+                            write_client_event(&mut output, host, &owner, &event).await?
                         },
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             if credential.0.check(&credential.1).is_none() {

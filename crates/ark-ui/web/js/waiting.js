@@ -158,8 +158,7 @@ export class Waiting {
           await this.transport.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
         } catch (e) {
           // Not answered (the other computer stopped answering): the card stays.
-          card.classList.remove("decided");
-          for (const b of card.querySelectorAll("button")) b.disabled = false;
+          card.restore();
           this.api.toast(e.message);
         }
       });

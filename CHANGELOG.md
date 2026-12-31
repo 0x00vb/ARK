@@ -2,12 +2,39 @@
 
 ## [Unreleased]
 
+### Added
+
+- You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
+
+### Changed
+
+- A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
+- A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
+
+### Fixed
+
+- A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
+- A ticket's history no longer repeats its own title after "started it".
+- Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
+- An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
+- The phone's chat list no longer shows an empty chat for each project of another computer.
+- A phone gets where each agent lives from its own computer too, and `GET /client/v1/computers` lists the computers that joined, in `joined`.
+
+## [0.89.1] - 2026-12-30
+
+### Fixed
+
+- ARK builds with Rust 1.90 again, the oldest version it promises; `scripts/ci.sh` now checks it.
+
+## [0.89.0] - 2026-12-30
+
 ### Breaking
 
 - `ark_runtime::ApprovalDecision` has a new variant, `Unanswered`; `EventKind::Answered` has `unanswered`, and `TaskRecord` has `missed`.
 - A chat is started by `Session::create` with a `NewChat`. `Session::start_named`, `start_named_model`, `start_with`, `Ark::start_named_session` and `start_named_session_model` are gone.
 - Removed, nothing used them: `ark_core::CapabilityCatalog::slugs`, `ark_model::Cli::install_blocker` (use `install_blocker_where`), `ark_model::cli::session_prompt` and `render_delta`, `ark_reach::Ssh::unshared`, `ark_runtime::distill::common_distiller` (use `DistillerSet::with_common`), `ark_store::Store::records_in_states`, and on a record transaction `create_execution_session`, `execution_invocation`, `quota_used`, `records_matching_states`, `records_states_after` and `records_matching_due`.
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
+- `ark_store::Store::try_workspace_fence` gives an `ark_os::lock::Locked`, not a `File`: letting go of it unlocks.
 - `ark_orchestrate::WorkStep` has a new field, `kind`, and `WorkChange` a new field, `comment`.
 
 ### Added
@@ -63,6 +90,7 @@
 - A task of Claude Code, Codex or OpenCode that waits for the project folder no longer takes one of the running places, so other agents start meanwhile.
 - A computer that cannot be connected says why in plain words, with the one button that helps. A changed identity stops and offers no way past it.
 - Removing a computer asks in place, as removing a tool server does: press Remove, then Remove?. Escape takes it back.
+- Notes opened from a page with its side panel open no longer stays empty: a note opens once there is room.
 
 ## [0.88.0] - 2026-12-30
 

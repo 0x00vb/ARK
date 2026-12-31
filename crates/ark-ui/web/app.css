@@ -3242,6 +3242,11 @@ button.ticket-property:disabled { cursor: default; }
 .task-need[hidden] { display: none; }
 .task-need p { flex: 1 1 180px; min-width: 0; margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .task-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.comment-box { display: flex; flex-direction: column; gap: 4px; margin: 0; }
+.comment-field { display: flex; align-items: flex-end; gap: 4px; padding: 3px 4px 3px 12px; border: 1px solid var(--hair); border-radius: 12px; background: var(--card); }
+.comment-field:focus-within { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.comment-field > .growing { flex: 1; margin-inline: -8px 0; }
+.comment-field > .icon-btn { margin-block: 3px; }
 p.task-panel-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .work-story { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .work-story:not(:has(> :not([hidden]))) { display: none; }
@@ -3268,6 +3273,7 @@ p.task-panel-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 
   /* The rule that keeps a phone from zooming sets every field to 16: the title stays large. */
   .growing:not([data-long]) > .task-panel-title { font-size: 20px !important; }
   .task-panel button.ticket-property { min-width: 44px; }
+  .comment-field > .icon-btn { width: 44px; height: 44px; margin: 0; }
   .time-menu .seg, .time-menu .sched-input, .time-menu .btn { min-height: 44px; }
   .time-menu .sched-day { width: 40px; height: 40px; }
 }

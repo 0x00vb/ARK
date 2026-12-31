@@ -4,7 +4,6 @@
 //! task and its events). Both come from the orchestrator's own records and event log. The
 //! project's board (`/board`) is read and changed here too, for both front-ends.
 
-use anyhow::Context as _;
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
     stopped_words, AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, StepKind,
@@ -184,7 +183,7 @@ pub fn end_says(end: ark_orchestrate::End, missing: &[String]) -> Option<String>
 }
 
 /// The most schedules a folder keeps when a person makes one from a window.
-pub const PERSON_SCHEDULES: usize = 50;
+pub use ark_orchestrate::PERSON_SCHEDULES;
 /// The shortest repeat a person sets from a window, in minutes.
 pub const PERSON_EVERY_MINUTES: u32 = 15;
 
@@ -264,93 +263,6 @@ pub fn set_schedule(
         PERSON_SCHEDULES,
     )?;
     Ok(schedule_view(o, &rec))
-}
-
-/// The task `agent` runs for `work`. A program's item goes with all its words and an unattended
-/// run's limits.
-fn task_of(
-    o: &ark_orchestrate::Orchestrator,
-    work: &WorkItem,
-    agent: &str,
-) -> ark_orchestrate::TaskSpec {
-    let task = match work.outside.as_str() {
-        "" => ark_orchestrate::TaskSpec::new(work.title.clone()),
-        program => {
-            let words = crate::team::words_of(&work.title, &work.note);
-            crate::team::work_of(o, program, agent, words)
-        }
-    };
-    task.item(work.id.clone())
-}
-
-/// The start still ahead of an item. Read before the item changes: a change of its time or owner
-/// drops it.
-fn start_of(
-    o: &ark_orchestrate::Orchestrator,
-    item: &str,
-) -> Option<ark_orchestrate::ScheduleRecord> {
-    o.schedules()
-        .into_iter()
-        .find(|s| s.task.item.as_deref() == Some(item) && s.next_ms().is_some())
-}
-
-/// An item an agent owns starts at its time: one schedule per item, made, moved and removed with
-/// the item. An item with only a day, or one that is the person's, starts nothing.
-/// Work under way keeps the run it has and loses the start still ahead.
-/// `kept` is the start it had: its replacement waits for the same work.
-fn start_on_time(
-    o: &ark_orchestrate::Orchestrator,
-    work: &WorkItem,
-    kept: Option<ark_orchestrate::ScheduleRecord>,
-) -> anyhow::Result<()> {
-    if work.state() == WorkState::Doing {
-        // The runtime dropped the start with the change; a run that made it Doing is kept.
-        return Ok(());
-    }
-    let at = match work.due.as_deref().and_then(Due::parse) {
-        Some(Due::At(at)) if work.state() == WorkState::Todo && at > jiff::Zoned::now() => at,
-        _ => return drop_start(o, &work.id),
-    };
-    let Some(agent) = work.owner.as_deref().filter(|owner| *owner != PERSON) else {
-        return drop_start(o, &work.id);
-    };
-    let when = ark_orchestrate::When {
-        at: Some(at.strftime("%H:%M").to_string()),
-        date: Some(at.date().to_string()),
-        tz: at.time_zone().iana_name().map(str::to_string),
-        once: true,
-        ..Default::default()
-    }
-    .normalized()
-    .map_err(anyhow::Error::msg)?;
-    let mut task = task_of(o, work, agent);
-    if start_of(o, &work.id)
-        .is_some_and(|s| s.agent == agent && s.when == when && s.task.objective == task.objective)
-    {
-        return Ok(());
-    }
-    drop_start(o, &work.id)?;
-    if let Some(kept) = kept {
-        task.after = kept.task.after;
-        task.from_computer |= kept.task.from_computer;
-        task.by_owner = kept.task.by_owner;
-    }
-    task.report_to = Some(match work.outside.as_str() {
-        "" => o.default_thread(agent)?,
-        program => o.outside_thread(agent, program)?,
-    });
-    task.reply = true;
-    o.schedule_within(agent, task, when, Default::default(), PERSON_SCHEDULES)?;
-    Ok(())
-}
-
-fn drop_start(o: &ark_orchestrate::Orchestrator, item: &str) -> anyhow::Result<()> {
-    for schedule in o.schedules() {
-        if schedule.task.item.as_deref() == Some(item) {
-            o.unschedule(&schedule.id)?;
-        }
-    }
-    Ok(())
 }
 
 /// One run of a schedule, newest first in [`schedule_runs`].
@@ -1412,43 +1324,13 @@ pub async fn control(
             task: o.run_schedule_now(&schedule).await?,
         },
         Control::AddWork { title, change } => {
-            let work = o.add_work(PERSON, &title, change)?;
-            if let Err(error) = start_on_time(o, &work, None) {
-                o.remove_work(&work.id)?;
-                return Err(error);
-            }
-            ControlOutcome::Work(Box::new(work))
+            ControlOutcome::Work(Box::new(o.add_work(PERSON, &title, change)?))
         }
         Control::ChangeWork { item, change } => {
-            let before = o.work_item(&item);
-            let start = start_of(o, &item);
-            let work = o.change_work(PERSON, &item, change)?;
-            if let Err(error) = start_on_time(o, &work, start.clone()) {
-                // It cannot start then: the whole change is taken back, not half of it.
-                if let Some(before) = before {
-                    let state = (before.state() != work.state()).then_some(before.state());
-                    let back = WorkChange {
-                        title: Some(before.title),
-                        note: Some(before.note),
-                        state,
-                        owner: Some(before.owner.unwrap_or_default()),
-                        blocked: Some(before.blocked.unwrap_or_default()),
-                        due: Some(before.due.unwrap_or_default()),
-                        before: None,
-                        board: (before.board != work.board).then_some(before.board),
-                        comment: None,
-                    };
-                    let restored = o.change_work(PERSON, &item, back)?;
-                    start_on_time(o, &restored, start)
-                        .with_context(|| format!("{error}, and its earlier start was lost"))?;
-                }
-                return Err(error);
-            }
-            ControlOutcome::Work(Box::new(work))
+            ControlOutcome::Work(Box::new(o.change_work(PERSON, &item, change)?))
         }
         Control::RemoveWork { item } => {
             let w = o.remove_work(&item)?;
-            drop_start(o, &w.id)?;
             ControlOutcome::Done(format!("removed \"{}\"", clip(&w.title, 60)))
         }
         Control::Answer { task, decision } => {
@@ -1469,16 +1351,7 @@ pub async fn control(
             ControlOutcome::Board(Box::new(o.change_board(PERSON, &board, change)?))
         }
         Control::RemoveBoard { board } => {
-            let items: Vec<String> = o
-                .board()
-                .into_iter()
-                .filter(|item| item.board == board)
-                .map(|item| item.id)
-                .collect();
             let b = o.remove_board(&board)?;
-            for item in &items {
-                drop_start(o, item)?;
-            }
             ControlOutcome::Done(format!("removed the board \"{}\"", clip(&b.goal, 60)))
         }
         Control::GiveWork { item, agent } => {
@@ -1491,9 +1364,9 @@ pub async fn control(
                 .find(|run| run.owner == agent && !run.state.is_final() && run.started_ms.is_none())
             {
                 Some(run) => run.id,
-                None => o.submit(&agent, task_of(o, &w, &agent))?,
+                None => o.submit(&agent, o.work_task(&w, &agent))?,
             };
-            drop_start(o, &w.id)?;
+            o.start_after(&w.id, None)?;
             ControlOutcome::Submitted { task }
         }
     })

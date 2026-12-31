@@ -434,13 +434,16 @@ public struct ComputerSummary: Codable, Equatable, Sendable {
 public struct ComputersSnapshot: Codable, Equatable, Sendable {
     public let computers: [ComputerSummary]
     public let here: String
+    public let joined: [ComputerSummary]?
 
     public init(
         computers: [ComputerSummary],
-        here: String
+        here: String,
+        joined: [ComputerSummary]? = nil
     ) {
         self.computers = computers
         self.here = here
+        self.joined = joined
     }
 }
 

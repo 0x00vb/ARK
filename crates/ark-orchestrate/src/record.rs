@@ -347,6 +347,25 @@ pub struct Question {
     /// and this answers the same call when it asks again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<ApprovalDecision>,
+    #[serde(default, skip_serializing_if = "Yes::anywhere")]
+    pub yes: Yes,
+}
+
+/// Where a yes to a question can come from. Changed only by [`Question::needs_here`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Yes {
+    #[default]
+    Anywhere,
+    /// A yes starts work on this computer that has not finished. Elsewhere it is refused with
+    /// this line, and after a restart the call is asked again.
+    Here(String),
+}
+
+impl Yes {
+    fn anywhere(&self) -> bool {
+        *self == Yes::Anywhere
+    }
 }
 
 /// A call that did not run because nobody answered its question.
@@ -390,6 +409,10 @@ impl Question {
     /// Still waiting for the person.
     pub fn open(&self) -> bool {
         self.answer.is_none()
+    }
+
+    pub(crate) fn needs_here(&mut self, line: Option<&str>) {
+        self.yes = line.map_or(Yes::Anywhere, |line| Yes::Here(line.into()));
     }
 }
 
@@ -865,6 +888,10 @@ impl TaskRecord {
 
     pub(crate) fn apply(&mut self, event: TaskEvent) -> Result<(), Refused> {
         self.state = transition(self.state, event)?;
+        if matches!(event, TaskEvent::Restart { .. }) {
+            // Its install or sign-in did not finish: the next run asks again.
+            self.question.take_if(|q| q.yes != Yes::Anywhere);
+        }
         Ok(())
     }
 

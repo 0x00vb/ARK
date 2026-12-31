@@ -244,7 +244,7 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
             ),
             (
                 "agents.delegate",
-                json!({ "to": "editor", "objective": "Edit chapter 2", "item": edit, "wait": false }),
+                json!({ "to": "editor", "objective": "Edit chapter 2: cut the prologue", "item": edit, "wait": false }),
             ),
         ]),
         answer("Both are working."),
@@ -267,7 +267,11 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
     );
     let steps: Vec<&str> = w.log.iter().map(|s| s.text.as_str()).collect();
     assert_eq!(steps[0], "added it");
-    assert!(steps[1].starts_with("started it"), "{steps:?}");
+    // The history does not say the item's own title again, only what differs from it.
+    assert_eq!(steps[1], "started it", "{steps:?}");
+    let edited = o.work_item(&edit).unwrap();
+    let start = &edited.log[1].text;
+    assert_eq!(start, "started it: cut the prologue");
     assert!(steps[2].contains("finished") && steps[2].contains("Chapter 3 is drafted"));
     assert_eq!(titles(&o, WorkState::Todo), ["Pick a title"]);
     // The worker's brief carried its item and its note; never the chat.

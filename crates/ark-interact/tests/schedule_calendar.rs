@@ -305,3 +305,60 @@ async fn an_agents_item_with_a_time_starts_then() {
     control(&o, Control::RemoveWork { item: id }).await.unwrap();
     assert!(o.schedules().is_empty());
 }
+
+/// What the chat does to a ticket does not pass through the window's controls.
+#[tokio::test]
+async fn a_timed_ticket_the_chat_gives_away_or_reopens_starts_at_its_time() {
+    use ark_orchestrate::{WorkChange, WorkState};
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder().store_root(dir.path()).build().unwrap();
+    let project = ark.create_project("Board", "test").unwrap();
+    let o = Orchestrator::builder(&ark, &project).build().unwrap();
+    o.spawn(AgentSpec::new("writer")).await.unwrap();
+    o.spawn(AgentSpec::new("editor")).await.unwrap();
+    let starts = || -> Vec<String> { o.schedules().into_iter().map(|s| s.agent).collect() };
+    let timed = WorkChange::default()
+        .owner("writer")
+        .due("2030-01-02T09:00[UTC]");
+    let id = o.add_work("chat", "Call", timed).unwrap().id;
+    assert_eq!(starts(), ["writer"]);
+    let change = |c: WorkChange| o.change_work("chat", &id, c).unwrap();
+    change(WorkChange::default().owner("editor"));
+    assert_eq!(starts(), ["editor"]);
+    change(WorkChange::default().state(WorkState::Done));
+    assert!(starts().is_empty());
+    change(WorkChange::default().state(WorkState::Todo));
+    assert_eq!(starts(), ["editor"]);
+}
+
+#[tokio::test]
+async fn a_timed_start_makes_no_second_run_while_one_waits() {
+    use ark_interact::orchestration::{control, Control, ControlOutcome};
+    use ark_orchestrate::{TaskSpec, WorkChange};
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder().store_root(dir.path()).build().unwrap();
+    let project = ark.create_project("Board", "test").unwrap();
+    let o = Orchestrator::builder(&ark, &project).build().unwrap();
+    o.spawn(AgentSpec::new("writer")).await.unwrap();
+    o.suspend("writer").unwrap();
+    let due = |day: &str| WorkChange::default().due(format!("{day}T09:00[UTC]"));
+    let add = Control::AddWork {
+        title: "Call".into(),
+        change: due("2030-01-02").owner("writer"),
+    };
+    let ControlOutcome::Work(item) = control(&o, add).await.unwrap() else {
+        panic!("not an item")
+    };
+    let at = o.schedules()[0].next_ms().unwrap();
+    o.submit("writer", TaskSpec::new("Call now").item(item.id.clone()))
+        .unwrap();
+    o.change_work("chat", &item.id, due("2030-01-03")).unwrap();
+    let moved = Control::ChangeWork {
+        item: item.id,
+        change: due("2030-01-04"),
+    };
+    control(&o, moved).await.unwrap();
+    let started = o.tick_schedules(at + 7 * 86_400_000).await;
+    assert!(started.is_empty(), "{started:?}");
+    assert_eq!(o.tasks().len(), 1);
+}

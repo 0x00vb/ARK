@@ -610,6 +610,10 @@ impl Inner {
         let words = change.title.is_some() || change.note.is_some() || change.comment.is_some();
         let outside = agent.filter(|_| words);
         let agent = agent.is_some();
+        // Sent before it is kept: words that did not go are not on the ticket, and go again.
+        if let Some(words) = change.comment.as_deref().filter(|_| by == PERSON) {
+            self.tell_run(id, words)?;
+        }
         let item = self.with_work(|data, tx| {
             let mut item = data
                 .items
@@ -675,6 +679,34 @@ impl Inner {
         })?;
         self.drop_old_starts(&item, timed)?;
         Ok(item)
+    }
+
+    /// The person's comment reaches the run at work on the item as a message in its chat. With
+    /// none at work, the next run reads it on the item.
+    fn tell_run(&self, item: &str, words: &str) -> Result<(), OrchError> {
+        let run = {
+            let st = self.state.lock().unwrap();
+            let runs = st
+                .work
+                .get(item)
+                .into_iter()
+                .flat_map(|w| w.tasks.iter().rev());
+            runs.filter_map(|id| st.tasks.get(id))
+                .find(|t| t.steering.is_some())
+                .map(|t| {
+                    let owner = &t.record.owner;
+                    let session = st
+                        .agents
+                        .get(owner)
+                        .and_then(|a| a.record.session.as_deref());
+                    let chat = super::threads::own_thread(&t.record, session);
+                    (owner.clone(), chat.map(str::to_string))
+                })
+        };
+        if let Some((owner, chat)) = run {
+            self.send_with_context(PERSON, &owner, words, None, "", chat.as_deref())?;
+        }
+        Ok(())
     }
 
     /// Removes the item's start still ahead when it no longer holds: another state or owner,

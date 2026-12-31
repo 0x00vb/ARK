@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 
-use crate::board::WorkItem;
+use crate::board::{StepKind, WorkItem, WorkStep, COMMENT, PERSON};
 use crate::record::{Mail, Origin, TaskRecord};
 
 /// Characters of a prerequisite task's result put in a brief. The whole result stays on
@@ -150,8 +150,17 @@ impl Brief<'_> {
                 let _ = writeln!(s, "Note: {note}");
             }
             let skip = earlier.len().saturating_sub(ITEM_STEPS);
-            for st in &earlier[skip..] {
-                let _ = writeln!(s, "- {}: {}", st.by, clip(&st.text, 200));
+            // What the person said is read whole, however much happened after it.
+            let theirs = |st: &WorkStep| st.kind == StepKind::Comment && st.by == PERSON;
+            let older: Vec<_> = earlier[..skip]
+                .iter()
+                .copied()
+                .filter(|st| theirs(st))
+                .collect();
+            let older = &older[older.len().saturating_sub(ITEM_STEPS)..];
+            for st in older.iter().chain(&earlier[skip..]) {
+                let chars = if theirs(st) { COMMENT } else { 200 };
+                let _ = writeln!(s, "- {}: {}", st.by, clip(&st.text, chars));
             }
         }
         if !self.inbox.is_empty() {

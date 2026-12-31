@@ -64,6 +64,27 @@ pub struct ApprovalRequest {
     pub items: Vec<ark_core::ApprovalItem>,
 }
 
+type Hear = Box<dyn Fn(Option<&str>) + Send + Sync>;
+
+tokio::task_local! {
+    static HERE: Hear;
+}
+
+/// Runs `ask`, telling `hear` what [`needs_here`] says while it asks and works.
+pub async fn hearing_here<F: std::future::Future>(
+    hear: impl Fn(Option<&str>) + Send + Sync + 'static,
+    ask: F,
+) -> F::Output {
+    HERE.scope(Box::new(hear), ask).await
+}
+
+/// An approver's word on its question: while `line` is set, a yes starts work on this computer
+/// (an install, a sign-in), so a yes from elsewhere is refused with that line.
+pub fn needs_here(line: Option<&str>) {
+    // No one hears a chat's own turn: only the front-end that asks can answer it.
+    let _ = HERE.try_with(|hear| hear(line));
+}
+
 /// A human's answer to an [`ApprovalRequest`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

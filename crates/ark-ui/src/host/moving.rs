@@ -118,18 +118,6 @@ impl From<Failed> for anyhow::Error {
     }
 }
 
-/// What another computer calls this one.
-fn computer_name() -> String {
-    let said = std::process::Command::new("hostname").output().ok();
-    let name = said.map(|o| {
-        String::from_utf8_lossy(&o.stdout)
-            .trim()
-            .replace(".local", "")
-    });
-    let name = name.filter(|name| !name.is_empty());
-    name.unwrap_or_else(|| "another computer".into())
-}
-
 fn key(project: &str, agent: &str) -> String {
     format!("{project}:{agent}")
 }
@@ -404,7 +392,7 @@ impl Host {
             // What each of the two calls the other, and its runtime.
             let here = || {
                 (
-                    computer_name(),
+                    ark_os::process::computer_name(),
                     ark_interact::held::runtime_id(&self.engine),
                 )
             };

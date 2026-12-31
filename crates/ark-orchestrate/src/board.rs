@@ -570,6 +570,24 @@ impl WorkItem {
         self.push(StepKind::Activity, by, clip(&text.into(), 300));
     }
 
+    /// Say `by` started it on `objective`: only what the item's title and description do not.
+    pub(crate) fn started(&mut self, by: &str, objective: &str) {
+        let words = objective.trim();
+        // A shortened title was made from these very words.
+        let rest = match self.title.strip_suffix('…') {
+            Some(stem) if words.starts_with(stem) => "",
+            _ => words
+                .strip_prefix(self.title.as_str())
+                .filter(|rest| rest.is_empty() || rest.starts_with(['.', ':', '\n']))
+                .map_or(words, |rest| rest.trim_start_matches(['.', ':']).trim()),
+        };
+        let said = match rest.is_empty() || rest == self.note.trim() {
+            true => "started it".to_string(),
+            false => format!("started it: {}", clip(rest, 100)),
+        };
+        self.step(by, said);
+    }
+
     /// The one way a comment is made: secrets scrubbed, at most [`COMMENT`] characters of
     /// whole words.
     pub(crate) fn comment(&mut self, by: &str, words: &str) -> Result<(), crate::OrchError> {

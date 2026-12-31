@@ -1909,7 +1909,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             }
             // With the agents of computers that joined this runtime (ADR 0139).
             // The window's chats at work (`live`, `waiting`) are not part of the phone's AgentRow.
-            let mut agents = host.all_agents_placed().await?;
+            let mut agents = host.client_agent_rows().await?;
             for row in agents.as_array_mut().into_iter().flatten() {
                 if let Some(row) = row.as_object_mut() {
                     row.retain(|field, _| field != "live" && field != "waiting");

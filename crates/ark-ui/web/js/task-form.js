@@ -10,7 +10,7 @@ import { workStory } from "./work-story.js";
 import { ticketProperty } from "./ticket.js";
 import { dayFrom, dueWords, isLate, readDue, writeDue } from "./due.js";
 import { draggable } from "./drag.js";
-import { destination } from "./destination.js";
+import { destination, openWork } from "./destination.js";
 import { PERSON } from "./plan-store.js";
 import { pick } from "./pick.js";
 
@@ -133,6 +133,46 @@ export function detailsForm({ label, words, chips, need = null, why = null, acti
     words, h("div.ticket-properties", { role: "group", "aria-label": "Properties" }, chips), need, why, actions, below, runs);
   box.head = head;
   return box;
+}
+
+/// Characters of a comment the runtime keeps (`board.rs` COMMENT).
+const COMMENT = 500;
+
+/// The box that says something on a ticket. `send(words)` throws when they did not go: they
+/// stay, and it says so. `keep(words)` holds what is typed.
+function commentBox({ words, keep, send }) {
+  const area = h("textarea", { rows: 1, maxlength: COMMENT, placeholder: "Add a comment", "aria-label": "Comment" });
+  area.value = words;
+  const post = h("button.icon-btn.small", { type: "submit", "aria-label": "Send comment", title: "Send comment" }, icon("arrow-up"));
+  const why = h("p.sched-why", { role: "status" });
+  const form = h("form.comment-box", h("div.comment-field", growing(area), post), why);
+  const ready = () => { post.disabled = area.readOnly || !area.value.trim(); };
+  area.addEventListener("input", () => { why.textContent = ""; keep(area.value); ready(); });
+  // Return is a new line, as in a description.
+  area.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.stopPropagation();
+    if (!e.metaKey && !e.ctrlKey) return;
+    e.preventDefault();
+    form.requestSubmit();
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const said = area.value.trim();
+    if (!said || area.readOnly) return;
+    area.readOnly = true; why.textContent = ""; ready();
+    try {
+      await send(said);
+      area.value = "";
+      area.dispatchEvent(new Event("input"));
+    } catch (error) {
+      const reason = String(error?.message || "");
+      why.textContent = /^[A-Z`].*\.$/.test(reason) ? reason : "Not sent. Try again.";
+    }
+    area.readOnly = false; ready();
+  };
+  ready();
+  return form;
 }
 
 /// The runs of the same work, newest first: when, how it ended, and its chat on a click.
@@ -305,6 +345,12 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
 
   const runs = h("div");
   const story = task ? workStory() : null;
+  const key = task && `comment:${task.id}`;
+  const comment = task ? commentBox({
+    words: store.draft(key) || "",
+    keep: (words) => store.setDraft(key, words || null),
+    send: (words) => store.say(now, words),
+  }) : null;
   /// What the work says of itself changes on its own, apart from the form.
   function tell() {
     const project = now.project, find = (name) => store.agent(project, name);
@@ -369,7 +415,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   }
   const box = detailsForm({
     label: task ? task.title : "New task", words: fields.map(([, , words]) => words), chips: properties, need, why, head,
-    actions: main && h("div.task-actions", main), below: [below, story?.element], runs,
+    actions: main && h("div.task-actions", main), below: [below, story?.element, comment], runs,
   });
   box.classList.add("task-form");
   box.tabIndex = -1;
@@ -401,12 +447,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
 }
 
 /// "Open chat" of a task an agent has: the chat its run is in, else the agent's default one.
-export const openChat = (ark, agent, task) => {
-  const { conversation, fallback } = task ? destination(task, task.run) : {};
-  return ark.openAgentChat(agent.name, {
-    project: agent.project, ...(conversation ? { conversation } : {}), ...(fallback ? { fallback } : {}), ...(agent.place ? { session: agent.session } : {}),
-  });
-};
+export const openChat = (ark, agent, task) => openWork(ark, agent, task ? destination(task, task.run) : {});
 
 export function removeTask(store, ark, task) {
   // A row that stands for several runs goes with all of them.

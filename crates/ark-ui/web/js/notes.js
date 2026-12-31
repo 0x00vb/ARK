@@ -315,6 +315,9 @@ function notes(el, ark, deps, params) {
   }
 
   const off = store.on(() => { if (alive && !el.hidden) draw(); });
+  // A side pane that closes gives the room a page needs after the list was drawn.
+  const roomier = new ResizeObserver(() => { if (!shown) requestAnimationFrame(() => { if (alive && !el.hidden && !shown) draw(); }); });
+  roomier.observe(el);
   const onScope = () => { if (alive && !el.hidden) draw(); };
   document.addEventListener("ark:scope", onScope);
   const take = (p) => {
@@ -330,7 +333,7 @@ function notes(el, ark, deps, params) {
     show: draw,
     update: take,
     hide() { editor?.flush(); open = null; deps.side.hide(el); },
-    dispose() { alive = false; off(); document.removeEventListener("ark:scope", onScope); close(); },
+    dispose() { alive = false; off(); roomier.disconnect(); document.removeEventListener("ark:scope", onScope); close(); },
   };
 }
 

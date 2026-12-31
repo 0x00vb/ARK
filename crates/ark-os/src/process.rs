@@ -38,6 +38,18 @@ pub fn std_command(program: &Path) -> std::process::Command {
     c
 }
 
+/// What another computer calls this one.
+pub fn computer_name() -> String {
+    let said = std::process::Command::new("hostname").output().ok();
+    let name = said.map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .replace(".local", "")
+    });
+    let name = name.filter(|name| !name.is_empty());
+    name.unwrap_or_else(|| "another computer".into())
+}
+
 /// Names of variables that hold the runtime's own credentials, beyond the fixed ones: the key
 /// variable of each model endpoint an app registered ([`hold_credential`]).
 static HELD: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());

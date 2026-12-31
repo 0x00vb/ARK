@@ -25,8 +25,9 @@ use ark_runtime::process;
 use ark_runtime::rules::{select, RULES_BUDGET};
 use ark_runtime::skills;
 use ark_runtime::{
-    AgentProfile, ApprovalDecision, ApprovalGate, ApprovalRequest, Approver, CancelToken, Engine,
-    Harness, HarnessEvent, NewChat, Post, RuleBook, RulesTool, Session, Steering,
+    hearing_here, AgentProfile, ApprovalDecision, ApprovalGate, ApprovalRequest, Approver,
+    CancelToken, Engine, Harness, HarnessEvent, NewChat, Post, RuleBook, RulesTool, Session,
+    Steering,
 };
 use ark_sdk::Ark;
 use ark_tools::{action_matches, Registry};
@@ -42,7 +43,7 @@ use crate::group;
 use crate::models::{AgentModels, ModelResolver, Models, ModelsBuilder};
 use crate::record::{
     now_ms, transition, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Outcome,
-    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage,
+    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage, Yes,
     BUDGET_EXCEEDED, DAILY_LIMIT, TOOL_CALLS_KEPT, WAITED_FOR_STOPPED,
 };
 use crate::schedule::{
@@ -69,6 +70,8 @@ mod resolution;
 mod results;
 pub use resolution::{WorkFailure, WorkRunRef};
 mod threads;
+mod timed;
+pub use timed::{words_of, PERSON_SCHEDULES};
 mod unanswered;
 pub use exchange::{known, said, Known, Said};
 pub use threads::{
@@ -981,6 +984,12 @@ impl Orchestrator {
             if !q.open() {
                 return Err(OrchError::AlreadyAnswered);
             }
+            // A window answers its card instead, and its yes starts the work (`answer_card`).
+            if let Yes::Here(line) = &q.yes {
+                if decision.allows() {
+                    return Err(OrchError::NotAllowed(line.clone()));
+                }
+            }
             // Settled under the state lock: only this answer goes on (see `Inner::settle`).
             q.answer = Some(decision);
             (t.answer.take(), q.clone(), t.answered.clone())
@@ -1703,9 +1712,19 @@ impl Orchestrator {
         self.inner.change_board(by, id, change)
     }
 
-    /// Remove a board and its items. Tasks run for them stay as they are.
+    /// Remove a board, its items and their starts. Tasks run for them stay as they are.
     pub fn remove_board(&self, id: &str) -> Result<Board, OrchError> {
-        self.inner.remove_board(id)
+        let items: Vec<String> = self
+            .board()
+            .into_iter()
+            .filter(|item| item.board == id)
+            .map(|item| item.id)
+            .collect();
+        let board = self.inner.remove_board(id)?;
+        for item in &items {
+            self.drop_start(item)?;
+        }
+        Ok(board)
     }
 
     pub fn work_item(&self, id: &str) -> Option<WorkItem> {
@@ -1713,55 +1732,6 @@ impl Orchestrator {
         let mut item = st.work.get(id).cloned()?;
         board::shown(&mut item, |id| st.tasks.get(id).map(|t| &t.record));
         Some(item)
-    }
-
-    /// Add an item, at the end of its column unless `change.before` places it. `by` is who adds
-    /// it: an agent, [`board::PERSON`], or `chat`.
-    pub fn add_work(
-        &self,
-        by: &str,
-        title: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.add_work(by, "", title, change)
-    }
-
-    /// [`add_work`](Self::add_work) by a program outside ARK, or by an agent working for one:
-    /// whatever is run for the item is work from outside (ADR 0163).
-    pub fn add_work_from(
-        &self,
-        program: &str,
-        by: &str,
-        title: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.add_work(by, program, title, change)
-    }
-
-    /// Change an item: its words, column, place, owner or what blocks it. An item an agent works
-    /// on keeps that agent as owner until its task ends.
-    pub fn change_work(
-        &self,
-        by: &str,
-        id: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.change_work(by, id, change)
-    }
-
-    pub(crate) fn change_work_as_agent(
-        &self,
-        agent: &str,
-        outside: &str,
-        id: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.change_work_as_agent(agent, outside, id, change)
-    }
-
-    /// Remove an item. Tasks run for it stay as they are.
-    pub fn remove_work(&self, id: &str) -> Result<WorkItem, OrchError> {
-        self.inner.remove_work(id)
     }
 }
 
@@ -3986,7 +3956,7 @@ impl Inner {
                         w.owner = Some(owner.to_string());
                         w.apply(WorkEvent::Start, false, 0)?;
                         w.blocked = None;
-                        w.step(owner, format!("started it: {}", clip(&spec.objective, 100)));
+                        w.started(owner, &spec.objective);
                         tx.put_record(WORK, &w.id, &serde_json::to_value(&w)?)?;
                         Some(w.clone())
                     } else if let Some((goal, by)) = &card {
@@ -4557,6 +4527,7 @@ impl Inner {
                 request: request.clone(),
                 asked_ms: now_ms(),
                 answer: None,
+                yes: Yes::default(),
             });
             t.usage.asked += 1;
         });
@@ -4570,11 +4541,22 @@ impl Inner {
         (id, rx)
     }
 
-    /// Closes the question `task` waits on to answers. False when an answer is on its way.
+    /// The approver of `question` says whether a yes to it needs this computer now.
+    fn needs_here(&self, task: &str, question: &str, line: Option<&str>) {
+        self.update_task(task, |t| {
+            if let Some(q) = t.question.as_mut().filter(|q| q.id == question) {
+                q.needs_here(line);
+            }
+        });
+    }
+
+    /// Closes the question `task` waits on to answers. False when an answer is on its way, or
+    /// when a yes has work to do here: Auto does not skip an install or a sign-in.
     pub(crate) fn close_question(&self, task: &str) -> bool {
         let mut st = self.state.lock().unwrap();
         st.tasks.get_mut(task).is_some_and(|t| {
-            let open = t.record.question.as_ref().is_some_and(Question::open);
+            let q = t.record.question.as_ref();
+            let open = q.is_some_and(|q| q.open() && q.yes == Yes::Anywhere);
             let waits = open && t.answer.take().is_some();
             if waits {
                 t.record.question = None;
@@ -8016,9 +7998,14 @@ impl Approver for OnBehalf {
             return ApprovalDecision::Unanswered;
         }
         let (question, mut answer) = self.orch.ask(&self.task, &self.agent, &r).await;
+        let (orch, task, id) = (self.orch.clone(), self.task.clone(), question.clone());
+        let asked = self
+            .gate
+            .check_settled(&r, |d| self.orch.settle(&self.task, &question, d));
+        let asked = hearing_here(move |line| orch.needs_here(&task, &id, line), asked);
         let decision = tokio::select! {
             biased;
-            d = self.gate.check_settled(&r, |d| self.orch.settle(&self.task, &question, d)) => d,
+            d = asked => d,
             Ok(d) = &mut answer => {
                 // Answered through the orchestrator (another client, the terminal).
                 self.gate.remember(&r, d);

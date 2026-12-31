@@ -627,8 +627,9 @@ mod tests {
             "/h/s",
         )
         .unwrap();
-        // Two runs a second apart, so the next one is two seconds away.
-        for _ in 0..100 {
+        // Two runs a second apart, so the next one is two seconds away. macOS checks each new
+        // program one after another: with many tests starting theirs, the first run waits.
+        for _ in 0..600 {
             if count() == 2 {
                 break;
             }

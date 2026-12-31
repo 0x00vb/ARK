@@ -77,7 +77,7 @@ pub use orchestrator::{
 pub use participants::chat_participants;
 pub use record::{
     keep_written, stopped_words, AgentKind, AgentRecord, AgentState, ArtifactRef, End, Mail,
-    Origin, Question, Step, TaskImage, TaskRecord, TaskState, ToolCallRecord, Usage,
+    Origin, Question, Step, TaskImage, TaskRecord, TaskState, ToolCallRecord, Usage, Yes,
 };
 pub use schedule::{
     all_tasks, projects_with_work, scheduled_projects, stored_turn_chat, tasks_where,
@@ -132,6 +132,7 @@ pub enum OrchError {
     Move(#[from] MoveRefusal),
 }
 
+pub use orchestrator::{words_of, PERSON_SCHEDULES};
 pub use orchestrator::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
 pub use plugin_tools::{PLUGINS_GUIDE, PLUGINS_OFFER};
 pub use schedule::ScheduleRunReceipt;

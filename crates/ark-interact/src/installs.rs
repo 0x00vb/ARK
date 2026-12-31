@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use ark_sdk::prelude::ark_proc::install::Plan;
 use ark_sdk::prelude::ark_proc::{Installs, START};
+use ark_sdk::prelude::ark_runtime::needs_here;
 use ark_sdk::prelude::AcquisitionProvider;
 use ark_sdk::prelude::{ApprovalDecision, ApprovalRequest, Approver};
 
@@ -59,12 +60,21 @@ impl Installer {
         as_install.input = serde_json::json!({ "need": plan.tool.id });
         as_install.class = "acquire_capability".into();
         as_install.ask_each_time = true;
+        needs_here(Some(&format!(
+            "To install {}, press Install in ARK on {}.",
+            plan.tool.label,
+            ark_os::process::computer_name()
+        )));
         if !self.ask_install(&as_install, &plan, &install).await {
             return ApprovalDecision::Deny;
         }
         self.installs.acquire(&plan.tool.id, true).await;
         match self.installs.plan(&plan.tool.id).await {
-            Some(now) if now.installed => self.inner.decide(request).await,
+            Some(now) if now.installed => {
+                // Only the start is left to ask, and any device can answer that.
+                needs_here(None);
+                self.inner.decide(request).await
+            }
             // Still missing: the tool refuses the start (the program is not in the PATH) and
             // says so to the agent, so nothing runs that the person did not answer.
             _ => ApprovalDecision::AllowOnce,

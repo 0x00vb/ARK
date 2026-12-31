@@ -39,6 +39,7 @@ import { previewFrame } from "./preview.js";
 import { registerNotes } from "./notes.js";
 import { Side } from "./side.js";
 import { nameIn, openItemChat, registerNow } from "./now.js";
+import { openWork } from "./destination.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
@@ -1376,11 +1377,7 @@ async function agentChats(entry) {
 
 /// Opens one of `entry`'s chats (a row of `agentChats`). An agent on another computer opens through
 /// its chat held there, then the view shows the chosen conversation on that computer.
-const openAgentRow = (entry, row) => api.openAgentChat(entry.name, {
-  project: entry.project,
-  ...(entry.place && entry.session ? { session: entry.session } : {}),
-  ...(row.default ? {} : { conversation: row.id }),
-});
+const openAgentRow = (entry, row) => openWork(api, entry, { conversation: row.default ? undefined : row.id });
 
 /// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
 /// An agent with no chat yet opens its first one, which becomes its default chat.
@@ -1404,9 +1401,8 @@ async function openEntry(entry) {
   // One of an agent's chats at work (a row under it): that chat. The default opens without an id.
   if (entry.chat) {
     if (entry.agent.ark) { await api.openSession(entry.chat.id); return true; }
-    if (entry.agent.session) return openAgentRow(entry.agent, entry.chat);
-    if (!await homeFor(entry.agent, mine)) return false;
-    return api.openAgentChat(entry.agent.name, { project: entry.agent.project, conversation: entry.chat.default ? undefined : entry.chat.id });
+    if (!entry.agent.session && !await homeFor(entry.agent, mine)) return false;
+    return openAgentRow(entry.agent, entry.chat);
   }
   // This computer's agent while the window shows a chat on another one: its chats are listed here.
   if (!await homeFor(entry, mine)) return false;

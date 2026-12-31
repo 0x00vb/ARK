@@ -25,6 +25,7 @@
 - An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
 - The phone's chat list no longer shows an empty chat for each project of another computer.
 - A phone gets where each agent lives from its own computer too, and `GET /client/v1/computers` lists the computers that joined, in `joined`.
+- Agents you make can hand work to each other from the start, older ones too unless you had set who works with whom; a hand-off that did not happen says so in the chat (ADR 0189; `Orchestrator::spawn_for_person`, `Activity::notice`).
 
 ## [0.89.1] - 2026-12-30
 

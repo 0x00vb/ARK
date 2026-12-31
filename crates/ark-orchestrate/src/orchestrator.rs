@@ -388,6 +388,21 @@ impl Orchestrator {
         self.inner.spawn(spec).await
     }
 
+    /// [`Orchestrator::spawn`] for the person's own form or command: a new agent made there
+    /// reaches the others from the start (ADR 0189). An existing one keeps the list it is given.
+    pub async fn spawn_for_person(&self, spec: AgentSpec) -> Result<AgentRecord, OrchError> {
+        let new = self.agent(&spec.name).is_none() && spec.made_by.is_empty();
+        let spec = if new { spec.of_the_person() } else { spec };
+        self.spawn(spec).await
+    }
+
+    /// Once per project: the agents the person made before [`Orchestrator::spawn_for_person`]
+    /// saved an empty list get what a new one gets (ADR 0189). A project where one of the
+    /// person's agents has a list is left alone: there an empty one may have been meant.
+    pub fn open_reach_of_older_agents(&self) -> Result<(), OrchError> {
+        self.inner.open_reach_of_older_agents()
+    }
+
     /// Add an agent another project's request made (ADR 0175): it counts against the creation
     /// limit of the request `root` that `task` belongs to, as an agent made in that project does.
     pub async fn spawn_made_by(
@@ -454,7 +469,14 @@ impl Orchestrator {
             };
         }
         self.inner
-            .spawn_record(spec, None, Some(request), None, None, AgentKind::Colleague)
+            .spawn_record(
+                spec.of_the_person(),
+                None,
+                Some(request),
+                None,
+                None,
+                AgentKind::Colleague,
+            )
             .await
     }
 
@@ -498,7 +520,7 @@ impl Orchestrator {
             serde_json::json!({"agent":spec.name,"project":self.project().id,"digest":digest});
         self.inner
             .spawn_record(
-                spec,
+                spec.of_the_person(),
                 None,
                 Some(request),
                 None,
@@ -547,7 +569,14 @@ impl Orchestrator {
             }
         }
         self.inner
-            .spawn_record(spec, None, None, None, None, AgentKind::Colleague)
+            .spawn_record(
+                spec.of_the_person(),
+                None,
+                None,
+                None,
+                None,
+                AgentKind::Colleague,
+            )
             .await
     }
 
@@ -6527,7 +6556,11 @@ impl Inner {
             Ok(name) if reach.iter().any(|(n, _)| n == name) => Ok(name.to_string()),
             Ok(name) => Err(format!(
                 "you may not reach `{name}`; you may reach: {}",
-                reach_list()
+                if reach.is_empty() {
+                    "nobody".to_string()
+                } else {
+                    reach_list()
+                }
             )),
             // Two agents could be meant: say so, never pick the one it happens to reach.
             Err(tied) if !tied.is_empty() => crate::names::resolve(query, &live),
@@ -6909,6 +6942,51 @@ impl Inner {
             a.record.clone()
         };
         self.save_agent(&record);
+    }
+
+    /// Every agent as (name, title).
+    pub(crate) fn titles(&self) -> Vec<(String, String)> {
+        let st = self.state.lock().unwrap();
+        st.agents
+            .values()
+            .map(|a| (a.record.name.clone(), a.record.spec.title.clone()))
+            .collect()
+    }
+
+    fn open_reach_of_older_agents(&self) -> Result<(), OrchError> {
+        const DONE: &str = "orch_reach_default";
+        let project = self.project.id.as_str();
+        if self.engine.store.get_record(DONE, project)?.is_some() {
+            return Ok(());
+        }
+        let persons = |a: &AgentRecord| a.is_colleague() && a.spec.made_by.is_empty();
+        let older: Vec<AgentRecord> = {
+            let mut st = self.state.lock().unwrap();
+            let drawn = st
+                .agents
+                .values()
+                .any(|a| persons(&a.record) && !a.record.spec.delegates_to.is_empty());
+            st.agents
+                .values_mut()
+                .filter(|a| {
+                    !drawn
+                        && persons(&a.record)
+                        && a.record.spec.parent.is_none()
+                        && a.record.creation_task.is_none()
+                })
+                .map(|a| {
+                    a.record.spec = a.record.spec.clone().of_the_person();
+                    a.record.clone()
+                })
+                .collect()
+        };
+        for record in &older {
+            self.save_agent(record);
+        }
+        self.engine
+            .store
+            .put_record(DONE, project, project, &serde_json::json!({}))?;
+        Ok(())
     }
 
     fn contact_allowed_in(st: &State, from: &str, to: &str) -> bool {

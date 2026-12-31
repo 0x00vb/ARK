@@ -633,6 +633,11 @@ class TurnView {
   result(a, ev) {
     for (const f of a.files || []) this.files.add(f);
     if (a.link) this.links.add(a.link);
+    // Not `notice()`: these words carry the person's task and are never a provider failure.
+    if (a.notice) {
+      this.agent.append(h("div.notice.tone-error.not-handed", a.notice));
+      this.keepWorkingLast();
+    }
     for (const b of a.before || []) if (!this.before.has(b.path)) this.before.set(b.path, b.artifact);
     const row = this.rows.get(a.call);
     if (row && (a.files?.length || a.before?.length)) this.changes.push({ row, files: a.files || [], before: a.before || [] });
@@ -890,7 +895,7 @@ class TurnView {
       this.notice(msg.error, "error");
       // Out of credit: the provider's words, then what to do (the host words it).
       if (msg.out_of_credit) this.notice(msg.out_of_credit.hint, "muted");
-    } else if (msg.cancelled && !this.agent.querySelector(".notice")) this.notice("Stopped.", "muted");
+    } else if (msg.cancelled && !this.agent.querySelector(".notice:not(.not-handed)")) this.notice("Stopped.", "muted");
     if (msg.ok && !msg.cancelled && msg.answer && !this.agent.querySelector(".prose.answer")) this.text(msg.answer, true);
     this.fileCards();
     this.placeLinks();

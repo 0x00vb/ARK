@@ -1248,7 +1248,7 @@ pub async fn control(
     c: Control,
 ) -> anyhow::Result<ControlOutcome> {
     Ok(match c {
-        Control::Spawn(spec) => ControlOutcome::Agent(Box::new(o.spawn(*spec).await?)),
+        Control::Spawn(spec) => ControlOutcome::Agent(Box::new(o.spawn_for_person(*spec).await?)),
         Control::Submit { agent, mut task } => {
             task.person = true;
             task.handed = None;

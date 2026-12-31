@@ -589,6 +589,7 @@ impl Orchestrators {
         let gate = Arc::new(ApprovalGate::new(self.approver.clone()));
         gate.keep_in(ark.engine().store.clone(), project.id.as_str());
         let o = (self.build)(ark, project, gate)?;
+        o.open_reach_of_older_agents()?;
         if let Some(others) = self.others.read().unwrap().clone() {
             o.set_others(others);
         }

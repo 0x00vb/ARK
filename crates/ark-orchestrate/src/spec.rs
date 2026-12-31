@@ -238,6 +238,15 @@ impl AgentSpec {
                 || self.delegates_to.iter().any(|d| d == "*" || d == other))
     }
 
+    /// A new agent of the person's: with no list of its own it works with every agent of the
+    /// project (ADR 0189). A list somebody wrote stays.
+    pub(crate) fn of_the_person(mut self) -> Self {
+        if self.delegates_to.is_empty() {
+            self.delegates_to = vec!["*".into()];
+        }
+        self
+    }
+
     /// The spec of an agent this one creates. It keeps what bounds its creator (model, tools,
     /// budget, profile, skills, whether it asks) and nothing that is the creator's own: display metadata,
     /// standing role, contacts and groups.

@@ -3311,7 +3311,7 @@ async fn native_creation_is_route_qualified_idempotent_and_does_not_change_deskt
     assert_eq!(agents.len(), 1);
     assert!(!agents[0]["creation_request"].is_null());
     assert_eq!(agents[0]["spec"]["allow_mutate"], true);
-    assert_eq!(agents[0]["spec"]["delegates_to"], json!([]));
+    assert_eq!(agents[0]["spec"]["delegates_to"], json!(["*"]));
     let after = client.call("hello", json!({})).await.unwrap();
     assert!(!before["summary"]["project"]["id"].is_null());
     assert_eq!(before["summary"]["project"], after["summary"]["project"]);

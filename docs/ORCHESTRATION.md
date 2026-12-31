@@ -106,6 +106,13 @@ personality. The result lists who was created and who joined.
 | Window | `group_update` and `group_delete` remove the id from members left out; delete removes the rule set; `ark:group` follows every change |
 | Offered | only on the person's own turn and only before any other tool, as `role.set` is (ADR 0116) |
 
+## Who the person's agents reach
+
+An agent the person makes with no list of its own has `delegates_to: ["*"]`
+([ADR 0189](adr/0189-the-persons-agents-reach-each-other.md)). A form or command of the person
+makes it with `spawn_for_person`, `create_once` or `create_chat_agent`. `spawn` saves what it is
+given.
+
 ## Persistent conversations
 
 An agent can create a lasting colleague with `agents.create {name, role, instructions?}`

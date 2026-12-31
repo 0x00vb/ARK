@@ -74,6 +74,10 @@ pub struct Activity {
     /// writes a link. A front-end shows it when the answer does not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// A line the chat itself shows, outside the steps, answered or not: a hand-off that did
+    /// not happen. The answer under it may say otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 impl Activity {
@@ -89,6 +93,7 @@ impl Activity {
             files: Vec::new(),
             before: Vec::new(),
             link: None,
+            notice: None,
         }
     }
     fn detail(mut self, d: impl Into<String>) -> Self {
@@ -153,6 +158,8 @@ pub fn describe(
                 let line = line.strip_prefix("tool error: ").unwrap_or(line);
                 Activity::new(K::Result, line.to_string()).tone(Tone::Error)
             };
+            let hand_off = [ark_orchestrate::DELEGATE, ark_orchestrate::START];
+            a.notice = (!ok && hand_off.contains(&action.as_str())).then(|| a.label.clone());
             a.call = Some(id.clone());
             a.action = Some(action.clone());
             a.files = files.clone();
@@ -490,6 +497,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tool_error.label, "there is no file a.xlsx");
+        assert_eq!(tool_error.notice, None, "a failed step stays a step");
+        let not_handed = describe(
+            &labels,
+            &names,
+            &HarnessEvent::ToolResult {
+                id: "c3".into(),
+                action: "agents.delegate".into(),
+                ok: false,
+                summary: "failed".into(),
+                invocation: "i".into(),
+                duration_ms: None,
+                error: Some(
+                    "tool error: Tester did not get the work: run it\nNothing was started".into(),
+                ),
+                context_tokens: 0,
+                raw_tokens: 0,
+                files: Vec::new(),
+                before: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            not_handed.notice.as_deref(),
+            Some("Tester did not get the work: run it")
+        );
         assert!(describe(&labels, &names, &HarnessEvent::Step { index: 1 }).is_none());
     }
 }

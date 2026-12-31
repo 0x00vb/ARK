@@ -70,7 +70,7 @@ const openInBrowser = (url) => transport.openLink
   : window.open(url, "_blank", "noopener");
 /// Whether a port of the computer `summary`'s chat runs on can open on this one (ADR 0164).
 const carriesPorts = (summary) => !!(transport.local && summary?.place?.ports);
-function openAddress(url, { summary = activeSummary(), offered = false } = {}) {
+function openAddress(url, { summary = state.summary, offered = false } = {}) {
   if (!carriesPorts(summary) || !loopbackPort(url)) return openInBrowser(url);
   // A browser lets a page open a tab only at the click, before the port is ready.
   const tab = transport.openLink ? null : window.open("", "_blank");
@@ -86,14 +86,9 @@ function openAddress(url, { summary = activeSummary(), offered = false } = {}) {
 setOpener((url) => openAddress(url));
 openLinksOutside(document);
 openPlaces(document, (view, section, link) => (view === "settings" ? api.openSettings(section) : view === "section" ? openSection(section) : view === "plugins" && section ? openPlugin(section, writerAt(link) || ((text) => api.compose(text, { append: true }))) : showView(view === "plugins" ? "marketplace" : view)));
-const pageParams = new URL(location.href).searchParams;
-const detachedSession = pageParams.get("detached") || "";
-const detachedWindow = !!detachedSession;
 document.documentElement.dataset.runtime = transport.local ? "local" : "remote";
 const appEl = $("#app");
 const state = { summary: null, ui: {}, runtime: null, sessionId: null, running: false, approvals: new Map(), working: [], online: true, connectionEpoch: 0, extChanged: false, restyle: false, view: null, chatView: null, past: null, agent: null };
-const secondaryChats = new Map();
-let activeSession = null;
 const resourceOnline = new Map();
 const resourceNames = new Map();
 const resourceUpdate = new Map();
@@ -126,9 +121,8 @@ const api = {
   agentCommands: () => state.agentCommands || [],
   // Open a server ARK started on another computer here (ADR 0164); null where it cannot.
   portOpener: (location) => {
-    const summary = [activeSummary(), state.summary, ...[...secondaryChats.values()].map((c) => c.summary)]
-      .find((s) => s?.location?.runtime === location?.runtime && carriesPorts(s));
-    return summary ? (url) => openAddress(url, { summary, offered: true }) : null;
+    const summary = state.summary;
+    return summary?.location?.runtime === location?.runtime && carriesPorts(summary) ? (url) => openAddress(url, { summary, offered: true }) : null;
   },
   on: onExt,
   call: (method, params = {}) => resourceMethod(method, params)
@@ -182,7 +176,7 @@ const api = {
   // In the window, on a runtime elsewhere it opened: back to this computer's runtime.
   // Undefined anywhere else (the window's own page, a browser).
   openLocal: transport.openLocal,
-  summary: () => activeSummary(),
+  summary: () => state.summary,
   // App modules load beside this module, while the first `hello` is still in flight. Wait for
   // its resource location before making a project-scoped call. A failed hello can recover; this
   // promise therefore stays pending instead of caching the startup failure.
@@ -200,10 +194,10 @@ const api = {
   // or sooner when `stop()` says so.
   shown: async (id, stop) => {
     // A chat on a computer that is not answering never finishes booting: it is shown as it is.
-    const booting = () => feed.booting && !AWAY.has(activeSummary()?.place?.state);
+    const booting = () => feed.booting && !AWAY.has(state.summary?.place?.state);
     for (let i = 0; i < 200 && !stop?.() && (state.sessionId !== id || booting()); i++) await new Promise((r) => setTimeout(r, 25));
   },
-  project: () => activeSummary()?.project,
+  project: () => state.summary?.project,
   send: (text) => submit(text),
   // Put text in the composer, unsent, with the conversation in view.
   compose: async (text, { append = false, images = [] } = {}) => {
@@ -245,8 +239,8 @@ const api = {
   // A view closing itself, and Now's action: with nothing to go back to, the first screen.
   showConversation: () => goBack(),
   currentView: () => state.view,
-  switchProject: (name) => detachedWindow ? switchWindowProject(name) : change("switch_project", { name }),
-  openProject: (id) => detachedWindow ? openWindowProject(id) : change("open_project", { id }),
+  switchProject: (name) => change("switch_project", { name }),
+  openProject: (id) => change("open_project", { id }),
   // `{ path }` makes a folder a project (or opens the one it is); `{ name }` an empty one.
   addProject: (params) => change("add_project", params),
   openSettings: (section) => showView(SETTINGS, section ? { section } : undefined),
@@ -413,12 +407,8 @@ function placeAway(summary) {
   return !!summary?.place && summary.place.state !== "ok";
 }
 
-function activeSummary() {
-  return secondaryChats.get(activeSession)?.summary || state.summary;
-}
-
 function currentLocation() {
-  const location = activeSummary()?.location;
+  const location = state.summary?.location;
   if (!location?.runtime || !location?.project || !location?.session) throw new Error("This chat has no resource location");
   return location;
 }
@@ -433,7 +423,7 @@ function shownAgent() {
   const agent = registry.views.get(state.view)?.agentConversation ? state.agent : null;
   if (!agent) return null;
   const rows = (sidebar?.agents || []).filter(a => a.name === agent.name && a.project === agent.project);
-  const session = activeSummary()?.location?.session;
+  const session = state.summary?.location?.session;
   return rows.find(a => a.session && a.session === session) || rows.find(a => !a.place) || null;
 }
 
@@ -463,7 +453,7 @@ function scopedApi(location) {
   // one). A resource tab snapshots its location, not the API object's early boot values.
   const scoped = Object.create(window.ark || api);
   scoped.location = { ...location };
-  const resourceLocation = location.session ? { ...location } : { ...activeSummary()?.location };
+  const resourceLocation = location.session ? { ...location } : { ...state.summary?.location };
   const authorizedLocation = () => {
     if (resourceLocation.runtime !== location.runtime || resourceLocation.project !== location.project || !resourceLocation.session) {
       throw new Error("Return to the original project to use this panel");
@@ -515,7 +505,7 @@ function scopedApi(location) {
   // A project panel has no chat of its own: its focus goes to the chat the window shows, when
   // that chat is in the panel's project.
   scoped.setFocus = (focus) => {
-    const chat = activeSummary()?.location;
+    const chat = state.summary?.location;
     const at = location.session ? location : chat?.project === location.project && chat?.runtime === location.runtime ? chat : null;
     if (!at?.session) return Promise.resolve();
     const target = { ...at };
@@ -574,9 +564,6 @@ registerBuiltins(installApi(api));
 
 let thread, composer, sidebar, topbar, identity, pane, waiting, places;
 let primarySurface;
-// The chat the window shows: the window's own, or a detached window's.
-let chatLayout = null;
-const chatLeaf = (session) => ({ kind: "chat", session });
 
 function draftKey(session, runtime = state.runtime) {
   return `ark-draft:${runtime || "runtime"}:${session}`;
@@ -595,8 +582,7 @@ function captureDraft(location) {
   const runtime = state.runtime;
   return (text, images = []) => {
     const key = locationKey(location);
-    const target = locationKey(state.summary?.location) === key ? composer
-      : [...secondaryChats.values()].find(chat => locationKey(chat.summary.location) === key)?.composer;
+    const target = locationKey(state.summary?.location) === key ? composer : null;
     if (images.length && target) target.addImages(images);
     else if (images.length) {
       // No window shows this chat: the files are named in its draft instead.
@@ -615,19 +601,11 @@ function captureDraft(location) {
 }
 
 async function openChat(id, by) {
-  if (!assistant() && !detachedWindow) return openStored(id, by);
-  if (!id) return focusChat(state.sessionId);
-  if (chatLayout?.session === id) {
+  if (!assistant()) return openStored(id, by);
+  if (!id || id === state.sessionId) {
     if (!await showConversation(false)) return;
-    return (id === state.sessionId ? composer : secondaryChats.get(id)?.composer)?.focus();
-  }
-  if (detachedWindow) {
-    const before = activeSession;
-    if (!await loadSecondary(id)) return;
-    chatLayout = chatLeaf(id);
-    if (before && before !== id) removeSecondary(before);
-    renderWorkspace();
-    focusChat(id);
+    composer.focus();
+    pane?.syncConversation();
     return;
   }
   saveDraft();
@@ -656,301 +634,14 @@ async function openStored(id, by) {
   return true;
 }
 
-function buildSecondarySurface(session) {
-  return createChatSurface({ session });
-}
-
-class SecondaryChat {
-  constructor(read, elements) {
-    this.elements = elements;
-    this.summary = read.summary;
-    this.session = read.summary.session.id;
-    this.running = false;
-    const base = scopedApi(read.summary.location);
-    const chat = this;
-    this.api = Object.create(base);
-    this.api.summary = () => chat.summary;
-    this.api.dictationRoute = () => ({ place: chat.summary?.place?.name || "", session: chat.session, runtime: chat.summary?.location?.runtime });
-    this.api.submit = (text, options) => chat.submit(text, options);
-    this.api.send = this.api.submit;
-    this.api.steer = async (text) => {
-      try {
-        await transport.call("chat_steer", { session: chat.session, text });
-        chat.composer.steering(text);
-      } catch {
-        chat.composer.enqueue(text);
-      }
-    };
-    this.api.cancel = () => transport.call("chat_cancel", { session: chat.session }).catch(() => {});
-    this.api.loadEarlier = async (before) => {
-      const read = await transport.call("chat_read", { session: chat.session, model: chat.summary.model, before, limit: 30 });
-      chat.thread.renderStored(read.transcript || [], { prepend: true, hasMore: (read.transcript || []).length === 30 });
-    };
-    this.api.chooseModel = async (spec) => {
-      const summary = await transport.call("chat_model", { session: chat.session, spec, model: chat.summary.model });
-      chat.applySummary(summary);
-      return summary;
-    };
-    this.api.setExecutionMode = async (mode) => {
-      const summary = await transport.call("chat_execution_mode", {
-        session: chat.session,
-        mode,
-        revision: chat.summary.execution_mode_revision || 0,
-        model: chat.summary.model,
-      });
-      chat.applySummary(summary);
-      return summary;
-    };
-    this.thread = new Thread(elements.threadEl, elements.scroller, this.api);
-    this.composer = new Composer(this.api, { ...elements, captureDraft });
-    this.composer.commands = state.commands || [];
-    this.composer.placeholder = `Ask ${read.summary.name} anything`;
-    this.applySummary(read.summary);
-    if (read.transcript?.length) this.thread.renderStored(read.transcript, { hasMore: read.transcript.length === 30 });
-    else this.thread.greet(this.session);
-    // A chat opens at its newest message.
-    this.thread.scroll(true);
-    if (read.running) {
-      this.thread.begin(read.running);
-      this.setRunning(true);
-      for (const message of read.live || []) this.handle(message);
-    }
-    for (const approval of read.approvals || []) this.handle({ kind: "approval", ...approval });
-    elements.surface.addEventListener("pointerdown", () => this.focus(false), true);
-    this.composer.input.value = savedDraft(this.session);
-    this.composer.restoreImages(imageStash.get(this.session));
-    imageStash.delete(this.session);
-    this.composer.changed();
-    this.composer.input.addEventListener("input", () => saveDraft(this.session, this.composer.input.value));
-  }
-
-  applySummary(summary) {
-    this.summary = summary;
-    this.composer.setModel(summary.model);
-    this.composer.setExecutionMode(summary.execution_mode || "auto", summary.execution_mode_revision || 0);
-    if (detachedWindow && activeSession === this.session) {
-      state.summary = summary;
-      state.sessionId = this.session;
-      state.title = summary.session.title || (summary.session.turns ? "Untitled chat" : "");
-      showTitle();
-      document.title = summary.session.title ? `${summary.session.title} · ${summary.name}` : summary.name;
-    }
-  }
-
-  setRunning(running) {
-    this.running = running;
-    this.composer.setRunning(running);
-  }
-
-  async submit(text, { images = [], named = false } = {}) {
-    text = String(text || "").trim();
-    if (!text) return;
-    // The agent began meanwhile: the message waits for it, pictures with it.
-    if (this.running) return this.composer.enqueue(text, images);
-    this.thread.begin(text, { images }).local = true;
-    this.setRunning(true);
-    try {
-      await transport.call("chat_send", {
-        session: this.session,
-        text,
-        images: images.map(i => i.path),
-        model: this.summary.model,
-        execution_mode: this.composer.executionMode || "auto",
-        execution_mode_revision: this.composer.executionModeRevision || 0,
-      });
-    } catch (error) {
-      this.thread.finish({ ok: false, error: error.message });
-      this.setRunning(false);
-      // A text made of the file names was never typed: it is not put back.
-      this.composer.set(named ? "" : text);
-      this.composer.addImages(images.map(({ path, name }) => ({ path, name })));
-      toast(error.message);
-    }
-  }
-
-  handle(message) {
-    if (message.session && message.session !== this.session) return false;
-    switch (message.kind) {
-      case "turn_started":
-        if (!this.thread.live) this.thread.begin(message.input);
-        this.asked = message.input;
-        this.setRunning(true);
-        break;
-      case "turn_cleanup": toast(message.message); break;
-      case "text": this.thread.event(message); break;
-      case "event":
-        this.thread.event(message);
-        if (message.event?.type === "steered") this.composer.delivered(message.event.text);
-        else if (message.event?.type === "present" && activeSession === this.session) present(message.event.directive, this.api);
-        break;
-      case "approval":
-        state.approvals.set(message.id, { ...message, session: this.session });
-        sidebar.setAttention([...state.approvals.values()]);
-        this.thread.approval(message, (id, decision) => transport.call("chat_approve", { session: this.session, id, decision }).catch((error) => toast(error.message)));
-        break;
-      case "approval_closed":
-        state.approvals.delete(message.id);
-        sidebar.setAttention([...state.approvals.values()]);
-        this.thread.approvalClosed(message.id);
-        break;
-      case "post": this.thread.post(message.post); break;
-      case "turn_finished": {
-        this.thread.finish(message);
-        this.setRunning(false);
-        if (message.summary) this.applySummary(message.summary);
-        this.composer.clearSteering();
-        if (message.model_away) chooseAnother(this.composer, this.asked);
-        const next = this.composer.takeNext(message.undelivered || []);
-        if (next) setTimeout(() => this.submit(next.text, { images: next.images, named: next.named }), 120);
-        break;
-      }
-      default: return false;
-    }
-    return true;
-  }
-
-  focus() {
-    focusChat(this.session);
-  }
-
-  dispose() {
-    this.thread.dispose();
-    this.composer.dispose();
-    imageStash.set(this.session, this.composer.stashImages());
-    saveDraft(this.session, this.composer.input.value);
-    this.elements.release();
-    this.elements.surface.remove();
-  }
-}
-
-async function focusChat(session = state.sessionId, focusComposer = true) {
-  if (!await showConversation(false)) return;
-  activeSession = session;
-  if (detachedWindow && secondaryChats.has(session)) {
-    const summary = secondaryChats.get(session).summary;
-    state.summary = summary;
-    state.sessionId = session;
-    state.title = summary.session.title || (summary.session.turns ? "Untitled chat" : "");
-    showTitle();
-    document.title = summary.session.title ? `${summary.session.title} · ${summary.name}` : summary.name;
-  }
-  for (const surface of document.querySelectorAll(".chat-surface")) surface.dataset.active = String(surface.dataset.session === session);
-  if (focusComposer) (secondaryChats.get(session)?.composer || (session === state.sessionId ? composer : null))?.focus();
-  pane?.syncConversation();
-}
-
-async function loadSecondary(id, suppliedRead) {
-  if (!id) return null;
-  if (secondaryChats.has(id)) return secondaryChats.get(id);
-  try {
-    const read = suppliedRead || await transport.call("chat_read", { session: id, model: state.summary?.model, limit: 30 });
-    const current = state.summary?.location;
-    const other = read.summary?.location;
-    if (!current || !other || current.project !== other.project || current.runtime !== other.runtime) {
-      toast("That chat is in another folder or on another computer");
-      return null;
-    }
-    const chat = new SecondaryChat(read, buildSecondarySurface(id));
-    secondaryChats.set(id, chat);
-    return chat;
-  } catch (error) {
-    toast(error.message || String(error));
-    return null;
-  }
-}
-
-async function showWindowSession(id) {
-  const request = ++viewRequest;
-  if (!await leaveCurrentView() || request !== viewRequest) return null;
-  const read = await transport.call("chat_read", { session: id, model: activeSummary()?.model, limit: 30 });
-  if (request !== viewRequest) return null;
+// The chat's surface goes back into its place: a view or the side pane may have held it.
+function showChat() {
   pane?.restoreConversation();
-  for (const chat of secondaryChats.values()) chat.dispose();
-  secondaryChats.clear();
-  state.summary = read.summary;
-  state.sessionId = read.summary.session.id;
-  state.title = read.summary.session.title || (read.summary.session.turns ? "Untitled chat" : "");
-  const chat = new SecondaryChat(read, buildSecondarySurface(id));
-  secondaryChats.set(id, chat);
-  chatLayout = chatLeaf(id);
-  renderWorkspace();
-  await focusChat(id, false);
-  pane.reset(read.summary.project?.id);
-  sidebar.refresh(id);
-  showTitle();
-  return read.summary;
-}
-
-async function newWindowSession(project = activeSummary()?.project?.id) {
-  try {
-    const summary = await transport.call("window_new_session", { project });
-    return await showWindowSession(summary.session.id);
-  } catch (error) {
-    toast(error.message || String(error));
-    return null;
-  }
-}
-
-async function openWindowProject(project) {
-  if (project !== state.summary?.project?.id && !await leaveCurrentView()) return false;
-  try {
-    const sessions = await transport.call("sessions", { project });
-    if (sessions?.length) return await showWindowSession(sessions[0].id);
-    return await newWindowSession(project);
-  } catch (error) {
-    toast(error.message || String(error));
-    return false;
-  }
-}
-
-async function switchWindowProject(name) {
-  try {
-    const projects = await transport.call("projects");
-    const project = projects.find((entry) => entry.name === name || entry.id === name);
-    if (!project) throw new Error(`No project named ${name}`);
-    return await openWindowProject(project.id);
-  } catch (error) {
-    toast(error.message || String(error));
-    return false;
-  }
-}
-
-function removeSecondary(id) {
-  const chat = secondaryChats.get(id);
-  if (!chat) return;
-  pane?.restoreConversation();
-  chat.dispose();
-  secondaryChats.delete(id);
-}
-
-function renderWorkspace() {
   const workspace = $("#chat-workspace");
-  if (!workspace || !chatLayout) return;
-  chatLayout = pruneLayout(chatLayout) || chatLeaf(state.sessionId);
-  clear(workspace).append(renderLayoutNode(chatLayout));
+  if (!workspace) return;
+  clear(workspace).append(h("div.chat-layout-leaf", primarySurface));
   thread?.restore();
-  for (const chat of secondaryChats.values()) chat.thread?.restore();
   pane?.syncConversation();
-}
-
-/// The window shows one live chat surface; a missing one falls back to the window's chat.
-function pruneLayout(node) {
-  return node?.kind === "chat" && (node.session === state.sessionId || secondaryChats.has(node.session)) ? node : null;
-}
-
-function renderLayoutNode(node) {
-  const surface = secondaryChats.get(node.session)?.elements.surface
-    || (node.session === state.sessionId ? primarySurface : null);
-  const leaf = h("div.chat-layout-leaf", { "data-session": node.session });
-  if (surface) leaf.append(surface);
-  return leaf;
-}
-
-function applyPrimaryChange(after) {
-  pane?.restoreConversation();
-  chatLayout = chatLeaf(after);
-  activeSession = after;
-  renderWorkspace();
 }
 
 const expectedExtensions = [...document.querySelectorAll("script[data-ark-extension]")]
@@ -1225,8 +916,7 @@ async function openAgentView(on, name, options) {
     // An agent on another computer: its chat there puts the window at its project. The view
     // opens once the window is on that chat (its summary comes over the event stream), even
     // while the call still waits on a computer that is not answering.
-    if (detachedWindow) await openChat(session);
-    else if (await goTo(session, () => gen !== opens) === "refused") return false;
+    if (await goTo(session, () => gen !== opens) === "refused") return false;
     if (gen !== opens) return false;
     if (state.sessionId !== session) { toast("That chat did not open. Try again."); return false; }
     await showView(view.id, params);
@@ -1286,7 +976,7 @@ const firstShows = () => appEl.dataset.noAgents === "true" && !state.view && fir
 /// Nothing is on screen: no view, no old chat being read, no first screen. The chat the window
 /// stands on belongs to no agent, so an app with only its agents never draws it.
 const readsPast = () => !state.view && !!state.past && state.past === state.sessionId;
-const nothingShown = () => !assistant() && !detachedWindow && !state.view && !readsPast() && appEl.dataset.noAgents !== "true";
+const nothingShown = () => !assistant() && !state.view && !readsPast() && appEl.dataset.noAgents !== "true";
 function drawNothing() {
   appEl.dataset.nothing = String(nothingShown());
   appEl.dataset.past = String(readsPast());
@@ -1493,7 +1183,7 @@ async function openEntry(entry, wanted) {
     const newest = (await arkChats())[0];
     if (mine !== opens || view !== viewRequest) return false;
     if (!newest) return arkNewChat();
-    if (newest.id === state.sessionId && !detachedWindow) return showConversation();
+    if (newest.id === state.sessionId) return showConversation();
     await api.openSession(newest.id);
     return true;
   }
@@ -1607,7 +1297,7 @@ function projectActions(project) {
 
 /// The details pane's Folder menu. An agent's chat offers the app's actions only.
 function folderMenu(anchor, { agent = false } = {}) {
-  const summary = activeSummary();
+  const summary = state.summary;
   const project = summary?.project;
   if (!project) return;
   const item = (text, run, sub) => h("button.menu-item", { type: "button", role: "menuitem", onclick: () => { menu.close(); run(); } },
@@ -1646,7 +1336,6 @@ function renameFolder(anchor, project) {
 async function createGeneralSession(project) {
   leaveStart();
   if (!await showConversation()) return;
-  if (detachedWindow) return newWindowSession(project);
   return change("new_session", project ? { project } : undefined);
 }
 
@@ -1698,7 +1387,6 @@ function applySummary(s) {
     readyResolve();
   }
   state.sessionId = s.session.id;
-  primarySurface?.setAttribute("data-session", state.sessionId);
   state.title = s.session.title || (s.session.turns ? "Untitled chat" : "");
   if (s.location) {
     resourceOnline.set(locationKey(s.location), !s.place || s.place.state === "ok");
@@ -1727,7 +1415,7 @@ function applySummary(s) {
   if (changed) {
     // The pictures wait with the chat they were put in.
     if (before) imageStash.set(before, composer.stashImages());
-    applyPrimaryChange(state.sessionId);
+    showChat();
     composer.restoreImages(imageStash.get(state.sessionId));
     imageStash.delete(state.sessionId);
     const draft = savedDraft(state.sessionId);
@@ -1888,15 +1576,8 @@ function onEvent(msg) {
   // A summary listener must see the new summary through `ark.summary()`, not the previous
   // chat. Summary is dispatched in its case below, after `applySummary`.
   if (msg.kind !== "ext" && msg.kind !== "text" && msg.kind !== "summary") dispatchExt(`ark:${msg.kind}`, msg);
-  // A detached window owns its foreground in the page. Runtime-wide summary events belong to
-  // another native window; addressed events still update this window's live chat.
-  if (detachedWindow && msg.session && secondaryChats.get(msg.session)?.handle(msg)) return;
-  if (detachedWindow && msg.kind === "summary") return;
   // A question an orchestrated agent asks belongs to no chat (`session` is empty).
-  if (msg.session && msg.session !== state.sessionId) {
-    if (secondaryChats.get(msg.session)?.handle(msg)) return;
-    return elsewhere(msg);
-  }
+  if (msg.session && msg.session !== state.sessionId) return elsewhere(msg);
   switch (msg.kind) {
     case "turn_started":
       if (!thread.live) {
@@ -1916,7 +1597,7 @@ function onEvent(msg) {
       const ev = msg.event;
       if (ev.type === "context" && !["plan", "critic"].includes(ev.report.role)) setRing(ev.report.total, ev.report.budget);
       else if (ev.type === "steered") composer.delivered(ev.text);
-      else if (ev.type === "present" && (!activeSession || activeSession === state.sessionId)) present(ev.directive);
+      else if (ev.type === "present") present(ev.directive);
       break;
     }
     case "approval":
@@ -2256,28 +1937,28 @@ function chatIdentity() {
     const identity = views.get(state.view)?.ctl?.identity?.() || arrivingIdentity();
     // An agent's chat works in the agent's folder: the app's folder actions only.
     if (identity?.agent && !identity.folder) {
-      const project = activeSummary()?.project;
+      const project = state.summary?.project;
       if (project) identity.folder = { name: project.name, path: project.workspace || "", open: projectActions(project).length ? (anchor) => folderMenu(anchor, { agent: true }) : null };
     }
     // Read only when the details pane draws: opening an agent asks nothing more.
     return identity;
   }
-  const summary = activeSummary();
+  const summary = state.summary;
   if (!summary?.session || nothingShown()) return null;
   if (readsPast()) return { name: state.title, description: summary.project?.name || "", avatar: () => icon("chat"), chats: false };
-  const active = secondaryChats.get(activeSession)?.composer || composer;
+  const active = composer;
   const picker = registry.modelPicker;
   const spec = summary.model;
   const sessionId = summary.session.id;
   return {
     name: summary.name || "ARK",
-    title: secondaryChats.get(activeSession)?.summary?.session?.title || state.title || "New chat",
+    title: state.title || "New chat",
     description: summary.tagline || "",
     avatar: arkFace,
     model: {
       label: active.model.textContent,
       mark: () => picker?.mark?.(spec) || null,
-      disabled: secondaryChats.get(activeSession)?.running ?? state.running,
+      disabled: state.running,
       open: (anchor) => active.modelMenu(anchor),
     },
     rename: async (title) => {
@@ -2838,21 +2519,17 @@ function signInScreen() {
 async function bootOnce(again) {
   const connectionEpoch = state.connectionEpoch;
   let hello;
-  let detachedRead = null;
   try {
     // The person's time zone: what they schedule "at 9" runs at their 9, wherever ARK runs.
     let tz;
     try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
     hello = await transport.call("hello", tz ? { tz } : undefined);
-    if (detachedWindow) {
-      detachedRead = await transport.call("chat_read", { session: detachedSession, model: hello.summary?.model, limit: 30 });
-    }
   } catch (e) {
     if (e.signIn) return signInScreen();
     clear($("#thread")).append(emptyState({ line: "Not connected", detail: e.message, status: true, action: { label: "Try again", run: () => location.reload() } }));
     return;
   }
-  feed.seq = Math.max(hello.seq || 0, detachedRead?.seq || 0);
+  feed.seq = hello.seq || 0;
   state.ui = hello.ui || {};
   state.runtime = hello.runtime;
   state.fileSnapshots = !!hello.file_snapshots;
@@ -2865,7 +2542,7 @@ async function bootOnce(again) {
   composer.commands = state.commands;
   if (state.ui.accent) window.arkTheme.accent(state.ui.accent);
   else window.arkTheme.fitAccent();
-  const was = state.summary?.location, summary = detachedRead?.summary || hello.summary;
+  const was = state.summary?.location, summary = hello.summary;
   applySummary(summary);
   // The host may have moved to another chat since: its own message is older than this read, so
   // it is dropped, and this is where the app hears of it.
@@ -2900,14 +2577,7 @@ async function bootOnce(again) {
     registerBoard(window.ark, work);
     boardWaiting((count) => sidebar.setBoardWaiting(count));
   }
-  if (detachedWindow) {
-    secondaryChats.get(detachedSession)?.dispose();
-    secondaryChats.delete(detachedSession);
-    await loadSecondary(detachedSession, detachedRead);
-    chatLayout = chatLeaf(detachedSession);
-    renderWorkspace();
-    focusChat(detachedSession, false);
-  } else await loadSession();
+  await loadSession();
   state.working = hello.working || [];
   sidebar.setWorking(state.working);
   sidebar.setOnline(state.online && connectionEpoch === state.connectionEpoch);
@@ -2916,14 +2586,8 @@ async function bootOnce(again) {
   // Questions are placed again below: the current chat's in the thread, others' in the tray.
   for (const el of document.querySelectorAll("#asks .approval[data-chat]")) el.remove();
   state.approvals.clear();
-  if (detachedWindow) for (const approval of hello.approvals || []) {
-    if (approval.session !== detachedSession) state.approvals.set(approval.id, approval);
-  }
-  if (detachedWindow) for (const approval of detachedRead?.approvals || []) {
-    state.approvals.set(approval.id, { ...approval, session: detachedSession });
-  }
   sidebar.setAttention([...state.approvals.values()]);
-  if (!detachedWindow && hello.running) {
+  if (hello.running) {
     thread.begin(hello.running);
     setRunning(true);
     // Rebuild the running turn from its events so far. Open questions come from
@@ -2931,8 +2595,8 @@ async function bootOnce(again) {
     for (const m of hello.live || []) {
       if (m.kind === "text" || m.kind === "event") onEvent(m);
     }
-  } else if (!detachedWindow) setRunning(false);
-  if (!detachedWindow) for (const a of hello.approvals || []) onEvent({ kind: "approval", ...a });
+  } else setRunning(false);
+  for (const a of hello.approvals || []) onEvent({ kind: "approval", ...a });
   // Another chat changes nothing that waits: `attention` says when something does.
   if (again) waiting.draw();
   else waiting.refresh();
@@ -3043,7 +2707,6 @@ async function start() {
   } catch {}
   appEl.dataset.shell = transport.shell;
   appEl.dataset.os = os;
-  appEl.dataset.window = detachedWindow ? "detached" : "main";
   relabel(document.body);
   if (transport.shell === "desktop") appLike();
   // Open chats and splits saved before ADR 0150.
@@ -3111,10 +2774,10 @@ async function start() {
     const location = currentLocation();
     if (rememberedConversation && (rememberedConversation.location?.runtime !== location.runtime || rememberedConversation.location?.project !== location.project || !rememberedConversation.surface?.isConnected)) rememberedConversation = null;
     const supplied = liveConversation || (registry.views.get(state.view)?.workspace ? rememberedConversation : null);
-    const surface = supplied?.surface || secondaryChats.get(activeSession)?.elements.surface || primarySurface;
+    const surface = supplied?.surface || primarySurface;
     return {
-      surface, title: supplied?.title || activeSummary()?.session?.title || "Chat",
-      location: supplied?.location || activeSummary()?.location, focus: supplied?.focus, attention: supplied?.attention || document.getElementById("asks"),
+      surface, title: supplied?.title || state.summary?.session?.title || "Chat",
+      location: supplied?.location || state.summary?.location, focus: supplied?.focus, attention: supplied?.attention || document.getElementById("asks"),
       mount: root => acceptDrops(api, captureDraft, root, {
         accepts: () => !state.view || !!views.get(state.view)?.ctl?.captureUploadOrigin,
         captureOrigin: () => state.view ? views.get(state.view)?.ctl?.captureUploadOrigin?.()
@@ -3155,14 +2818,12 @@ async function start() {
     }).catch(() => {});
   });
   await boot();
-  activeSession = state.sessionId;
-  for (const surface of document.querySelectorAll(".chat-surface")) surface.dataset.active = String(surface.dataset.session === state.sessionId);
   try {
     const path = fileRecovery(currentLocation());
     if (path) api.openFile(path, { recover: true });
   } catch {}
   composer.input.addEventListener("input", () => saveDraft());
-  (secondaryChats.get(activeSession)?.composer || composer).focus();
+  composer.focus();
   requestAnimationFrame(() => appEl.classList.add("ready"));
 }
 

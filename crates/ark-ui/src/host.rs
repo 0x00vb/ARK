@@ -1159,18 +1159,6 @@ impl From<anyhow::Error> for ClientChatCreateError {
     }
 }
 
-impl ClientChatCreateError {
-    fn into_anyhow(self) -> anyhow::Error {
-        match self {
-            Self::RequestConflict => {
-                anyhow::anyhow!("that creation request belongs to another project")
-            }
-            Self::ModelUnavailable => anyhow::anyhow!("that model is unavailable"),
-            Self::Store(error) => error,
-        }
-    }
-}
-
 pub(crate) struct PreparedModel {
     spec: String,
     router: ark_sdk::prelude::ark_runtime::ModelRouter,
@@ -6638,24 +6626,6 @@ impl Host {
             )?),
             // Moving to another chat never waits for a turn: a running one goes on in the
             // background (see `switch`).
-            // A detached native window creates an addressed chat without changing any window's
-            // runtime-wide foreground. It immediately opens that chat through `chat_read`.
-            "window_new_session" => {
-                let project = s("project");
-                let project = if project.is_empty() {
-                    self.project()?.id.as_str().to_string()
-                } else {
-                    project
-                };
-                self.create_client_chat(
-                    "desktop-window",
-                    &project,
-                    &uuid::Uuid::new_v4().to_string(),
-                    None,
-                )
-                .await
-                .map_err(ClientChatCreateError::into_anyhow)
-            }
             "new_session" => {
                 let project = s("project");
                 self.switch(Target::Change, move |ix| {

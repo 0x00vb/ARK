@@ -3502,34 +3502,6 @@ async function chatWorkspacePolish(page) {
 }
 scenarios["chat-workspace-polish"] = chatWorkspacePolish;
 
-// A detached page addresses its own chat. Opening another chat in that native-window mode does
-// not move the runtime-wide foreground that the original window owns.
-async function detachedChatWindow(page) {
-  const sessions = [await page.evaluate(() => window.ark.summary().session.id)];
-  for (let index = 0; index < 2; index++) {
-    await page.locator("#new-agent").click();
-    await page.waitForFunction((known) => !known.includes(window.ark.summary().session.id), sessions);
-    sessions.push(await page.evaluate(() => window.ark.summary().session.id));
-  }
-  const originalForeground = sessions[2];
-  const detached = new URL(page.url());
-  detached.searchParams.set("detached", sessions[0]);
-  detached.searchParams.set("window", "chat-page-test");
-  await rpcIdle();
-  await page.goto(detached.href);
-  await page.waitForFunction((session) => window.ark.summary()?.session?.id === session, sessions[0]);
-  await page.locator(`.chat-surface.secondary[data-session="${sessions[0]}"]`).waitFor();
-  assert.equal(await page.locator("#app").getAttribute("data-window"), "detached");
-  assert.equal((await page.evaluate(() => window.ark.windowCall("hello"))).summary.session.id, originalForeground);
-
-  await page.evaluate((session) => window.ark.openSession(session), sessions[1]);
-  await page.waitForFunction((session) => window.ark.summary()?.session?.id === session, sessions[1]);
-  assert.equal((await page.evaluate(() => window.ark.windowCall("hello"))).summary.session.id, originalForeground,
-    "a detached window does not move the original window's foreground");
-  await shot(page, "detached-chat-window");
-}
-scenarios["detached-chat-window"] = detachedChatWindow;
-
 // ADR 0041: a process start asks with its command and where, then runs beside the chat: the
 // Processes panel shows its output, its page opens in the Browser once ready, Stop ends it.
 async function processes(page) {

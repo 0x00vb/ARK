@@ -58,7 +58,7 @@ window.toasts = [];
 window.decided = [];
 window.undoAnswer = () => ({ agents: ["redagro-cmo"], left: [] });
 window.stateAnswer = () => ({ changed: [], back: [] });
-const s = createChatSurface({ kind: "primary", session: "s" });
+const s = createChatSurface({ kind: "primary" });
 document.getElementById("leaf").append(s.surface);
 const thread = new Thread(s.threadEl, s.scroller, api);
 thread.begin("zzchange");

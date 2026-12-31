@@ -43,3 +43,12 @@ button, give two places to switch chats, and crowd the bar beside the sidebar's 
 
 The sidebar (who) may list an agent's chats at work under it (ADR 0112 amendment of the same
 day). It is still the one place to switch to them; no tab or strip comes back.
+
+## Amendment 2026-12-30
+
+The later change is done. The page no longer reads `?detached=`, the second chat it drew (its own
+send, steer, stop, approvals, model and mode) is removed, and so is `window_new_session`, which only
+that mode called. Before removing it, no caller of the mode was found in the window, the web and
+phone page, Desktop or the iPhone app. The session-addressed calls stay (`chat_read`, `chat_send`,
+`chat_steer`, `chat_cancel`, `chat_approve`, `chat_model`, `chat_execution_mode`): a chat on another
+computer and other clients use them.

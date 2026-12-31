@@ -4928,12 +4928,60 @@ scenarios["sections-es"] = async (page) => {
   for (const table of plugin.tables) table.fields = table.fields.filter((f) => f.kind !== "money"); // No currency to choose.
   ["Herramientas", "Préstamos"].forEach((tab, i) => { plugin.tables[i].tab = tab; });
   await es.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
-  await es.locator(".pl-sheet").getByRole("button", { name: "Add Lending desk" }).click();
+  // Its sheet, and the copy it is tried on, read in Spanish; a table is called as its tab will be.
+  const sheet = es.locator(".pl-sheet"), inSheet = (name) => sheet.getByRole("button", { name, exact: true });
+  // Light and dark, wide and on a phone.
+  const looks = async (name) => {
+    if (!process.env.ARK_UI_SHOTS) return;
+    for (const colorScheme of ["light", "dark"]) for (const width of [1180, 390]) {
+      await es.emulateMedia({ colorScheme });
+      await es.setViewportSize({ width, height: 800 });
+      await shot(es, `${name}-${colorScheme}-${width}`);
+    }
+    await es.emulateMedia({ colorScheme: "light" });
+    await es.setViewportSize({ width: 1180, height: 800 });
+  };
+  await inSheet("Agregar Lending desk").waitFor();
+  await inSheet("Cancelar").waitFor();
+  assert.deepEqual(await sheet.locator(".pl-what").allInnerTexts(), ["Herramientas", "Préstamos"]);
+  await sheet.getByText("Agrega y cambia").first().waitFor();
+  await looks("hoja");
+  await inSheet("Probar").click();
+  await says("Probándolo en una copia. No se guarda nada.");
+  await inSheet("Volver").click();
+  await inSheet("Agregar Lending desk").click();
   const tabs = es.locator(".pl-page:visible").getByRole("tablist");
   await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
   assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Herramientas", "Préstamos"]);
   await tabs.getByRole("tab", { name: "Herramientas", exact: true }).click();
-  await shot(es, "pestanas");
+  // Inside the plugin a list has one name, the one its tab shows.
+  const inside = es.locator(".pl-page:visible"), list = inside.locator(".pl-tab.sect:visible");
+  const press = (name) => list.getByRole("button", { name, exact: true }).first().click();
+  await says("Todavía no hay nada en Herramientas");
+  await looks("pestanas");
+  await press("Nuevo");
+  await list.getByRole("group", { name: "Nuevo en Herramientas" }).waitFor();
+  await es.keyboard.type("Taladro");
+  await press("Guardar");
+  await list.locator(".sect-row", { hasText: "Taladro" }).click();
+  await list.getByRole("button", { name: "Nuevo en Préstamos", exact: true }).waitFor();
+  await es.keyboard.press("Escape");
+  // Loans links to Tools, so Loans is the one that can go.
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).click();
+  await says("Todavía no hay nada en Préstamos");
+  await press("Más");
+  await es.getByRole("menuitem", { name: "Eliminar la lista", exact: true }).click();
+  await toast.getByText("Se eliminó Préstamos").waitFor();
+  await toast.getByRole("button", { name: "Deshacer" }).click();
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
+  // Its menu and its changes.
+  await inside.locator(".pl-head").getByRole("button", { name: "Más", exact: true }).click();
+  for (const name of ["Cambiar", "Cambios", "Listas que usa", "Ocultar de la barra lateral", "Eliminar Lending desk"]) await es.getByRole("menuitem", { name, exact: true }).waitFor();
+  await shot(es, "menu");
+  await es.getByRole("menuitem", { name: "Cambios", exact: true }).click();
+  await inside.getByRole("group", { name: "Cambios" }).getByText("Sin cambios en 30 días").waitFor();
+  await looks("cambios");
+  await inside.getByRole("button", { name: "Cerrar", exact: true }).click();
   const lists = (await op("list")).sections.map((s) => s.section);
   assert.ok(["Tools", "Loans"].every((title) => lists.some((l) => l.title === title)), "the lists keep their names");
   // One the person named says their name.

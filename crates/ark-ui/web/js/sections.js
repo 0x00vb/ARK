@@ -74,9 +74,9 @@ export function registerSections(ark, store, kept) {
 }
 
 /// The view of one section inside another view, as a tab of a plugin.
-export const sectionInside = (el, ark, { store, kept, id, params, count }) => sectionView(el, ark, store, kept, id, params, count);
+export const sectionInside = (el, ark, { store, kept, id, params, count, listName }) => sectionView(el, ark, store, kept, id, params, count, listName);
 
-function sectionView(el, ark, store, kept, id, params, count) {
+function sectionView(el, ark, store, kept, id, params, count, listName = (section) => section.title) {
   el.classList.add("sect");
   const find = h("input.note-find.sect-find", { type: "search", placeholder: t("Search"), "aria-label": t("Search"), spellcheck: "false" });
   const views = h("div.segs", { role: "group", "aria-label": t("View"), hidden: true }, [["list", t("List")], ["board", t("Board")], ["chart", t("Chart")]].map(([v, words]) => h("button.seg", { type: "button", "data-shows": v, onclick: () => setLook(v) }, words)));
@@ -101,6 +101,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
   let alive = true, asked = 0, width = 0, opener = null, seen = new Map(), reading = false;
 
   const ask = (op, input) => store.ask(at, op, input);
+  /// What the list is called where it is shown.
+  const titled = () => listName(at.section);
   const by = () => ({ names: (bring || found)?.names || {}, decimals: at.decimals });
   const failed = (error) => ark.toast(error instanceof Refused ? refusal(error.refused, at.section).words : t("Not saved. Try again."));
   /// The section as it is, or as it would be once the person saves what is offered.
@@ -224,7 +226,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     await ask("save", { offer: offer.id });
   }, () => ask("undo", { section: id }), field.total ? t("No total of {field}", { field: field.label }) : t("{field} adds up", { field: field.label }));
 
-  const removeSection = () => shape(() => ask("remove", { section: id }), () => ask("undo", { section: id }), t("{name} deleted", { name: at.section.title }));
+  const removeSection = () => shape(() => ask("remove", { section: id }), () => ask("undo", { section: id }), t("{name} deleted", { name: titled() }));
 
   async function takeOffer(offer, save) {
     try {
@@ -377,7 +379,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     } else if (at.offer) {
       const { offer, shape } = at.offer;
       const words = at.unsaved ? t("Keep “{title}”?", { title: at.section.title }) : changes(at.offer).join(". ");
-      bar.append(h("span.sect-says", shape ? words : t("{words}. {title} changed since.", { words, title: at.section.title })), button(t("Discard"), () => void takeOffer(at.offer, false)),
+      bar.append(h("span.sect-says", shape ? words : t("{words}. {title} changed since.", { words, title: titled() })), button(t("Discard"), () => void takeOffer(at.offer, false)),
         shape ? button(t("Save"), () => void takeOffer(at.offer, true), "primary")
           : button(t("Ask again"), () => { void ask("discard", { offer: offer.id }).catch(() => {}); void ark.compose(t("In “{title}”, propose this again: {words}", { title: at.section.title, words })); }, "primary"));
     }
@@ -441,7 +443,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     const fields = shownFields(section), shown = columns(fields), wide = width >= NARROW;
     const focused = table.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     table.style.setProperty("--cols", shown.map((f, i) => (i ? `minmax(${least(f)}px, ${isAmount(f) ? `${Math.max(least(f), parseInt(WIDTH[f.kind][1], 10))}px` : WIDTH[f.kind][1]})` : `minmax(${NAME}px, 2fr)`)).join(" "));
-    table.setAttribute("aria-label", section.title);
+    table.setAttribute("aria-label", listName(section));
     const from = bring || found;
     const rows = bring ? brought() : found.rows;
     table.setAttribute("aria-rowcount", String((from.count || 0) + (from.change_count || 0) + 1));
@@ -530,7 +532,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; figure.hidden = none || as !== "chart"; stage.hidden = !none;
     if (none) {
       const action = words ? { label: t("Clear search"), ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : part ? { label: t("Back to the chart"), ghost: true, run: leavePart } : at.away ? undefined : { label: t("New"), run: () => openRow(null) };
-      stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? t("Nothing for {words}", { words: echo(words) }) : part ? t("Nothing in {part}", { part: part.words }) : t("Nothing in {title} yet", { title: at.section.title }), action, status: !!words }));
+      stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? t("Nothing for {words}", { words: echo(words) }) : part ? t("Nothing in {part}", { part: part.words }) : t("Nothing in {title} yet", { title: titled() }), action, status: !!words }));
       if (!words && !part && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, t("Import")));
     } else if (as === "board") drawBoard();
     else if (as === "chart") drawChart(figure, { at, ...charted, change: () => void load(), press: (value, words) => takePart(charted.how.field, value, words) });
@@ -546,7 +548,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     if (!at || at.unsaved || bring || (at.away && !row)) return;
     opener = row?.id || null;
     clear(panel);
-    form = rowForm({ store, ark, at, row, start, names: { ...found?.names, ...names }, leave: close, remove: (now) => void removeRow(now),
+    form = rowForm({ store, ark, at, listName, row, start, names: { ...found?.names, ...names }, leave: close, remove: (now) => void removeRow(now),
       saved: (key, rid) => { close(); landing = rid; done(key, row ? t("Saved") : ""); },
       open: (to, rid, from, called) => goTo(to, { row: rid, start: from, names: called }) });
     panel.append(form.element);

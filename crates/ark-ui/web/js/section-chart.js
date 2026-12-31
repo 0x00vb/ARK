@@ -6,12 +6,13 @@ import { contextMenu } from "./context-menu.js";
 import { h, icon } from "./dom.js";
 import { NUMBERS } from "./numbers.js";
 import { drawnAt, isAmount, partName, showWhole, shownFields } from "./section-values.js";
+import { t } from "./words.js";
 
 /// What each section's chart shows, on this computer.
 const PICKS = "ark.sections.chart";
 /// Dates past this many are a line.
 const COLUMNS = 12;
-const STEPS = { day: "Day", month: "Month", year: "Year" };
+const STEPS = { day: t("Day"), month: t("Month"), year: t("Year") };
 const count = new Intl.NumberFormat(NUMBERS);
 
 const picks = () => { try { return JSON.parse(localStorage.getItem(PICKS)) || {}; } catch { return {}; } };
@@ -49,13 +50,13 @@ export function drawChart(place, { at, how, got, change, press }) {
   };
   const what = sum ? sum.label : section.title;
   const title = h("div.chart-title",
-    pick(what, "Show", [...sums(section).map((f) => ({ label: f.label, current: f.id === sum?.id, run: () => set({ of: f.id }) })), { label: section.title, current: !sum, run: () => set({ of: null }) }]),
-    h("span", "by"),
-    pick(field.label, "By", byFields(section).map((f) => ({ label: f.label, current: f.id === field.id, run: () => set({ field: f.id }) }))),
-    got.step ? pick(STEPS[got.step], "Step", Object.entries(STEPS).map(([step, words]) => ({ label: words, current: step === got.step, run: () => set({ step }) }))) : null);
+    pick(what, t("Show"), [...sums(section).map((f) => ({ label: f.label, current: f.id === sum?.id, run: () => set({ of: f.id }) })), { label: section.title, current: !sum, run: () => set({ of: null }) }]),
+    h("span", t("by")),
+    pick(field.label, t("By"), byFields(section).map((f) => ({ label: f.label, current: f.id === field.id, run: () => set({ field: f.id }) }))),
+    got.step ? pick(STEPS[got.step], t("Step"), Object.entries(STEPS).map(([step, words]) => ({ label: words, current: step === got.step, run: () => set({ step }) }))) : null);
   const total = sum ? showWhole(sum, got.totals[sum.id], { decimals }) : count.format(got.count);
   const chart = {
-    title: `${what} by ${field.label}`,
+    title: t("{what} by {field}", { what, field: field.label }),
     type: !dated ? "bar" : marks.length > COLUMNS ? "line" : "column",
     names: names.map((n) => n.full),
     series: [{ name: what, categories: names.map((n) => n.short), values: marks.map((g) => (sum ? drawnAt(sum, g.total, { decimals }) : g.count)), texts: marks.map(written) }],

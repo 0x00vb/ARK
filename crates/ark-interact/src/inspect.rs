@@ -654,6 +654,9 @@ pub struct TranscriptTurn {
     /// The turn's activity, rebuilt from its stored trace (empty when none was kept).
     pub activity: Vec<Activity>,
     pub has_trace: bool,
+    /// The model that answered: its last reasoning call, from the trace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub elapsed_ms: u64,
     /// Posted in the chat after this turn by work it set up (a scheduled run's result).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -691,6 +694,7 @@ impl TranscriptTurn {
             },
             activity,
             has_trace,
+            model: None,
             elapsed_ms: t.metrics.elapsed_ms,
             posts: Vec::new(),
         }

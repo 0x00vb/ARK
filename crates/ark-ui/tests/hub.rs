@@ -599,6 +599,96 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     );
 }
 
+/// What a phone paired with the runtime at `url`, whose store is `store`, reads at `path`.
+async fn phone_get(store: &Path, url: &str, path: &str) -> Value {
+    let phone = Tokens::in_store(store)
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    ark_os::http::client()
+        .get(format!("{url}{path}"))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// A phone paired with a computer and with its team reads the same `location` for one agent
+/// from both, and every computer that joined, one with no agents and no answer included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_computers() {
+    let (a, b, c) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let hub = hub(a.path()).await;
+    let (laptop, laptop_url) = computer_at(b.path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    join(b.path(), &hub.url, &code, "macbook").await.unwrap();
+    let code = invite(&hub).await;
+    join(c.path(), &hub.url, &code, "studio").await.unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("macbook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+    let scout = |answer: &Value| {
+        answer["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "scout")
+            .cloned()
+    };
+
+    let mut team = Value::Null;
+    assert!(
+        until(30, async || {
+            team = phone_get(a.path(), &hub.url, "/client/v1/agents").await;
+            scout(&team).is_some_and(|row| row["location"].is_object())
+        })
+        .await,
+        "{team}"
+    );
+    let direct = phone_get(b.path(), &laptop_url, "/client/v1/agents").await;
+    let (own, placed) = (scout(&direct).unwrap(), scout(&team).unwrap());
+    let there = laptop.call("hello", json!({})).await.unwrap()["runtime"].clone();
+    assert_eq!(
+        own["location"],
+        json!({ "runtime": there, "project": own["project"] }),
+        "{direct}"
+    );
+    for field in ["runtime", "project"] {
+        assert_eq!(placed["location"][field], own["location"][field], "{team}");
+    }
+
+    let listed = phone_get(a.path(), &hub.url, "/client/v1/computers").await;
+    let joined: Vec<(&str, bool)> = listed["joined"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the joined computers are listed: {listed}"))
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["state"] == "ok"))
+        .collect();
+    assert_eq!(joined, [("macbook", true), ("studio", false)], "{listed}");
+    assert_eq!(placed["online"], true);
+    assert_eq!(
+        listed["computers"].as_array().unwrap().len(),
+        1,
+        "a new chat still runs only here: {listed}"
+    );
+}
+
 /// The phone's tasks are the page's: a linked computer's are listed once and changed there, and
 /// one that stops answering holds nothing up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3902,4 +3992,110 @@ async fn a_computers_agent_rows_follow_its_link_and_go_when_it_is_removed() {
     assert_eq!(own_work(&hub).await, own, "nothing of this computer goes");
     drop(stop);
     thread.join().unwrap();
+}
+
+/// One account, two computers: with one off, the phone still reads the other through the hub,
+/// and keeps the rows of the one that is off, marked as not answering.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_one_computer_off_the_phone_reads_the_other() {
+    let dirs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+    let [h, a, b] = &dirs;
+    let hub = hub(h.path()).await;
+    // The desk has a runtime of its own, so it can be turned off.
+    let desk_power = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let dir = a.path().to_path_buf();
+    let desk = desk_power
+        .spawn(async move { computer(&dir).await })
+        .await
+        .unwrap();
+    let laptop = computer(b.path()).await;
+    for (there, dir, name, agent) in [
+        (&desk, a.path(), "desk", "writer"),
+        (&laptop, b.path(), "laptop", "scout"),
+    ] {
+        let spec = json!({ "spec": { "name": agent, "title": agent } });
+        project_call(there, "spawn_agent", spec).await;
+        let code = invite(&hub).await;
+        join(dir, &hub.url, &code, name).await.unwrap();
+    }
+    let links = hub.host.links();
+    let ok = Some(ark_interact::links::State::Ok);
+    assert!(
+        until(30, async || links.state("desk") == ok
+            && links.state("laptop") == ok)
+        .await
+    );
+
+    let phone = Tokens::in_store(h.path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = ark_os::http::client();
+    let get = async |path: String| {
+        let res = http
+            .get(format!("{}{path}", hub.url))
+            .bearer_auth(&phone)
+            .send()
+            .await
+            .unwrap();
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap();
+        (status, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let agent = async |name: &str| {
+        let (_, v) = get("/client/v1/agents".into()).await;
+        let mut rows = v["agents"].as_array().unwrap().iter();
+        rows.find(|r| r["name"] == name).cloned()
+    };
+    assert!(
+        until(30, async || agent("writer").await.is_some()
+            && agent("scout").await.is_some())
+        .await,
+        "the phone lists the agents of both computers"
+    );
+    let writer = agent("writer").await.unwrap();
+
+    desk_power.shutdown_background();
+    drop(desk);
+    assert!(until(60, async || links.state("desk") != ok).await);
+
+    // The laptop: listed, its chats listed and opened.
+    let scout = agent("scout").await.unwrap();
+    assert_eq!(scout["online"], true, "{scout}");
+    let project = scout["project"].as_str().unwrap();
+    let (status, chats) = get(format!("/client/v1/agents/{project}/scout/conversations")).await;
+    assert_eq!(status, 200, "{chats}");
+    let (status, chat) = get(format!("/client/v1/chats/agent:{project}:scout")).await;
+    assert_eq!(status, 200, "{chat}");
+
+    // The desk: its row as last known, and an honest answer for what only it has.
+    let off = agent("writer")
+        .await
+        .expect("the row of a computer that is off stays");
+    assert_eq!(off["online"], false, "{off}");
+    assert_eq!(off["place"], "desk");
+    assert_eq!(off["title"], writer["title"]);
+    let project = off["project"].as_str().unwrap();
+    for path in [
+        format!("/client/v1/agents/{project}/writer/conversations"),
+        format!("/client/v1/chats/agent:{project}:writer"),
+    ] {
+        let (status, v) = get(path).await;
+        assert_eq!(status, 503, "{v}");
+        println!("off: {v}");
+    }
+    let (_, computers) = get("/client/v1/computers".into()).await;
+    println!("computers: {computers}");
+    let (_, chats) = get("/client/v1/chats".into()).await;
+    let listed = chats["chats"].as_array().unwrap();
+    // Only real chats: nothing that only stands for a computer's project (no time of its own).
+    assert!(
+        listed
+            .iter()
+            .all(|c| c["updatedAt"] != "1970-01-01T00:00:00Z"),
+        "{chats}"
+    );
 }

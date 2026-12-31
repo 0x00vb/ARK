@@ -108,17 +108,30 @@ impl Fallback {
 /// Whether a failed call goes on to the next model. Not when no model was chosen, not for the
 /// failures the harness sends again to the same model (a malformed reply, a refused form), and
 /// not for a request the server found wrong (400, 413, 422): the next model would get the same.
+/// Never after a safety block: asking another model would be going round it (ADR 0187).
 fn moves_on(e: &ProviderError) -> bool {
-    !matches!(
-        e,
-        ProviderError::NoModel
-            | ProviderError::Malformed { .. }
-            | ProviderError::Refused { .. }
-            | ProviderError::Status {
-                status: 400 | 413 | 422,
-                ..
-            }
-    )
+    !safety_block(e)
+        && !matches!(
+            e,
+            ProviderError::NoModel
+                | ProviderError::Malformed { .. }
+                | ProviderError::Refused { .. }
+                | ProviderError::Status {
+                    status: 400 | 413 | 422,
+                    ..
+                }
+        )
+}
+
+/// Whether the provider refused for what was asked, as far as its words say.
+fn safety_block(e: &ProviderError) -> bool {
+    let (ProviderError::Api { detail, .. } | ProviderError::Status { detail, .. }) = e else {
+        return false;
+    };
+    let detail = detail.to_ascii_lowercase().replace('_', " ");
+    ["content filter", "content policy", "usage policy", "safety"]
+        .iter()
+        .any(|words| detail.contains(words))
 }
 
 /// `spec` without the chain after its first model, and the specs of the chain: the rest of
@@ -339,6 +352,31 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(c.content, "from b");
+    }
+
+    #[tokio::test]
+    async fn a_safety_block_is_not_taken_to_another_model() {
+        let blocks: [fn() -> ProviderError; 2] = [
+            || ProviderError::Status {
+                provider: "a".into(),
+                status: 403,
+                detail: "blocked by content_policy".into(),
+                retry_after: None,
+            },
+            || ProviderError::Api {
+                provider: "a".into(),
+                detail: "This request violates our Usage Policy.".into(),
+            },
+        ];
+        for block in blocks {
+            let second = Arc::new(Answering("b", Default::default()));
+            let chain = Fallback::new(vec![Arc::new(Failing("a", block)), second.clone()]);
+            assert!(chain
+                .complete("", &[Message::user("hi")], &[])
+                .await
+                .is_err());
+            assert_eq!(second.1.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test]

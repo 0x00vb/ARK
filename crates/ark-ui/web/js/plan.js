@@ -1,4 +1,4 @@
-// Plan: the person's tasks, what runs on a schedule and their connected calendar, in one place.
+// Tasks: the person's tasks, what runs on a schedule and their connected calendar, in one place.
 // The same tasks show as a list, a board, or on the week and the month. One form makes and
 // changes them; dragging one onto a day, a column or an agent changes that alone.
 //
@@ -67,14 +67,14 @@ export function order(rows) {
 
 export function registerPlan(ark, deps) {
   void flushPending(ark, deps);
-  ark.view({ id: "plan", title: "Plan", icon: "board", nav: "Plan", when: () => deps.hasAgents(), render: (el, params) => plan(el, ark, deps, params) });
+  ark.view({ id: "plan", title: "Tasks", icon: "board", nav: "Tasks", when: () => deps.hasAgents(), render: (el, params) => plan(el, ark, deps, params) });
 }
 
 function plan(el, ark, deps, params) {
   const store = deps.store;
   el.classList.add("schedules", "plan-view");
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const list = h("div.sched-list", { role: "list", "aria-label": "Plan" });
+  const list = h("div.sched-list", { role: "list", "aria-label": "Tasks" });
   const lanes = h("div.plan-lanes", { hidden: true });
   const tray = h("aside.plan-tray", { "aria-label": "No time yet", hidden: true });
   const add = h("button.btn.primary.small", { type: "button" }, "New");
@@ -172,7 +172,7 @@ function plan(el, ark, deps, params) {
     list.hidden = view !== "list"; lanes.hidden = view !== "board"; board.hidden = !onCalendar; nav.hidden = !onCalendar;
     detail.clear();
     if (onCalendar && !calendar) {
-      calendar = calendarView(board, { data: joinCalendars([], tz, "Plan") }, "", {
+      calendar = calendarView(board, { data: joinCalendars([], tz, "Tasks") }, "", {
         head: nav, mode: view, range: (from, to) => { shown = { from, to }; queueMicrotask(() => void loadCalendar()); },
         onMode: (mode) => { if (mode !== view) setView(mode); },
         select: (event, button) => pick(event, button),
@@ -305,7 +305,7 @@ function plan(el, ark, deps, params) {
       // A source not read for these dates yet shows what the dates before them had of it.
       const known = new Map([...ranges.values()].flatMap((range) => range === got ? [] : [...range]).map(([key, part]) => [key, part]));
       const parts = ["connected", ...wanted].map((key) => got.get(key) || known.get(key)).filter(Boolean);
-      const data = joinCalendars(parts, tz, "Plan");
+      const data = joinCalendars(parts, tz, "Tasks");
       data.events = data.events.filter((e) => !undoing.has(e.source_record) && !pending().some((p) => p.id === e.source_record)
         && (!e.agent || !e.origin?.project || agents.some((a) => a.project === e.origin.project && a.name === e.agent)));
       // A month is for dates: a daily schedule would fill every one. Week and Day have it.

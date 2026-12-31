@@ -541,6 +541,16 @@ fn transcript_page(
                 activity::settle(&mut activity, &reported, &calls, labels, names);
             }
             let mut turn = TranscriptTurn::of(t, activity, rec.is_some());
+            turn.model = rec
+                .iter()
+                .flat_map(|r| &r.events)
+                .rev()
+                .find_map(|e| match &e.event {
+                    HarnessEvent::ModelCall { role, model, .. } if role == "reason" => {
+                        Some(model.clone())
+                    }
+                    _ => None,
+                });
             turn.resume = t.incomplete() && Some(t.index) == last;
             // Each post goes after the turn that was last when it came.
             turn.posts = posts
@@ -579,6 +589,7 @@ impl Orchestrators {
         let gate = Arc::new(ApprovalGate::new(self.approver.clone()));
         gate.keep_in(ark.engine().store.clone(), project.id.as_str());
         let o = (self.build)(ark, project, gate)?;
+        o.open_reach_of_older_agents()?;
         if let Some(others) = self.others.read().unwrap().clone() {
             o.set_others(others);
         }

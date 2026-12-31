@@ -190,7 +190,9 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
         .map(|entry| entry.agent.scope.as_str())
         .collect();
     let sessions = host.call("sessions", json!({ "all": true })).await?;
-    let internal = host.client_internal_execution_sessions()?;
+    let mut internal = host.client_internal_execution_sessions()?;
+    // The chat that only stands for another computer's project (ADR 0139) is no chat.
+    internal.extend(host.client_mirror_sessions());
     let mut rows = sessions
         .as_array()
         .into_iter()
@@ -353,31 +355,7 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         )
         .await?;
     let at = chat["updatedAt"].as_str().unwrap_or("").to_string();
-    let mut messages = Vec::new();
-    for turn in read["transcript"].as_array().into_iter().flatten() {
-        let index = turn["index"].as_u64().unwrap_or(messages.len() as u64);
-        let input = turn["input"].as_str().unwrap_or("");
-        if !input.is_empty() {
-            messages.push(json!({
-                "id": format!("{id}-{index}-person"),
-                "role": "person",
-                "author": "You",
-                "body": input,
-                "createdAt": at,
-                "delivery": "sent",
-            }));
-        }
-        let answer = turn["answer"].as_str().unwrap_or("");
-        if !answer.is_empty() {
-            messages.push(json!({
-                "id": format!("{id}-{index}-teammate"),
-                "role": "teammate",
-                "author": "ARK",
-                "body": answer,
-                "createdAt": at,
-            }));
-        }
-    }
+    let messages = turn_messages(id, &at, &read["transcript"]);
     let mut approvals = read["approvals"]
         .as_array()
         .into_iter()
@@ -461,22 +439,36 @@ pub(crate) async fn projects(host: &Arc<Host>) -> anyhow::Result<ark_protocol::P
 }
 
 pub(crate) async fn computers(host: &Arc<Host>) -> anyhow::Result<ark_protocol::ComputersSnapshot> {
-    Ok(computers_of(Host::here_name(), &host.other_places()))
+    Ok(computers_of(
+        Host::here_name(),
+        &host.other_places(),
+        &host.computers_that_joined(),
+    ))
 }
 
 /// This computer, then each linked one with how it is. `state` is the word of the link's state.
 fn computers_of(
     here: &str,
     linked: &[ark_interact::links::Shown],
+    joined: &[ark_interact::links::Shown],
 ) -> ark_protocol::ComputersSnapshot {
-    use ark_interact::links::State;
     let mut computers = vec![ark_protocol::ComputerSummary {
         name: here.to_string(),
-        state: State::Ok.word().into(),
+        state: ark_interact::links::State::Ok.word().into(),
         project_terminal: true,
         unavailable_reason: None,
     }];
-    computers.extend(linked.iter().map(|place| ark_protocol::ComputerSummary {
+    computers.extend(linked.iter().map(computer_summary));
+    ark_protocol::ComputersSnapshot {
+        here: here.to_string(),
+        computers,
+        joined: joined.iter().map(computer_summary).collect(),
+    }
+}
+
+fn computer_summary(place: &ark_interact::links::Shown) -> ark_protocol::ComputerSummary {
+    use ark_interact::links::State;
+    ark_protocol::ComputerSummary {
         name: place.name.clone(),
         state: place.state.word().into(),
         project_terminal: place.project_terminal,
@@ -485,10 +477,6 @@ fn computers_of(
             (State::Ok, false) => Some("Update ARK on this computer".into()),
             _ => Some("This computer is not answering".into()),
         },
-    }));
-    ark_protocol::ComputersSnapshot {
-        here: here.to_string(),
-        computers,
     }
 }
 
@@ -771,9 +759,63 @@ fn rfc3339(milliseconds: u64) -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
+/// What the phone's chat shows of `transcript`: what the person wrote, what did not happen
+/// (a hand-off the answer may claim), and the answer.
+fn turn_messages(id: &str, at: &str, transcript: &Value) -> Vec<Value> {
+    let mut messages = Vec::new();
+    for turn in transcript.as_array().into_iter().flatten() {
+        let index = turn["index"].as_u64().unwrap_or(messages.len() as u64);
+        let input = turn["input"].as_str().unwrap_or("");
+        if !input.is_empty() {
+            messages.push(json!({
+                "id": format!("{id}-{index}-person"),
+                "role": "person",
+                "author": "You",
+                "body": input,
+                "createdAt": at,
+                "delivery": "sent",
+            }));
+        }
+        // A hand-off that did not happen reads before the answer, which may say otherwise.
+        let notices = turn["activity"].as_array().into_iter().flatten();
+        for (n, notice) in notices.filter_map(|a| a["notice"].as_str()).enumerate() {
+            messages.push(json!({
+                "id": format!("{id}-{index}-notice-{n}"),
+                "role": "teammate",
+                "author": "ARK",
+                "body": notice,
+                "createdAt": at,
+            }));
+        }
+        let answer = turn["answer"].as_str().unwrap_or("");
+        if !answer.is_empty() {
+            messages.push(json!({
+                "id": format!("{id}-{index}-teammate"),
+                "role": "teammate",
+                "author": "ARK",
+                "body": answer,
+                "createdAt": at,
+            }));
+        }
+    }
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hand_off_that_did_not_happen_reads_before_the_answer() {
+        let turns = json!([{ "index": 0, "input": "Lead", "answer": "All done.",
+            "activity": [{ "label": "x" }, { "notice": "Tester did not get the work: run" }] }]);
+        let shown = turn_messages("c", "now", &turns);
+        let bodies: Vec<&str> = shown.iter().filter_map(|m| m["body"].as_str()).collect();
+        assert_eq!(
+            bodies,
+            ["Lead", "Tester did not get the work: run", "All done."]
+        );
+    }
 
     fn task(extra: Value) -> TaskRecord {
         let mut base = json!({
@@ -814,7 +856,7 @@ mod tests {
             shown("e", State::Refused, true),
             shown("f", State::TooOld, false),
         ];
-        let snapshot = serde_json::to_string(&computers_of("This Mac", &linked)).unwrap();
+        let snapshot = serde_json::to_string(&computers_of("This Mac", &linked, &[])).unwrap();
         let ours =
             r#"{"name":"This Mac","state":"ok","projectTerminal":true,"unavailableReason":null}"#;
         let down = r#""unavailableReason":"This computer is not answering""#;

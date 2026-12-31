@@ -7,6 +7,9 @@ use crate::OrchError;
 pub(crate) struct ExecutionSelection {
     pub model: Option<String>,
     pub reasoning: Option<String>,
+    /// What a new agent does, for a model ARK chooses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<ark_model::pick::Work>,
 }
 
 impl ExecutionSelection {
@@ -28,6 +31,12 @@ impl ExecutionSelection {
         let selection = Self {
             model: field("model")?,
             reasoning: field("reasoning")?,
+            work: field("work")?
+                .map(|work| serde_json::from_value(Value::String(work)))
+                .transpose()
+                .map_err(|_| {
+                    OrchError::NotAllowed("work is plan, build, simple or security".into())
+                })?,
         };
         if selection.reasoning.is_some()
             && selection.model.as_ref().is_some_and(|s| s.contains('@'))
@@ -42,6 +51,9 @@ impl ExecutionSelection {
     pub fn apply(&self, inherited: Option<&str>) -> Result<Option<String>, OrchError> {
         let model = self.model.as_deref().or(inherited);
         match (&self.reasoning, model) {
+            (Some(_), Some(ark_model::pick::AUTO)) => Err(OrchError::NotAllowed(
+                "ARK chooses the reasoning with the model".into(),
+            )),
             (Some(effort), Some(model)) => {
                 if !effort.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
                     return Err(OrchError::NotAllowed("invalid reasoning effort".into()));
@@ -56,6 +68,13 @@ impl ExecutionSelection {
             )),
             (None, model) => Ok(model.map(str::to_string)),
         }
+    }
+
+    /// Give a new agent the model and the kind of work chosen for it.
+    pub fn apply_to(&self, spec: &mut crate::AgentSpec, inherited: &str) -> Result<(), OrchError> {
+        spec.model = self.apply(Some(inherited))?;
+        spec.work = self.work;
+        Ok(())
     }
 
     pub fn explicit(&self) -> bool {

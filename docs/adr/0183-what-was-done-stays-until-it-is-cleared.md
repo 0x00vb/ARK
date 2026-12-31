@@ -25,3 +25,9 @@ only the title of the request, though the task keeps the answer, its files and i
 - An older runtime ignores `done: true` and sends what waits, without `done`. Its rows show its one line and offer no Undo.
 - An older ARK that opens this store reads `seen` as cleared: those rows are gone from its list. The work is not.
 - At most 200 finished turns travel with a list. No model writes a summary: the first sentences are the agent's own.
+
+## Amendment, 2026-12-30: no tasks by date in Now
+
+Now listed the tasks due today or late, which Tasks also lists. It no longer does. Now holds what
+needs the person (a question, a task that waits, a failure), what is being done and what was done.
+A day with only due tasks reads "Nothing needs you", and the Tasks row carries no count.

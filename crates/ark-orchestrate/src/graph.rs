@@ -54,6 +54,9 @@ pub struct AgentNode {
     #[serde(default)]
     pub running: Vec<String>,
     pub model: String,
+    /// "ARK chooses" (ADR 0187). `model` stays the chosen one, which an older app can show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     pub account: String,
     /// Its managed vendor session, when it runs on a subscription.
     pub session: Option<SessionSnapshot>,
@@ -125,6 +128,9 @@ pub struct TaskNode {
     pub rules_held_back: usize,
     pub brief_tokens: u32,
     pub model: String,
+    /// The model that answered ([`TaskRecord::used_model`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub used_model: String,
     pub result: Option<String>,
     pub error: Option<String>,
     /// Why it stopped before its work was done, for the person ([`TaskRecord::stopped_early`]).
@@ -216,6 +222,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 current_task: r.current_task.clone(),
                 running: r.running.clone(),
                 model: r.model.clone(),
+                auto: r.spec.model.as_deref() == Some(ark_model::pick::AUTO),
                 account: r.account.clone(),
                 session: sessions
                     .iter()
@@ -280,6 +287,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 rules_held_back: r.rules_held_back,
                 brief_tokens: r.brief_tokens,
                 model: r.model.clone(),
+                used_model: r.used_model.clone(),
                 result: r.result.as_deref().map(|x| clip(x, RESULT_CHARS)),
                 error: r.error.clone(),
                 stopped: r.stopped_early().map(str::to_string),

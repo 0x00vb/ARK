@@ -5,16 +5,28 @@
 ### Added
 
 - Two agents at work in one git repository no longer share a checkout: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). `Engine::workspace_dir` answers the copy while there is one and `Engine::home_dir` the person's folder; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
+- An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
+- You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
+- On a computer in Spanish, lists, their add sheet and their empty states read in Spanish.
+- A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
 
 ### Changed
 
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
+- The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
+- Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
 
 ### Fixed
 
+- While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
+- Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
+- An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
+- The phone's chat list no longer shows an empty chat for each project of another computer.
+- A phone gets where each agent lives from its own computer too, and `GET /client/v1/computers` lists the computers that joined, in `joined`.
+- Agents you make can hand work to each other from the start, older ones too unless you had set who works with whom; a hand-off that did not happen says so in the chat (ADR 0189; `Orchestrator::spawn_for_person`, `Activity::notice`).
 
 ## [0.89.1] - 2026-12-30
 

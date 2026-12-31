@@ -8,6 +8,12 @@ struct ClientWork {
 }
 
 impl Host {
+    /// The chats that only stand for another computer's project (ADR 0139).
+    pub(crate) fn client_mirror_sessions(&self) -> impl Iterator<Item = String> {
+        let held = ark_interact::held::list(&self.engine, None).into_iter();
+        held.filter(|c| c.mirror).map(|c| c.session)
+    }
+
     pub(crate) fn client_internal_execution_sessions(
         &self,
     ) -> anyhow::Result<std::collections::HashSet<String>> {

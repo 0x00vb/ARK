@@ -242,6 +242,13 @@ async fn a_job_that_leaves_its_file_ends_completed_with_what_it_wrote_and_the_mo
     assert_eq!(done.end(), Some(End::Completed));
     assert_eq!(done.written, vec!["out/report.md"], "once, however often");
     assert_eq!(done.used_model, "script");
+    let shown = o
+        .graph()
+        .tasks
+        .into_iter()
+        .find(|t| t.task == done.id)
+        .unwrap();
+    assert_eq!(shown.used_model, "script", "the answer's menu reads it");
     assert!(done.usage.measured);
 }
 

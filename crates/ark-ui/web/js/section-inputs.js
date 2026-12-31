@@ -4,6 +4,7 @@ import { h, icon } from "./dom.js";
 import { dayFrom } from "./due.js";
 import { mark, optionOf, options, parse, show } from "./section-values.js";
 import { pick } from "./pick.js";
+import { t } from "./words.js";
 
 const CHIPS = 5;
 
@@ -36,8 +37,8 @@ function date(f, { typed, set }) {
   const put = () => {
     const input = h("input.sched-input", { type: "date", "aria-label": f.label, value: typed() });
     input.onchange = () => { set(input.value); if (!input.value) put(); };
-    control.replaceChildren(...(typed() ? [input, h("button.icon-btn", { type: "button", "aria-label": `Take ${f.label} out`, onclick: () => { set(""); put(); control.firstChild.focus(); } }, icon("x"))]
-      : [h("button.btn.small", { type: "button", "aria-label": `Add ${f.label}`, onclick: () => { set(dayFrom(0)); put(); control.firstChild.focus(); } }, "Add date")]));
+    control.replaceChildren(...(typed() ? [input, h("button.icon-btn", { type: "button", "aria-label": t("Take {field} out", { field: f.label }), onclick: () => { set(""); put(); control.firstChild.focus(); } }, icon("x"))]
+      : [h("button.btn.small", { type: "button", "aria-label": t("Add {field}", { field: f.label }), onclick: () => { set(dayFrom(0)); put(); control.firstChild.focus(); } }, t("Add date"))]));
   };
   put();
   return { control, put };
@@ -48,7 +49,7 @@ function choice(f, { typed, set }) {
   const now = optionOf(f, typed());
   if (now?.removed) listed.push(now);
   if (listed.length > CHIPS) {
-    const list = pick(f.label, [["", "None"], ...listed.map((o) => [o.id, o.label])], typed(), { onchange: () => set(list.value) });
+    const list = pick(f.label, [["", t("None")], ...listed.map((o) => [o.id, o.label])], typed(), { onchange: () => set(list.value) });
     return { control: list, put: () => { list.value = typed(); } };
   }
   const chips = h("div.sched-agents", { role: "group", "aria-label": f.label });

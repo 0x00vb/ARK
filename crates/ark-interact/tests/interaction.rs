@@ -117,6 +117,7 @@ async fn a_turn_is_described_traced_stored_and_restored() {
     let turns = again.transcript(None, 10).unwrap();
     assert_eq!(turns.len(), 1);
     assert!(turns[0].has_trace);
+    assert!(turns[0].model.is_some(), "the model that answered");
     assert!(turns[0]
         .activity
         .iter()

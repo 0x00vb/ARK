@@ -276,7 +276,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
     list: (n) => (n.as === "tiles" ? tiles(n) : list(n)),
   };
 
-  /// Items on their days, drawn with the calendar of Plan, a month at a time.
+  /// Items on their days, drawn with the calendar of Tasks, a month at a time.
   function month(n) {
     const nav = h("div"), box = h("div");
     const element = h("div.pl-calendar", { role: "group", "aria-label": n.label }, h("header", nav), box);

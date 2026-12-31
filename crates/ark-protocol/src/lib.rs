@@ -677,6 +677,10 @@ wire!(
     pub struct ComputersSnapshot {
         here: String,
         computers: Vec<ComputerSummary>,
+        /// The computers that joined this runtime: they take no new chat from it, so they are
+        /// not in `computers`. Older runtimes leave it out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        joined: Vec<ComputerSummary>,
     }
 );
 

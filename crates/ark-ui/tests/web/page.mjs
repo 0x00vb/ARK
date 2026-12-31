@@ -2867,8 +2867,8 @@ async function windows(page) {
 }
 scenarios.windows = windows;
 
-// A ticket given to an agent, followed from Now while it runs and after it ends.
-async function nowTicket(page) {
+// A ticket given to an agent and at work, its panel open from Now.
+async function ticketAtWork(page) {
   await page.evaluate(async () => {
     const { ark } = window;
     ark.view({ id: "agents", title: "Agents", nav: false, agentConversation: true, render() {} });
@@ -2881,16 +2881,53 @@ async function nowTicket(page) {
   await row.click();
   const panel = page.locator("#pane .task-panel");
   await panel.getByText("Reading the price list, then I update the page.").waitFor();
+  return panel;
+}
+
+// A ticket followed from Now while it runs and after it ends.
+async function nowTicket(page) {
+  const panel = await ticketAtWork(page);
   assert.equal(await panel.locator(".task-panel-title").inputValue(), "Put the new prices on the site");
   const ticket = async () => (await page.evaluate(() => window.ark.call("board"))).items.find((w) => w.title === "Put the new prices on the site");
   assert.deepEqual([(await ticket()).state, (await ticket()).owner], ["doing", "writer"], "at work on the board too");
   await shot(page, "now-ticket-working");
-  await page.getByRole("region", { name: "Today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
+  await page.getByRole("region", { name: "Done today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
   assert.equal((await ticket()).state, "done");
   await panel.getByText("Reading the price list, then I update the page.").waitFor();
   await shot(page, "now-ticket-done");
 }
 scenarios["now-ticket"] = nowTicket;
+
+// A comment on the ticket is said in the chat of the run at work on it.
+async function nowTicketSay(page) {
+  const panel = await ticketAtWork(page);
+  const box = panel.getByRole("textbox", { name: "Comment" });
+  await box.fill("Use the winter prices.");
+  const send = panel.getByRole("button", { name: "Send comment" });
+  // A computer that does not answer: the words stay in the box, and it says so.
+  await page.route("**/rpc", (route) => (route.request().postData()?.includes("winter prices") ? route.abort() : route.fallback()));
+  await send.click();
+  await panel.getByRole("status").getByText("Not sent. Try again.").waitFor();
+  assert.equal(await box.inputValue(), "Use the winter prices.");
+  await shot(page, "now-ticket-unsent");
+  await page.unroute("**/rpc");
+  await send.click();
+  await panel.locator(".work-comment", { hasText: "Use the winter prices." }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  for (const width of [1180, 390]) for (const colorScheme of ["light", "dark"]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme });
+    await shot(page, `talk-${width}-${colorScheme}`);
+  }
+  await page.setViewportSize({ width: 1180, height: 800 });
+  // The chat of the run holds what was written, and the agent answers it there.
+  await page.waitForFunction(async () => {
+    const agent = (await window.ark.call("agents")).find((a) => a.name === "writer");
+    const chat = JSON.stringify(await window.ark.call("transcript", { session: agent.session }));
+    return chat.indexOf("Done with the winter prices.") > chat.indexOf("Use the winter prices.") && chat.includes("Use the winter prices.");
+  }, null, { polling: 500 });
+}
+scenarios["now-ticket-say"] = nowTicketSay;
 
 const NARRATION = "Reading the notes slowly, one line at a time, so that a window can reload in between. ".repeat(3).trim();
 
@@ -4753,6 +4790,72 @@ scenarios["plugin-lists"] = async (page) => {
   await side.waitFor();
   await row("Drill").waitFor();
   assert.equal(await rowOf("Loans").count(), 0, "back as it was");
+};
+
+// On a computer in Spanish a list, its add sheet and its empty states read in Spanish, a plugin's
+// tabs say what it calls them over lists that keep their names, and English reads as before.
+scenarios["sections-es"] = async (page) => {
+  const es = await (await page.context().browser().newContext({ locale: "es-AR", viewport: { width: 1180, height: 800 } })).newPage();
+  await es.goto(url);
+  await es.waitForFunction(() => window.ark?.summary()?.location?.project);
+  const project = await es.evaluate(() => window.ark.summary().location.project);
+  const op = (op, input = {}) => es.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
+  const make = async (shape) => { const { offer, shape: made } = await op("offer", { proposal: "new", shape: { id: "new", ...shape } }); await op("save", { offer: offer.id }); return made.id; };
+  const view = es.locator(".sect:visible"), button = (name) => view.getByRole("button", { name, exact: true }).first(), toast = es.locator("#toast");
+  const says = (words) => es.getByText(words, { exact: true }).first().waitFor();
+
+  await make({ title: "Clientes", fields: [{ id: "name", label: "Nombre", kind: "text" }, { id: "kind", label: "Tipo", kind: "choice", options: [{ id: "a", label: "Fijo" }] }] });
+  await es.locator(".side-row", { hasText: "Clientes" }).click();
+  await says("Todavía no hay nada en Clientes");
+  for (const name of ["Nuevo", "Importar", "Más"]) await button(name).waitFor();
+  assert.equal(await view.locator(".sect-find").getAttribute("placeholder"), "Buscar");
+  await shot(es, "lista-vacia");
+
+  await button("Nuevo").click();
+  await view.getByRole("group", { name: "Nuevo en Clientes" }).waitFor();
+  await button("Guardar").waitFor();
+  await button("Cancelar").waitFor();
+  await shot(es, "agregar");
+  await es.keyboard.type("Ana Paz");
+  await button("Guardar").click();
+  const row = view.locator(".sect-row", { hasText: "Ana Paz" });
+  await row.waitFor();
+  for (const name of ["Lista", "Tablero"]) await button(name).waitFor();
+  await shot(es, "lista");
+  await view.locator(".sect-find").fill("zzz");
+  await es.getByText(/^No hay resultados para .*zzz/).first().waitFor();
+  await button("Borrar búsqueda").click();
+  await row.focus();
+  await es.keyboard.press("Delete");
+  await toast.getByText("Se eliminó Ana Paz").waitFor();
+  await toast.getByRole("button", { name: "Deshacer" }).waitFor();
+
+  // A list made in English keeps its name, and the tab says what the plugin calls it.
+  await make({ title: "Tools", fields: [{ id: "a", label: "Name", kind: "text" }, { id: "b", label: "Copies", kind: "number", min: "0" }] });
+  await es.locator(".side-row", { hasText: "Tools" }).waitFor();
+  const plugin = desk("1");
+  for (const table of plugin.tables) table.fields = table.fields.filter((f) => f.kind !== "money"); // No currency to choose.
+  ["Herramientas", "Préstamos"].forEach((tab, i) => { plugin.tables[i].tab = tab; });
+  await es.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
+  await es.locator(".pl-sheet").getByRole("button", { name: "Add Lending desk" }).click();
+  const tabs = es.locator(".pl-page:visible").getByRole("tablist");
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
+  assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Herramientas", "Préstamos"]);
+  await tabs.getByRole("tab", { name: "Herramientas", exact: true }).click();
+  await shot(es, "pestanas");
+  const lists = (await op("list")).sections.map((s) => s.section);
+  assert.ok(["Tools", "Loans"].every((title) => lists.some((l) => l.title === title)), "the lists keep their names");
+  // One the person named says their name.
+  const loans = lists.find((l) => l.title === "Loans");
+  const { offer } = await op("offer", { proposal: "edit", section: loans.id, base_rev: loans.rev, changes: [{ change: "set_title", title: "Fiados" }] });
+  await op("save", { offer: offer.id });
+  await tabs.getByRole("tab", { name: "Fiados", exact: true }).waitFor();
+
+  // Any other language reads as before.
+  await page.locator(".side-row", { hasText: "Clientes" }).click();
+  const english = page.locator(".sect:visible");
+  for (const name of ["New", "More"]) await english.getByRole("button", { name, exact: true }).first().waitFor();
+  assert.equal(await english.locator(".sect-find").getAttribute("placeholder"), "Search");
 };
 
 /// The chat offers the plugin of the guide (`plugins.offer`), and one whose code fails.

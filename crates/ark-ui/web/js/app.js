@@ -39,6 +39,7 @@ import { previewFrame } from "./preview.js";
 import { registerNotes } from "./notes.js";
 import { Side } from "./side.js";
 import { nameIn, openItemChat, registerNow } from "./now.js";
+import { openWork } from "./destination.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
@@ -119,6 +120,8 @@ const api = {
   // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which is also false for a
   // computer whose ARK is too old.
   agentChatFiles: () => !!state.agentChatFiles,
+  // Whether an agent there may be set to "ARK chooses".
+  modelAuto: () => !!state.modelAuto,
   // The `/` list of an agent's chat (`ark_interact::agent_commands`).
   agentCommands: () => state.agentCommands || [],
   // Open a server ARK started on another computer here (ADR 0164); null where it cannot.
@@ -511,6 +514,7 @@ function scopedApi(location) {
   scoped.remoteResource = location.runtime !== state.runtime;
   scoped.taskImages = () => !!state.taskImages && !scoped.outdated();
   scoped.agentChatFiles = () => !!state.agentChatFiles && !scoped.outdated();
+  scoped.modelAuto = () => !!state.modelAuto && !scoped.outdated();
   scoped.destinationBrowser = scoped.remoteResource || transport.kind === "browser";
   scoped.online = () => resourceOnline.get(locationKey(location)) !== false;
   // The name of the chat's computer, "" for this one.
@@ -1376,11 +1380,7 @@ async function agentChats(entry) {
 
 /// Opens one of `entry`'s chats (a row of `agentChats`). An agent on another computer opens through
 /// its chat held there, then the view shows the chosen conversation on that computer.
-const openAgentRow = (entry, row) => api.openAgentChat(entry.name, {
-  project: entry.project,
-  ...(entry.place && entry.session ? { session: entry.session } : {}),
-  ...(row.default ? {} : { conversation: row.id }),
-});
+const openAgentRow = (entry, row) => openWork(api, entry, { conversation: row.default ? undefined : row.id });
 
 /// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
 /// An agent with no chat yet opens its first one, which becomes its default chat.
@@ -1404,9 +1404,8 @@ async function openEntry(entry) {
   // One of an agent's chats at work (a row under it): that chat. The default opens without an id.
   if (entry.chat) {
     if (entry.agent.ark) { await api.openSession(entry.chat.id); return true; }
-    if (entry.agent.session) return openAgentRow(entry.agent, entry.chat);
-    if (!await homeFor(entry.agent, mine)) return false;
-    return api.openAgentChat(entry.agent.name, { project: entry.agent.project, conversation: entry.chat.default ? undefined : entry.chat.id });
+    if (!entry.agent.session && !await homeFor(entry.agent, mine)) return false;
+    return openAgentRow(entry.agent, entry.chat);
   }
   // This computer's agent while the window shows a chat on another one: its chats are listed here.
   if (!await homeFor(entry, mine)) return false;
@@ -2587,7 +2586,8 @@ function appLike() {
     const turn = e.target.closest(".turn .user,.turn .agent");
     const viewer = e.target.closest(".fv");
     const scope = file || viewer;
-    const actions = scope ? controlActions(scope.querySelectorAll(file ? "button" : ".fv-tools button:not([hidden]),.wb-bar button:not([hidden])")) : turn ? [{ label: "Copy message", run: () => navigator.clipboard.writeText(turn.innerText).catch(error => toast(error.message)) }] : [];
+    const by = turn?.matches(".agent") && turn.parentElement.dataset.model;
+    const actions = scope ? controlActions(scope.querySelectorAll(file ? "button" : ".fv-tools button:not([hidden]),.wb-bar button:not([hidden])")) : turn ? [by && { heading: by }, { label: "Copy message", run: () => navigator.clipboard.writeText(turn.innerText).catch(error => toast(error.message)) }] : [];
     if (actions.length) contextMenu(e, scope?.querySelector("button") || turn, actions);
   };
   document.addEventListener("keydown", e => { if (e.key === "ContextMenu" || e.shiftKey && e.key === "F10") contextual(e); });
@@ -2761,6 +2761,7 @@ async function bootOnce(again) {
   state.fileSnapshots = !!hello.file_snapshots;
   state.taskImages = !!hello.images;
   state.agentChatFiles = !!hello.agent_chat_files;
+  state.modelAuto = !!hello.model_auto;
   state.agentCommands = hello.agent_commands || [];
   setFileKinds(hello.file_kinds, hello.kind_nouns);
   state.commands = hello.commands || [];
@@ -2851,7 +2852,7 @@ function listAgents(shared = false) {
   return listing.rows;
 }
 
-/// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
+/// The person's work across projects, when the app runs agents: Now, Tasks and Notes, over one
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
 let lists = null;

@@ -167,8 +167,9 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
   home.setAttribute("aria-labelledby", mainTab.id);
   /// The lists a person may visit: its tables that are a place, as they are called here.
   const places = () => (at?.tables || []).filter((t) => !t.hidden).flatMap((t) => {
-    const section = at.links[t.role]?.section, title = section && sections.find(section)?.section.title;
-    return title ? [{ role: t.role, section, title }] : [];
+    const section = at.links[t.role]?.section, called = section && sections.find(section)?.section.title;
+    // A list the person named keeps their name on its tab.
+    return called ? [{ role: t.role, section, title: (called === t.title && t.tab) || called }] : [];
   });
   let drawn = "";
   const drawTabs = () => {

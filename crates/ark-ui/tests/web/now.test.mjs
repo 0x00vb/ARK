@@ -89,7 +89,7 @@ async function fixture(run, { width = 1180, coarse = false, list = items(), team
       window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render(el, params) { el.textContent = `Chat with ${params.name}`; return {}; } });
       const { openSession, at } = window.ark;
       window.ark.openSession = (id) => window.opened.push(["chat", id]);
-      window.ark.openAgentChat = (name, options) => window.opened.push(["agent", name, options.session]);
+      window.ark.openAgentChat = (name, options) => window.opened.push(["agent", name, options.session ?? options.conversation]);
       window.ark.at = (where) => ({ ...at(where), openFile: (path) => window.opened.push(["file", path, where.project, where.session]) });
       return window.ark.openView("now");
     });
@@ -134,7 +134,7 @@ test("search finds a result by a file it left, with - as a space, and opens its 
   assert.equal(await hit(page, "Close the week").locator(".palette-item-main .palette-hint").textContent(), "Mia · Shop · totals.py", "the file that matched");
   assert.equal(await hit(page, "Close the week").locator(":scope > .palette-hint").textContent(), "Today");
   await page.keyboard.press("Enter");
-  assert.deepEqual(await opened(), [["chat", "c-sales"]]);
+  assert.deepEqual(await opened(), [["agent", "mia", "c-sales"]]);
 }, { list: priced() }));
 
 test("search orders what starts with the words, then what was asked, then the answer or a file", () => fixture(async (page) => {
@@ -210,7 +210,7 @@ test("reading opens the whole answer beside Now, keeps the row and takes its dot
   assert.equal(await sales.locator(".now-full").count(), 0, "the answer has one place");
   await shoot(page, "now-finished");
   await pane.getByRole("button", { name: "Open chat" }).click();
-  assert.deepEqual(await opened(), [["chat", "c-sales"]]);
+  assert.deepEqual(await opened(), [["agent", "mia", "c-sales"]]);
   await pane.locator(".task-panel").focus();
   await page.keyboard.press("Escape");
   await pane.locator(".task-panel").waitFor({ state: "detached" });
@@ -479,15 +479,17 @@ test("work with no ticket opens the same panel from the run, with nothing to edi
   assert.deepEqual((await opened()).map((o) => o.slice(0, 2)), [["agent", "leo"]]);
 }));
 
-test("a row of today and one that waits open their ticket beside Now, and Close gives the focus back", () => working(async (page) => {
-  const today = page.getByRole("region", { name: "Today" }).locator(".now-row");
-  await today.focus();
+test("a task due today is not in Now; one that waits opens its ticket beside Now, and Close gives the focus back", () => working(async (page) => {
+  assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Working"]);
+  assert.equal(await page.getByText("Call the mill").count(), 0);
+  const waits = page.getByRole("region", { name: "Needs you" }).locator(".now-row");
+  await waits.focus();
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Call the mill");
+  await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Pick a supplier");
   await page.locator("#close-pane").click();
   await panel(page).waitFor({ state: "detached" });
   await page.waitForFunction(() => document.activeElement?.classList.contains("now-row"));
-  await page.getByRole("region", { name: "Needs you" }).locator(".now-row").click();
+  await waits.click();
   await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Pick a supplier");
   assert.equal(await panel(page).locator(".task-need p").textContent(), "Which of the two?");
   assert.equal(await page.locator(".now-col").isVisible(), true, "Now stays where it is");

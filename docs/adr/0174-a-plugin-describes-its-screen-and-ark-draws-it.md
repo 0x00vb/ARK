@@ -93,8 +93,8 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 
 ## Consequences
 
-- One wall for the web and Desktop: the code never holds a window. Desktop's real window still has
-  to run the hostile test.
+- One wall for the web and Desktop: the code never holds a window. Desktop's window on a Mac ran the
+  hostile test on 2026-12-31 (`plugin-wall-window.mjs`); its window on Windows has not.
 - Memory without end can still close the tab in a browser.
 - Less freedom than a page. A plugin that needs a component ARK lacks waits for it.
 - A plugin can still show something false inside its screen, so ARK draws its name around it and
@@ -117,7 +117,7 @@ People could not come back from a list, and asked that any agent change a plugin
 
 | Part | Decision |
 |---|---|
-| Tabs | The page has the plugin's screen and a tab for each table that is not `hidden`, drawn by the section view inside the same frame. `home` names the first tab. Opening a list from the screen goes to its tab. The code keeps running meanwhile |
+| Tabs | The page has the plugin's screen and a tab for each table that is not `hidden`, drawn by the section view inside the same frame. `home` names the first tab. A table's `tab` is said on its tab while its list is still called `title`, so an updated plugin reads in the person's language and their lists keep their names. Opening a list from the screen goes to its tab. The code keeps running meanwhile |
 | Screen | `as: "tiles"` (list, choice), `step` (number column), `new` (button that opens a list), `side` also on a column alone. Same closed set, same checks, same wall |
 | A changed one | `Plugin::from { source, version }` names the original. It has its own `source`, so no one still offers a version of another's: it is another author's plugin that keeps the id |
 | What may replace what | Same id and same origin (`from.source`, else `source`). Only the person installs, and the sheet says it changes theirs |

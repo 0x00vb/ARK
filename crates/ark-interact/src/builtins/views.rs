@@ -274,7 +274,7 @@ impl Command for Waiting {
                         };
                         match runtime {
                             None => ix.orchestrators().answer(&item.id, decision)?,
-                            Some(r) => links.answer(r, &item.id, decision).await?,
+                            Some(r) => drop(links.answer(r, &item.id, decision).await?),
                         }
                         Ok(Report::new()
                             .success(format!("Answered: {}", item.title))

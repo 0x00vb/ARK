@@ -544,3 +544,20 @@ test("a Vault card sends what it shows, asks before it replaces, and Cancel only
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("a yes that started an install says so, then how it ended", async () => {
+  const { context, page, errors } = await open();
+  const asked = await page.evaluate(async () => {
+    const { followInstall } = await import("/js/conversation.js");
+    const ends = [{ running: true }, { ok: true, said: "Bun is installed on Mac." }];
+    const asked = [];
+    const call = async (method, params) => { asked.push([method, params.watch, params.runtime]); return ends.shift(); };
+    await followInstall(call, (said) => window.toasts.push(said), {}, "Mac");
+    await followInstall(call, (said) => window.toasts.push(said), { installing: "Installing Bun on Mac.", watch: 7 }, "Mac");
+    return asked;
+  });
+  assert.deepEqual(await page.evaluate(() => window.toasts), ["Installing Bun on Mac.", "Bun is installed on Mac."]);
+  assert.deepEqual(asked, [["install_outcome", 7, "Mac"], ["install_outcome", 7, "Mac"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

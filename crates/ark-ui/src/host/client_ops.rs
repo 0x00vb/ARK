@@ -32,6 +32,14 @@ type Outcome = Result<(&'static str, &'static str), ClientMutationError>;
 
 const SAME: (&str, &str) = ("no_longer_applicable", "It was already like that");
 
+/// One project's board on one computer (`place` empty: this one), as `folder_board` lists it.
+pub(crate) struct ClientBoard {
+    pub project: String,
+    pub project_name: String,
+    pub place: String,
+    pub view: Value,
+}
+
 /// One task as its board lists it, and where that board is (`place` empty: this computer).
 pub(crate) struct ClientTask {
     pub project: String,
@@ -40,20 +48,37 @@ pub(crate) struct ClientTask {
     pub item: Value,
 }
 
-/// The one thing a `task.change` asks: `{state: "done"|"open"}` or `{agent}`.
+/// The one thing a `task.change` asks: `{state: "done"|"open"}`, `{agent}` or `{due}`.
 enum TaskAsk<'a> {
     Done,
     Open,
     Give(&'a str),
+    /// A day or a time on one; empty clears it.
+    Due(&'a str),
 }
 
 fn task_ask(input: &Value) -> Option<TaskAsk<'_>> {
+    if let Some(due) = input.get("due") {
+        let due = due.as_str()?;
+        let read = due.is_empty() || Due::parse(due).is_some();
+        return (read && input.as_object()?.len() == 1).then_some(TaskAsk::Due(due));
+    }
     match (input["state"].as_str(), input["agent"].as_str()) {
         (Some("done"), None) => Some(TaskAsk::Done),
         (Some("open"), None) => Some(TaskAsk::Open),
         (None, Some(agent)) if !agent.is_empty() => Some(TaskAsk::Give(agent)),
         _ => None,
     }
+}
+
+/// What a `task.create` adds: `{title, due?}`.
+fn new_task(input: &Value) -> Option<Value> {
+    let fields = input.as_object()?;
+    let mut task = json!({ "title": title_of(input)? });
+    if let Some(due) = fields.get("due") {
+        task["due"] = json!(due.as_str().filter(|due| Due::parse(due).is_some())?);
+    }
+    (fields.len() == task.as_object()?.len()).then_some(task)
 }
 
 const GONE: (&str, &str) = ("no_longer_applicable", "Nothing changed");
@@ -111,6 +136,7 @@ impl Host {
             "chat.rename" => title_of(input).is_some(),
             "chat.stop" => true,
             "task.change" => task_ask(input).is_some(),
+            "task.create" => new_task(input).is_some(),
             "agent.command" => self.agent_conversations_enabled() && command_of(input).is_some(),
             "agent.rename" => self.agent_conversations_enabled() && title_of(input).is_some(),
             "agent.delete" | "agent.restore" => self.agent_conversations_enabled(),
@@ -156,7 +182,8 @@ impl Host {
     /// Every task the Tasks page lists, each once: each project's board here, and the one on each
     /// linked computer its agents are placed on. All are asked at once, and one that does not
     /// answer in the page's time is left out.
-    pub(crate) async fn client_tasks(self: &Arc<Self>) -> anyhow::Result<Vec<ClientTask>> {
+    /// Each project's board as the page lists it, one per computer that keeps part of it.
+    pub(crate) async fn client_boards(self: &Arc<Self>) -> anyhow::Result<Vec<ClientBoard>> {
         let placed: BTreeSet<(String, String)> = self
             .placed_all()
             .into_iter()
@@ -170,24 +197,37 @@ impl Host {
                 .chain(linked.map(|(_, place)| place.as_str()))
                 .map(move |place| async move {
                     let call = json!({ "project": project, "op": "list", "place": place });
-                    let board = self.call("folder_board", call).await.ok()?;
-                    let items = board["items"].as_array()?.clone();
-                    Some(items.into_iter().map(move |item| ClientTask {
+                    Some(ClientBoard {
+                        view: self.call("folder_board", call).await.ok()?,
                         project: project.clone(),
                         project_name: name.clone(),
                         place: place.to_string(),
-                        item,
-                    }))
+                    })
                 })
         });
-        let mut seen = HashSet::new();
         Ok(futures::future::join_all(boards)
             .await
             .into_iter()
             .flatten()
-            .flatten()
-            .filter(|task| seen.insert(task.item["id"].to_string()))
             .collect())
+    }
+
+    pub(crate) async fn client_tasks(self: &Arc<Self>) -> anyhow::Result<Vec<ClientTask>> {
+        let mut seen = HashSet::new();
+        let mut tasks = Vec::new();
+        for board in self.client_boards().await? {
+            for item in board.view["items"].as_array().into_iter().flatten() {
+                if seen.insert(item["id"].to_string()) {
+                    tasks.push(ClientTask {
+                        project: board.project.clone(),
+                        project_name: board.project_name.clone(),
+                        place: board.place.clone(),
+                        item: item.clone(),
+                    });
+                }
+            }
+        }
+        Ok(tasks)
     }
 
     /// Who may take a task of `project`: an agent of that project, on the computer that keeps
@@ -222,6 +262,54 @@ impl Host {
             .then_some("That agent works in another project. Choose one of this project."))
     }
 
+    /// `task.create`: a task on the project's own list, as the page adds one. It is kept on
+    /// this computer.
+    pub(super) async fn client_create_task(
+        self: &Arc<Self>,
+        project: &str,
+        input: &Value,
+        request: &str,
+    ) -> Result<(&'static str, &'static str, Option<String>), ClientMutationError> {
+        let mut task = new_task(input).ok_or(ClientMutationError::Unsupported)?;
+        let projects = self.client_projects().map_err(ClientMutationError::Store)?;
+        if !projects.iter().any(|(id, _)| id == project) {
+            let gone = "That project is no longer available";
+            return Ok(("no_longer_applicable", gone, None));
+        }
+        let board = |op: &str, input: Value| {
+            let call = json!({ "project": project, "op": op, "input": input });
+            self.call("folder_board", call)
+        };
+        let view = board("list", json!({}))
+            .await
+            .map_err(ClientMutationError::Store)?;
+        let mut boards = view["boards"].as_array().into_iter().flatten();
+        let list = match boards.find(|board| board["goal"] == crate::client::TASK_LIST) {
+            Some(list) => list["id"].clone(),
+            None => board("board_add", json!({ "goal": crate::client::TASK_LIST }))
+                .await
+                .map_err(ClientMutationError::Store)?["id"]
+                .clone(),
+        };
+        task["board"] = list;
+        // Once per mutation: one sent again because its receipt was not written adds nothing.
+        let orchestrator = self
+            .siblings
+            .project_orchestrator(&ProjectId(project.to_string()))
+            .map_err(ClientMutationError::Store)?;
+        let title = task["title"].as_str().unwrap_or_default().to_string();
+        let added = serde_json::from_value(task)
+            .map_err(anyhow::Error::from)
+            .and_then(|change| Ok(orchestrator.add_work_once(&title, change, request)?));
+        match added {
+            Ok(made) => Ok(("completed", "Task added", Some(made.id))),
+            Err(error) => {
+                tracing::info!(%error, "a client's task was not added");
+                Ok(("refused", "That task could not be added", None))
+            }
+        }
+    }
+
     /// `task.change`: the board's own change of one task, as the page makes it.
     async fn client_change_task(self: &Arc<Self>, target: &str, input: &Value) -> Outcome {
         let ask = task_ask(input).ok_or(ClientMutationError::Unsupported)?;
@@ -253,6 +341,13 @@ impl Host {
             TaskAsk::Done => state("done"),
             TaskAsk::Open if !done => return Ok(SAME),
             TaskAsk::Open => state("todo"),
+            TaskAsk::Due(due) => {
+                if Due::parse(due) == item["due"].as_str().and_then(Due::parse) {
+                    return Ok(SAME);
+                }
+                let change = json!({ "item": target, "change": { "due": due } });
+                ("change", change)
+            }
             TaskAsk::Give(agent) => {
                 if let Some(why) = self.client_cannot_take(&project, &place, agent)? {
                     return Ok(("refused", why));

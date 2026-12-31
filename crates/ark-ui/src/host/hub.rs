@@ -147,7 +147,9 @@ impl Host {
         params: Value,
     ) -> anyhow::Result<Value> {
         let asked = (method == "chat_resource").then(|| params.clone());
-        let answer = Box::pin(super::learn::as_peer(self.call(method, params))).await?;
+        let call = super::learn::as_peer(self.call(method, params));
+        // The person is at the other computer, not at this one.
+        let answer = Box::pin(super::install::from_away(true, call)).await?;
         if let Some(asked) = asked {
             self.note_hub_open(&asked, &answer);
         }
@@ -638,6 +640,22 @@ impl Host {
             v["chat"]["id"] = json!(id);
         }
         Ok(v)
+    }
+
+    /// `GET /client/v1/chats/{id}/changes` for a mirrored agent's chat.
+    pub(crate) async fn client_mirror_changes(
+        &self,
+        placed: &Placed,
+        chat: &HeldChat,
+        id: &str,
+    ) -> anyhow::Result<Value> {
+        let there = match id.starts_with("agent:") {
+            true => format!("agent:{}:{}", chat.remote_project, placed.record.name),
+            false => id.to_string(),
+        };
+        self.links
+            .client_read(&chat.place, &format!("/client/v1/chats/{there}/changes"))
+            .await
     }
 
     /// `GET /client/v1/chats/{id}/results/{result}` for a mirrored agent's chat: the file its
@@ -1304,7 +1322,7 @@ impl Host {
 
     /// Whether `session` is a chat this runtime made to anchor its own project for a computer
     /// that joined (`hub_anchor`).
-    fn is_anchor(&self, session: &str) -> bool {
+    pub(crate) fn is_anchor(&self, session: &str) -> bool {
         self.engine
             .store
             .list_records(HUB_ANCHOR, None)

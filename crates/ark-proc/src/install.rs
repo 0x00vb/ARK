@@ -11,6 +11,35 @@ use serde::Deserialize;
 
 use crate::{Processes, Shell, Start, State};
 
+type Ended = (String, Result<(), String>);
+
+static ENDS: std::sync::LazyLock<tokio::sync::broadcast::Sender<Ended>> =
+    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(16).0);
+
+/// How each install the person allowed ends: the need it was asked for, and why it failed.
+pub fn install_ends() -> tokio::sync::broadcast::Receiver<Ended> {
+    ENDS.subscribe()
+}
+
+/// Says an allowed install ended also when it is dropped halfway (Stop).
+struct Ending(Option<String>);
+
+impl Ending {
+    fn end(&mut self, how: Result<(), String>) {
+        if let Some(need) = self.0.take() {
+            let _ = ENDS.send((need, how));
+        }
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.end(Err(
+            "The install was stopped before it finished. Look in Processes.".into(),
+        ));
+    }
+}
+
 /// The longest an install may take.
 const INSTALL_TIME: Duration = Duration::from_secs(20 * 60);
 
@@ -164,6 +193,22 @@ impl AcquisitionProvider for Installs {
     }
 
     async fn acquire(&self, need: &str, approved: bool) -> AcquisitionResult {
+        let mut ending = Ending(approved.then(|| need.to_string()));
+        let result = self.install(need, approved).await;
+        if approved {
+            let ok = self.plan(need).await.is_some_and(|p| p.installed);
+            ending.end(if ok {
+                Ok(())
+            } else {
+                Err(result.summary.clone())
+            });
+        }
+        result
+    }
+}
+
+impl Installs {
+    async fn install(&self, need: &str, approved: bool) -> AcquisitionResult {
         let Some(plan) = self.plan(need).await else {
             return AcquisitionResult::info(format!("no program ARK installs matches `{need}`."));
         };
@@ -174,6 +219,12 @@ impl AcquisitionProvider for Installs {
             ));
         }
         if !approved {
+            // Also what follows a yes whose install failed: the person did not say no.
+            if let Some(why) = self.processes.install_failure(&plan.tool.id) {
+                return AcquisitionResult::info(format!(
+                    "{label} was not installed: {why}\nDo what you can without it and say what is missing."
+                ));
+            }
             return AcquisitionResult::info(format!(
                 "The person did not install {label}. Do what you can without it and say what is missing."
             ));

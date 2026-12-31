@@ -46,6 +46,28 @@ pub enum Access {
     Tokens(Tokens),
 }
 
+impl Check {
+    /// A saved token or session may be a phone or another computer. A signed-in page opened at
+    /// this computer's own address is the person here.
+    fn away(&self, req: &Request, port: u16, session: bool) -> bool {
+        matches!(self, Check::Tokens(_)) && !(session && page_here(req, port))
+    }
+}
+
+fn loopback_host(host: &str, port: u16) -> bool {
+    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+}
+
+/// A browser names both addresses itself; a proxy in front names another one, or says for whom
+/// it forwards.
+fn page_here(req: &Request, port: u16) -> bool {
+    let local = |host: Option<&str>| host.is_some_and(|h| loopback_host(h, port));
+    local(req.header("host"))
+        && local(req.header("origin").and_then(|o| o.strip_prefix("http://")))
+        && req.header("x-forwarded-for").is_none()
+        && req.header("forwarded").is_none()
+}
+
 /// Account binding for one registered runtime route.
 #[derive(Clone)]
 pub struct AccountPairing {
@@ -1002,10 +1024,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     }
     let token_authed = match check {
         Check::OneTime(token) => {
-            let host_ok = matches!(
-                req.header("host"),
-                Some(h) if h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}")
-            );
+            let host_ok = req.header("host").is_some_and(|h| loopback_host(h, port));
             if !host_ok {
                 return respond(
                     &mut sock,
@@ -1509,6 +1528,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(client_authed.then(|| "tasks.list".to_string()))
+                .chain(client_authed.then(later_capabilities).into_iter().flatten())
                 .chain(client_authed.then(|| "tasks.change".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
@@ -1846,43 +1866,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             )
             .await
         }
-        ("GET", "/client/v1/done") => {
-            if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
-            }
-            let body = crate::client::done(&host).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
-        }
-        ("GET", "/client/v1/tasks") => {
-            if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
-            }
-            let body = crate::client::tasks(&host).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
+        ("GET", path) if is_client_read(path) => {
+            client_read(&mut sock, &host, client_authed, hub_read, path).await
         }
         ("GET", "/client/v1/chats") => {
             if !client_authed {
@@ -3074,7 +3059,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     "only this computer's window opens a port here"
                 ))
             } else if authed {
-                host.call(&method, params).await
+                let away = check.away(&req, port, session.is_some());
+                crate::host::from_away(away, host.call(&method, params)).await
             } else {
                 host.hub_call(&method, params).await
             } {
@@ -3417,6 +3403,130 @@ fn client_mutation_epoch(credential: &str) -> String {
 
 fn client_device_id(credential: &str) -> String {
     format!("{:x}", Sha256::digest(credential.as_bytes()))
+}
+
+/// What a paired client can read and do beyond what every client can.
+fn later_capabilities() -> [String; 4] {
+    ["notes.read", "changes.read", "tasks.create", "tasks.due"].map(String::from)
+}
+
+/// Whether `path` is one of the lists and pages [`client_read`] answers.
+fn is_client_read(path: &str) -> bool {
+    matches!(
+        path,
+        "/client/v1/done" | "/client/v1/tasks" | "/client/v1/notes"
+    ) || path.starts_with("/client/v1/notes/")
+        || client_changes_path(path).is_some()
+}
+
+fn client_changes_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/client/v1/chats/")?
+        .strip_suffix("/changes")
+        .filter(|chat| !chat.contains('/'))
+}
+
+/// What a paired device reads of Desktop's lists: what was done, the tasks and the notes.
+async fn client_read<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    authed: bool,
+    hub: bool,
+    path: &str,
+) -> anyhow::Result<()> {
+    if !authed {
+        return client_error(
+            sock,
+            "signed_out",
+            "This device is no longer connected. Pair it again.",
+            "401 Unauthorized",
+        )
+        .await;
+    }
+    if let Some(id) = client_changes_path(path) {
+        // The runtime this computer joined reads the changes, which carry file text, only of
+        // a chat this computer made for it (ADR 0138): never of the person's own.
+        if hub && !host.is_anchor(id) {
+            return client_error(
+                sock,
+                "chat_missing",
+                "The changes of this chat are read on its computer.",
+                "404 Not Found",
+            )
+            .await;
+        }
+        return client_changes(sock, host, id).await;
+    }
+    let body = match path {
+        "/client/v1/done" => crate::client::done(host).await?,
+        "/client/v1/tasks" => crate::client::tasks(host).await?,
+        _ => {
+            let mut notes = crate::client::notes(host).await?;
+            match path.strip_prefix("/client/v1/notes/") {
+                None => {
+                    let rows: Vec<_> = notes.into_iter().map(crate::client::note_row).collect();
+                    serde_json::json!({ "items": rows })
+                }
+                Some(id) => {
+                    let Some(at) = notes.iter().position(|note| note["id"] == id) else {
+                        return client_error(
+                            sock,
+                            "note_missing",
+                            "That note is gone, or its computer is not answering.",
+                            "404 Not Found",
+                        )
+                        .await;
+                    };
+                    notes.swap_remove(at)
+                }
+            }
+        }
+    };
+    respond(
+        sock,
+        "200 OK",
+        "application/json",
+        body.to_string().as_bytes(),
+    )
+    .await
+}
+
+/// What a chat changed, read on the computer the chat runs on.
+async fn client_changes<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    id: &str,
+) -> anyhow::Result<()> {
+    let read = match host.client_mirror_chat(id) {
+        Some((placed, chat)) => match host.client_mirror_changes(&placed, &chat, id).await {
+            Ok(body) => Some(body),
+            Err(error) => {
+                // The computer's own refusal is its answer; anything else is the way there.
+                let (code, status) =
+                    match error.downcast_ref::<ark_interact::remote::ProtocolError>() {
+                        Some(said) => (said.code.as_str(), "404 Not Found"),
+                        None => ("computer_unavailable", "503 Service Unavailable"),
+                    };
+                return client_error(sock, code, &error.to_string(), status).await;
+            }
+        },
+        None => crate::client::changes(host, id).await?,
+    };
+    let Some(body) = read else {
+        return client_error(
+            sock,
+            "chat_missing",
+            "That chat no longer exists.",
+            "404 Not Found",
+        )
+        .await;
+    };
+    respond(
+        sock,
+        "200 OK",
+        "application/json",
+        body.to_string().as_bytes(),
+    )
+    .await
 }
 
 fn client_result_path(path: &str) -> Option<(&str, &str)> {
@@ -3878,6 +3988,36 @@ fn client_commands(program: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_here_is_one_the_browser_opened_at_this_computer() {
+        let page = |host: &str, origin: &str, forwarded: bool| {
+            let mut headers = vec![
+                ("Host".to_string(), host.to_string()),
+                ("Origin".to_string(), origin.to_string()),
+            ];
+            if forwarded {
+                headers.push(("X-Forwarded-For".into(), "10.0.0.2".into()));
+            }
+            let req = Request {
+                method: "POST".into(),
+                path: "/rpc".into(),
+                query: String::new(),
+                headers,
+                body: Vec::new(),
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let check = Check::Tokens(Tokens::in_store(dir.path()));
+            // Without the session cookie a token is away wherever it comes from.
+            assert!(check.away(&req, 80, false));
+            !check.away(&req, 80, true)
+        };
+        assert!(page("127.0.0.1:80", "http://127.0.0.1:80", false));
+        assert!(page("localhost:80", "http://localhost:80", false));
+        assert!(!page("mac.example", "https://mac.example", false));
+        assert!(!page("127.0.0.1:80", "https://mac.example", false));
+        assert!(!page("127.0.0.1:80", "http://127.0.0.1:80", true));
+    }
 
     /// A stream, a reach waiting on another computer and a carried dial each give back the
     /// places a short request needs.

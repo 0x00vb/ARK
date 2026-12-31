@@ -4290,3 +4290,20 @@ async fn a_sent_message_cut_in_a_command_by_a_restart_goes_on() {
     let task = o.wait(&id).await.unwrap();
     assert_eq!(task.state, TaskState::Done, "{:?}", task.error);
 }
+
+#[tokio::test]
+async fn a_task_asked_for_again_is_added_once() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    let add = |request: &str| {
+        o.add_work_once("Call the bank", Default::default(), request)
+            .unwrap()
+            .id
+    };
+    let first = add("mutation-1");
+    assert_eq!(add("mutation-1"), first);
+    assert_ne!(add("mutation-2"), first);
+}

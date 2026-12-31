@@ -19,9 +19,15 @@
 - On a computer in Spanish, lists, their add sheet, their empty states, the add-plugin sheet and a plugin's More and Changes read in Spanish, and inside a plugin a list is called what its tab says.
 - A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
 - `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
+- A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
+- A paired phone can list notes and read one, with its tasks and what you decided (`GET /client/v1/notes`, protocol 1.18). A note named like a file that holds keys is not sent.
+- A paired phone can read what each turn of a chat changed, file by file, before and after (`GET /client/v1/chats/{id}/changes`, protocol 1.18). Files that hold keys are not sent. Of a linked computer's chats, only the changes of one it made for this computer are read; the others are not read yet.
+- A paired phone can add a task to a project, with a day or a time (`task.create`, protocol 1.18).
+- A paired phone can change or clear the day and time of a task (`task.change` with `due`, protocol 1.18).
 
 ### Changed
 
+- Copies of a project now also leave out an untracked `credentials.json`, `.git-credentials` or `.aws/credentials`, as they do other files that hold keys.
 - A program that asks how a team stands (`team_status`) gets its unfinished tasks, the last 10 finished and a count of the older ones, not every task it ever sent. `get_result` still reads any one by its id.
 - For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
@@ -122,6 +128,7 @@
 
 ### Changed
 
+- A yes to Install from a phone or another computer installs on the computer that asked, says there how it ended, and the call goes on once it finished; a failed install asks again, saying what failed, with Try again (also on the phone), and the call does not run unless it installed. A yes to Connect says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A run that had a question close says first what did not run ("Not done: nobody answered in time"), and a scheduled run that fails that way no longer counts toward pausing its schedule.
 - A question nobody answers closes after 10 minutes, or 10 minutes after your last message in that chat; a scheduled run waits until its next time. Nothing runs and nothing is granted, the agent goes on with the rest, and a late tap says "This question closed. Nothing ran."
 - A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.

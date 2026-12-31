@@ -1,0 +1,20 @@
+{
+  "id": "b-1a2b3c4d",
+  "projectId": "p-1",
+  "project": "Website",
+  "title": "Launch",
+  "folder": "",
+  "done": 0,
+  "total": 0,
+  "createdMs": 1798588800000,
+  "body": "Ship on Monday.",
+  "tasks": [],
+  "decisions": [
+    {
+      "taskId": "w-1a2b3c4d",
+      "title": "Publish the new price list",
+      "answer": "Yes",
+      "teammate": null
+    }
+  ]
+}

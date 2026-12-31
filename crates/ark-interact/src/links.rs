@@ -246,7 +246,7 @@ pub const HUB_CALLS: &[&str] = &[
 pub const LEND_PATH: &str = "/lend/v1/complete";
 
 /// Whether `path` is one of the reads a runtime makes on a joined computer's `client/v1` for
-/// a client of its own (ADR 0139): an agent's conversations, one chat, or a result of one chat.
+/// a client of its own (ADR 0139): an agent's conversations, one chat, what it changed, or a result of one chat.
 /// Nothing else.
 pub fn client_read_allowed(path: &str) -> bool {
     let seg = |s: &str| {
@@ -259,7 +259,7 @@ pub fn client_read_allowed(path: &str) -> bool {
     if let Some(rest) = path.strip_prefix("/client/v1/chats/") {
         return match rest.split_once("/results/") {
             Some((chat, result)) => seg(chat) && seg(result),
-            None => seg(rest),
+            None => seg(rest.strip_suffix("/changes").unwrap_or(rest)),
         };
     }
     if let Some(rest) = path.strip_prefix("/client/v1/agents/") {
@@ -466,10 +466,21 @@ impl Links {
     }
 
     /// Answer a question waiting on `runtime` (its kept question `id`).
-    pub async fn answer(&self, runtime: &str, id: &str, d: ApprovalDecision) -> anyhow::Result<()> {
+    /// What it answers there: `installing` and `watch` when the yes started an install.
+    pub async fn answer(
+        &self,
+        runtime: &str,
+        id: &str,
+        d: ApprovalDecision,
+    ) -> anyhow::Result<Value> {
         let f = self.get(runtime)?;
-        call(&f, "approve", json!({ "id": id, "decision": d })).await?;
-        Ok(())
+        call(&f, "approve", json!({ "id": id, "decision": d })).await
+    }
+
+    /// How an install a yes started on `runtime` ended (`install_outcome` there).
+    pub async fn install_outcome(&self, runtime: &str, watch: &Value) -> anyhow::Result<Value> {
+        let f = self.get(runtime)?;
+        call(&f, "install_outcome", json!({ "watch": watch })).await
     }
 
     /// Clear a result or a failure on `runtime`.
@@ -578,6 +589,13 @@ impl Links {
         let f = self.get(runtime)?;
         match tokio::time::timeout(CALL, f.client.client_read(path)).await {
             Ok(Ok(v)) => Ok(v),
+            // Its own "not here" keeps its code, for a caller that answers with it.
+            Ok(Err(e))
+                if e.downcast_ref::<ProtocolError>()
+                    .is_some_and(|said| !said.is_transport() && said.status == 404) =>
+            {
+                Err(e)
+            }
             Ok(Err(e)) => Err(anyhow::anyhow!(plain(&e, &f.link))),
             Err(_) => anyhow::bail!("{runtime} is not answering"),
         }

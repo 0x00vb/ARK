@@ -380,6 +380,13 @@
     },
     "AttentionItem": {
       "properties": {
+        "chatId": {
+          "description": "On Home, the chat the question waits in, to open as any chat. Absent for one on a\nlinked computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "choices": {
           "items": {
             "$ref": "#/$defs/ApprovalChoice"
@@ -441,6 +448,75 @@
       "required": [
         "protocols",
         "runtimeVersion"
+      ],
+      "type": "object"
+    },
+    "ChangedFile": {
+      "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Why a version has no text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "description": "`new`, `changed` or `removed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ChangedTurn": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ChatChanges": {
+      "properties": {
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/ChangedTurn"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "turns"
       ],
       "type": "object"
     },
@@ -1417,6 +1493,162 @@
       ],
       "type": "object"
     },
+    "NoteDecision": {
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "teammate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "title",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "NoteDetail": {
+      "properties": {
+        "body": {
+          "description": "Markdown.",
+          "type": "string"
+        },
+        "createdMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/NoteDecision"
+          },
+          "type": "array"
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why `body` is empty when the page has text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskRow"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "folder",
+        "done",
+        "total",
+        "createdMs",
+        "body",
+        "tasks",
+        "decisions"
+      ],
+      "type": "object"
+    },
+    "NoteList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NoteRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "NoteRow": {
+      "properties": {
+        "createdMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "description": "Empty for none.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "folder",
+        "done",
+        "total",
+        "createdMs"
+      ],
+      "type": "object"
+    },
     "PairRequest": {
       "properties": {
         "code": {
@@ -2185,6 +2417,9 @@
     "bootstrap": {
       "$ref": "#/$defs/Bootstrap"
     },
+    "changes": {
+      "$ref": "#/$defs/ChatChanges"
+    },
     "chat_model_input": {
       "$ref": "#/$defs/ChatModelInput"
     },
@@ -2259,6 +2494,12 @@
     },
     "new_chat": {
       "$ref": "#/$defs/NewChatRequest"
+    },
+    "note": {
+      "$ref": "#/$defs/NoteDetail"
+    },
+    "notes": {
+      "$ref": "#/$defs/NoteList"
     },
     "pair_request": {
       "$ref": "#/$defs/PairRequest"
@@ -2361,6 +2602,9 @@
     "agent_conversations",
     "done",
     "tasks",
+    "notes",
+    "note",
+    "changes",
     "home",
     "chats",
     "conversation",

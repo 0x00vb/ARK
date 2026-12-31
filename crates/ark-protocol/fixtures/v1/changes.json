@@ -1,0 +1,11 @@
+{
+  "turns": [
+    {
+      "index": 1,
+      "files": [
+        { "path": "app.rs", "status": "changed", "before": "one\n", "after": "two\n" },
+        { "path": "gone.txt", "status": "removed", "before": "bye\n" }
+      ]
+    }
+  ]
+}

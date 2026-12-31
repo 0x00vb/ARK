@@ -1,0 +1,27 @@
+{
+  "kinds": {"md": "markdown", "pdf": "pdf", "xlsx": "sheet", "csv": "sheet", "docx": "document", "png": "image", "svg": "image", "glb": "model", "geojson": "map"},
+  "cases": [
+    ["src/a.rs", false, false],
+    ["a.md", true, true],
+    ["a.md", false, false],
+    ["a.txt", true, false],
+    ["a.json", true, false],
+    ["r.pdf", false, true],
+    ["s.xlsx", false, true],
+    ["s.csv", true, true],
+    ["d.docx", false, true],
+    ["p.png", false, true],
+    ["p.svg", false, true],
+    ["m.glb", false, true],
+    ["deck.pptx", false, true],
+    ["deck.KEY", false, true],
+    ["a.tar.gz", false, true],
+    ["v.mp4", false, true],
+    [".zip", false, true],
+    ["Makefile", true, false],
+    ["notes.md.bak", true, false],
+    ["x.geojson", false, true],
+    ["index.html", true, false],
+    ["dir.zip/a.rs", false, false]
+  ]
+}

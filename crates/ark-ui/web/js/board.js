@@ -12,6 +12,7 @@
 // waits for the person on it) and a live dot while its agent works. Everything else is in the
 // panel. A drag moves a card; an agent's move glides so the person sees what changed.
 
+import { stepWords } from "./work-story.js";
 import { h, icon, clear, clip, agentFace } from "./dom.js";
 import { bindContextMenu } from "./context-menu.js";
 import { markdown } from "./md.js";
@@ -941,7 +942,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     clear(history);
     const steps = [...(w.log || [])].reverse();
     history.append(h("summary", `History · ${steps.length}`),
-      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", s.text), h("span.bd-p-ago", ago(s.at_ms)))));
+      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", stepWords(s)), h("span.bd-p-ago", ago(s.at_ms)))));
   }
 
   const sync = () => {

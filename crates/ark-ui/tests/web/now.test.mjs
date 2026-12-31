@@ -402,6 +402,7 @@ const work = () => ({
   items: [
     ticket("w-pay", "Fix the pay button", "mia", "t-pay", { log: [
       step(30, "user", "gave it to mia"),
+      step(25, "mia", "gave it to the person"),
       step(20, "mia", "The button posts twice. I am reading https://example.com/forms before changing it.", "comment"),
       step(8, "mia", "moved it to Working"),
     ] }),
@@ -445,7 +446,8 @@ test("comments and activity read oldest first, and new ones arrive on their own"
   await workRow(page, "Fix the pay button").click();
   await panel(page).locator(".work-comment").waitFor();
   const kinds = () => panel(page).locator(".work-log > li").evaluateAll((all) => all.map((li) => li.className));
-  assert.deepEqual(await kinds(), ["work-step", "work-comment", "work-step"]);
+  assert.deepEqual(await kinds(), ["work-step", "work-step", "work-comment", "work-step"]);
+  assert.match(await panel(page).locator(".work-step").nth(1).textContent(), /^Mia gave it to you/);
   assert.equal(await panel(page).locator(".work-comment .work-by").textContent(), "Mia");
   assert.equal(await panel(page).locator(".work-comment a").getAttribute("href"), "https://example.com/forms");
   assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to mia30m$/);

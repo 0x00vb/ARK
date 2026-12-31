@@ -8,7 +8,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${two(d.g
 const key = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 const fresh = () => ({ find: null, who: null, thing: null, sent: null });
-let things = [], loans = { rows: [], names: {} }, form = fresh(), wrong = "";
+let things = [], loans = { rows: [], names: {} }, form = fresh(), wrong = "", unread = false;
 
 /// Every page of a list: an answer has at most 200.
 async function all(input) {
@@ -23,12 +23,18 @@ async function all(input) {
 }
 
 async function read() {
-  things = (await all({ role: "things", sort: { field: "name" } }))?.rows || [];
-  loans = (await all({ role: "loans", sort: { field: "since", down: true } })) || loans;
+  const found = await all({ role: "things", sort: { field: "name" } });
+  const lent = await all({ role: "loans", sort: { field: "since", down: true } });
+  unread = !found || !lent;
+  if (!unread) [things, loans] = [found.rows, lent];
   draw();
 }
 
 function draw() {
+  // A list that could not be read is not an empty one.
+  if (unread) return ark.send({ screen: { body: [
+    { is: "text", key: "unread", text: "Your lists could not be read" },
+    { is: "button", key: "again", text: "Try again", main: true }] } });
   const out = loans.rows.filter((r) => !r.values.back);
   const taken = out.map((r) => r.values.thing?.link);
   const nameOf = (t) => t.values.name?.text || "";
@@ -67,6 +73,7 @@ ark.on(async (m) => {
   if (m.answer) { waits.get(m.answer)?.(m); return waits.delete(m.answer); }
   if (m.start || m.changed) return read();
   const { on, key: what, value, row } = m.event;
+  if (what === "again") return read();
   if (what === "lend") await lend();
   else if (form.sent) return draw();
   else if (what === "find") { form.find = value; return draw(); }

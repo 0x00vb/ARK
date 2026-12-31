@@ -37,6 +37,7 @@
 - In an app with only its agents the window never shows a chat that belongs to no agent: at start it opens the agent you were with, and it stays with your agents when a project changes, a computer does not answer or a screen closes. Old chats with no agent are in Search, to read.
 - Opening a window or a project no longer stores an empty chat.
 - The example of the guide keeps what it sends until it is answered: a second press, or one after a lost answer, writes it once.
+- The example of the guide says that the lists could not be read, instead of showing them as empty, and the guide shows how to read typed values, emptied numbers, cell edits and more than 200 rows.
 
 ## [0.89.1] - 2026-12-30
 

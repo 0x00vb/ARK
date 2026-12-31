@@ -5093,7 +5093,16 @@ scenarios["plugin-offer"] = async (page) => {
   assert.equal(await view.getByText("Not known if it was saved").count(), 0);
   await lent(view, "Ladder").waitFor();
   await shot(page, "offer-added");
+  // The read after it is refused: it says so, and does not show the lists as empty.
+  const deaf = (route) => (/"op":"rows"/.test(route.request().postData() || "") ? route.abort() : route.continue());
+  await page.route("**/*", deaf);
   await view.getByRole("button", { name: /Remove/ }).click();
+  await view.getByText("Your lists could not be read").waitFor();
+  assert.equal(await view.getByText(/Nothing (is lent|to lend)/).count(), 0);
+  assert.equal(await view.getByRole("button", { name: "Add things" }).count(), 0);
+  await shot(page, "offer-unread");
+  await page.unroute("**/*", deaf);
+  await view.getByRole("button", { name: "Try again" }).click();
   await view.getByText("Nothing is lent").waitFor();
   await page.evaluate(() => window.ark.showConversation());
   await link("Lending").click();

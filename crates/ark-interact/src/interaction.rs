@@ -567,7 +567,7 @@ fn transcript_page(
                     }
                     _ => None,
                 });
-            turn.resume = t.incomplete() && Some(t.index) == last;
+            turn.resume = (t.incomplete() || t.cancelled()) && Some(t.index) == last;
             // Each post goes after the turn that was last when it came.
             turn.posts = posts
                 .iter()

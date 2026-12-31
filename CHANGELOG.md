@@ -59,6 +59,7 @@
 - `ark.chatView`: `working.waits` says a run waits, in its live line; `was` gives a turn the key it had before.
 - A scheduled task with a helper of its own no longer reads "its agent was deleted", and can be run now.
 - After ARK is closed or crashes, the next run is told which of its commands stopped with it, and the chat says it was interrupted without opening its steps.
+- A chat you stopped has a Continue button by "Stopped.": one press goes on with the work.
 
 ## [0.89.1] - 2026-12-30
 

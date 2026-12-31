@@ -49,11 +49,11 @@ function folder(results) {
   return { now, fail, restore };
 }
 
-async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The total counts quantities now.", width = 1280, theme = "light" } = {}) {
+async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The total counts quantities now.", width = 1280, theme = "light", ended = {} } = {}) {
   const project = { id: "a", name: "Shop", workspace: "/shop" };
   const location = { runtime: "fixture", project: "a", session: "chat-a" };
   const summary = { name: "Shop", tagline: "", model: "mock", grants: [], project, session: { id: "chat-a", title: "Totals", project: "a", turns: 1 }, location, execution_mode: "auto", execution_mode_revision: 0 };
-  const turns = [{ index: 0, input: "Count quantities in the total and add a test.", answer, activity: rows(results) }];
+  const turns = [{ index: 0, input: "Count quantities in the total and add a test.", answer, activity: rows(results), ...ended }];
   const errors = [], calls = [];
   const disk = folder(results);
   const rpc = async (method, params) => {

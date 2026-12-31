@@ -421,6 +421,11 @@ async fn denial_cancel_and_late_steering() {
         "the front-end sends it next"
     );
     assert!(!host.is_running());
+    // A stopped turn offers to continue, live and after.
+    assert_eq!(done["resume"], true, "{done}");
+    let turns = host.call("transcript", json!({})).await.unwrap();
+    assert!(turns[0]["resume"].is_null(), "only the last turn: {turns}");
+    assert_eq!(turns[1]["resume"], true, "{turns}");
 }
 
 /// One send for every client (ADR 0143): a message sent while a turn runs waits in the chat's

@@ -67,6 +67,7 @@ pub use groups::GroupChange;
 mod ownership;
 mod pictures;
 mod resolution;
+pub(crate) use threads::own_thread;
 mod results;
 pub use resolution::{WorkFailure, WorkRunRef};
 mod threads;
@@ -901,6 +902,13 @@ impl Orchestrator {
     pub fn task(&self, id: &str) -> Option<TaskRecord> {
         let st = self.inner.state.lock().unwrap();
         st.tasks.get(id).map(|t| t.record.clone())
+    }
+
+    /// Why task `id` has not started, in the person's words; `None` when the words of its
+    /// state stand.
+    pub fn waits(&self, id: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap();
+        crate::graph::waits_of(&st, &st.tasks.get(id)?.record)
     }
 
     /// Open tasks waiting for the person to answer their question, longest waiting first. Each

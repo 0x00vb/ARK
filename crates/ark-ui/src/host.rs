@@ -554,7 +554,17 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
         .flat_map(|work| work.tasks.iter())
         .filter_map(|id| o.task(id).map(|task| (id.clone(), task)))
         .collect();
-    board_json(o.boards(), items, tasks, o.colleagues())
+    let mut shown = board_json(o.boards(), items, tasks, o.colleagues());
+    if let Some(tasks) = shown["tasks"].as_object_mut() {
+        for (id, task) in tasks {
+            if let Some(words) = o.waits(id) {
+                task["view"]["word"] = json!(words);
+                task["view"]["tone"] = json!(ark_interact::report::Tone::Muted);
+                task["waits"] = json!(words);
+            }
+        }
+    }
+    shown
 }
 
 /// A board item as it is kept, and its `status`.
@@ -4773,7 +4783,7 @@ impl Host {
                         }
                     }
                 }
-                let page = ark_interact::work::project(page, &self.labels, &questions);
+                let page = self.work_page(&o, page, &questions);
                 if kind == O::WorkGet {
                     let mut item = page
                         .items

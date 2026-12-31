@@ -49,6 +49,9 @@ pub fn doing(g: &Graph, agent: &ark_orchestrate::AgentNode, labels: &Labels) -> 
     if agent.state == AgentState::Suspended {
         return Some("Paused".into());
     }
+    if let Some(words) = &task.waits {
+        return Some(words.clone());
+    }
     if let Some(on) = task.waiting_on.as_deref().filter(|_| {
         matches!(
             task.state,

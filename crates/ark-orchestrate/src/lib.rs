@@ -56,6 +56,7 @@ pub mod schedule;
 mod section_tools;
 mod spec;
 mod tools;
+mod waits;
 
 pub use board::{
     names_the_person, BoardChange, Due, StepKind, WorkChange, WorkItem, WorkState, WorkStep,

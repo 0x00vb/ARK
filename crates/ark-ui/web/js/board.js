@@ -858,7 +858,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     meta.append(due);
     if (busy) {
       const [tid, t] = busy;
-      meta.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued"),
+      meta.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.waits || (t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued")),
         h("button.btn.ghost.small", { type: "button", onclick: () => ark.call("cancel_task", { task: tid }).catch((e) => ark.toast(e.message)) }, "Stop"));
     }
 

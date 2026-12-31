@@ -53,7 +53,7 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
                 format!("{words}, {} min", min.max(0))
             });
             active.push(
-                json!({ "id": task.id, "title": task.objective, "step": step.as_deref().unwrap_or(task_display(task)),
+                json!({ "id": task.id, "title": task.objective, "step": step.or_else(|| host.waits_of(task)).as_deref().unwrap_or(task_display(task)),
                 "teammate": entry.agent.name, "computer": "This computer", "elapsedSeconds": 0,
                 "phase": "working", "chatId": entry.id() }),
             );

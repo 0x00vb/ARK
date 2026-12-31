@@ -224,6 +224,26 @@ impl Host {
             .collect())
     }
 
+    /// The Work page as the person reads it: a task that only waits to start says why.
+    pub(crate) fn work_page(
+        &self,
+        o: &ark_interact::ark_orchestrate::Orchestrator,
+        page: ark_interact::ark_orchestrate::WorkPage,
+        questions: &[ark_interact::work::ConversationQuestion],
+    ) -> ark_interact::work::Page {
+        let mut page = ark_interact::work::project(page, &self.labels, questions);
+        page.say_waits(|id| o.waits(id));
+        page
+    }
+
+    /// [`ark_interact::ark_orchestrate::Orchestrator::waits`] for a task of any project here.
+    pub(crate) fn waits_of(&self, task: &TaskRecord) -> Option<String> {
+        self.siblings
+            .project_orchestrator(&ProjectId(task.project.clone()))
+            .ok()?
+            .waits(&task.id)
+    }
+
     pub(crate) fn client_agent_tasks(
         &self,
         entry: &ClientAgent,

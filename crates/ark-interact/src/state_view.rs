@@ -61,7 +61,7 @@ impl StateWords {
 
 pub fn task(state: TaskState) -> StateWords {
     match state {
-        TaskState::Pending | TaskState::Queued => view("Waiting to start", Tone::Warning),
+        TaskState::Pending | TaskState::Queued => view("Waiting to start", Tone::Muted),
         TaskState::Running => view("Working", Tone::Accent).works(),
         TaskState::Waiting => view("Waiting", Tone::Warning),
         TaskState::Suspended => view("Paused", Tone::Warning).held(),
@@ -115,7 +115,7 @@ pub fn schedule_run(state: ScheduleState, early: bool) -> StateWords {
 
 pub fn general(state: GeneralWorkState) -> StateWords {
     match state {
-        GeneralWorkState::Pending => view("Waiting to start", Tone::Warning),
+        GeneralWorkState::Pending => view("Waiting to start", Tone::Muted),
         GeneralWorkState::Starting => view("Starting", Tone::Accent).works(),
         GeneralWorkState::Running => view("Working", Tone::Accent).works(),
         GeneralWorkState::Completed => view("Completed", Tone::Success).ends(),
@@ -210,7 +210,7 @@ mod tests {
         (
             TaskState::Pending,
             "Waiting to start",
-            Tone::Warning,
+            Tone::Muted,
             false,
             true,
             "planned",
@@ -218,7 +218,7 @@ mod tests {
         (
             TaskState::Queued,
             "Waiting to start",
-            Tone::Warning,
+            Tone::Muted,
             false,
             true,
             "planned",

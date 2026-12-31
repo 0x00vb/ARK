@@ -326,7 +326,7 @@ fn parts_of(
 
 /// The conversation of its own `task` runs in, when that is not the agent's default one
 /// (`session`). Work tasks always run on the default lane.
-pub(super) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
+pub(crate) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
     if task.conversation.is_some() || task.run.is_some() || task.submission.is_some() {
         return None;
     }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_orchestrate::TaskNode` has a new field, `waits`.
+
 ### Added
 
 - A question an agent leaves you as a ticket reads "Needs you", not "To do", and is listed in Now with its first line and the face of who asked. "Open chat" opens that agent's chat.
@@ -23,6 +27,7 @@
 - A command's row says what it is for (`process.start` takes an optional `purpose`).
 - A long message to an agent shows its first 8 lines and a round arrow that opens it.
 - On the first screen, the third example asks for work that repeats every week.
+- A task that has not started says why, in grey: "Next, after …", "After <agent>: …" or "Starts when a place is free", instead of "Waiting to start" in amber.
 
 ### Fixed
 

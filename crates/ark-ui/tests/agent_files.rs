@@ -37,13 +37,33 @@ impl Adapter for Notes {
 }
 
 fn model() -> Arc<MockProvider> {
-    Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+    let written = std::sync::Mutex::new(std::collections::HashSet::new());
+    Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
         let called = req.messages.iter().any(|m| m.tool_call_id.is_some());
         let jot = req
             .messages
             .iter()
             .any(|m| m.content.contains("jot it down"));
-        if jot && !called {
+        // "make main.txt say <word>": each word is written once, then the answer.
+        let asked = |word: &str| {
+            let want = format!("make main.txt say {word}");
+            req.messages.iter().any(|m| m.content.contains(&want))
+        };
+        let write = ["three", "two"]
+            .into_iter()
+            .find(|word| asked(word))
+            .filter(|word| written.lock().unwrap().insert(*word));
+        if let Some(word) = write {
+            Completion {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: format!("w-{word}"),
+                    name: "files.write".into(),
+                    arguments: json!({ "path": "main.txt", "text": format!("{word}\n") }),
+                }],
+                usage: Usage::default(),
+            }
+        } else if jot && !called {
             Completion {
                 content: String::new(),
                 tool_calls: vec![ToolCall {
@@ -68,7 +88,13 @@ async fn open(dir: &Path) -> Arc<Host> {
     let ark = Ark::builder()
         .store_root(dir)
         .tool(Arc::new(Notes))
-        .profile(AgentProfile::builder().core_actions(["notes.jot"]).build())
+        .files(true)
+        .allow_mutate(true)
+        .profile(
+            AgentProfile::builder()
+                .core_actions(["notes.jot", "files.write"])
+                .build(),
+        )
         .provider(provider)
         .planner(false)
         .critic(false)
@@ -101,9 +127,13 @@ async fn project_call(host: &Arc<Host>, operation: &str, input: Value) -> anyhow
 /// A new agent with its own folder (when `folder`), and a new chat of it. The chat's file
 /// location is the window's, naming that chat.
 async fn agent_chat(host: &Arc<Host>, name: &str, folder: Option<&Path>) -> Value {
-    project_call(host, "spawn_agent", json!({ "spec": { "name": name } }))
-        .await
-        .unwrap();
+    project_call(
+        host,
+        "spawn_agent",
+        json!({ "spec": { "name": name, "allow_mutate": true } }),
+    )
+    .await
+    .unwrap();
     if let Some(folder) = folder {
         let project = window(host).await["project"].clone();
         host.call(
@@ -391,8 +421,138 @@ async fn a_file_that_is_not_in_the_agents_folder_says_so() {
     }
 }
 
+async fn artifact_op(
+    host: &Arc<Host>,
+    location: &Value,
+    operation: &str,
+    id: &str,
+) -> anyhow::Result<Value> {
+    host.call(
+        "resource",
+        json!({
+            "ref": { "location": location, "kind": "artifact", "id": id },
+            "operation": { "kind": operation, "input": { "id": id } },
+        }),
+    )
+    .await
+}
+
+/// One turn of `scout` in `chat` that writes `word` into main.txt. Returns the version kept of
+/// the file as it was before, as the chat's page reads it from the turn.
+async fn turn_writing(host: &Arc<Host>, chat: &Value, word: &str) -> String {
+    let sent = project_call(
+        host,
+        "submit_task",
+        json!({ "agent": "scout", "task": {
+            "objective": format!("make main.txt say {word}"), "thread": chat["session"] } }),
+    )
+    .await
+    .unwrap();
+    let mut before = None;
+    until("the turn's write", async || {
+        let task = project_call(host, "task", json!({ "task": sent["task"] }))
+            .await
+            .unwrap();
+        before = task["feed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|row| row["activity"]["before"].as_array().into_iter().flatten())
+            .find(|kept| kept["path"] == "main.txt")
+            .and_then(|kept| kept["artifact"].as_str().map(str::to_string));
+        task["task"]["state"] == "done" && before.is_some()
+    })
+    .await;
+    before.unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn only_file_resources_may_name_an_agent_chat() {
+async fn the_changes_of_an_agent_chat_are_read_and_put_back_also_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = folder(dir.path(), "own");
+    let store = dir.path().join("store");
+    let host = open(&store).await;
+    std::fs::write(own.join("main.txt"), "one\n").unwrap();
+    let chat = agent_chat(&host, "scout", Some(&own)).await;
+    let before = turn_writing(&host, &chat, "two").await;
+    let file = |name: &str| std::fs::read_to_string(own.join(name)).unwrap();
+    assert_eq!(file("main.txt"), "two\n");
+
+    let read = artifact_op(&host, &chat, "artifact", &before)
+        .await
+        .unwrap();
+    assert_eq!(read["text"], "one\n", "{read}");
+
+    // A second turn in the same chat, as a comment on a line asks for.
+    let second = turn_writing(&host, &chat, "three").await;
+    let read = artifact_op(&host, &chat, "artifact", &second)
+        .await
+        .unwrap();
+    assert_eq!(read["text"], "two\n", "{read}");
+
+    let again = open(&store).await;
+    let read = artifact_op(&again, &chat, "artifact", &second)
+        .await
+        .unwrap();
+    assert_eq!(read["text"], "two\n", "after a restart: {read}");
+    let restore = |input: Value| file_op(&again, &chat, "file_restore", "", input);
+    let kept = artifact_op(&again, &chat, "artifacts", "").await;
+    assert!(
+        kept.unwrap_err().to_string().contains("does not match"),
+        "one version by id, never the list"
+    );
+    let done = restore(json!({ "artifact": second, "force": true }))
+        .await
+        .unwrap();
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(file("main.txt"), "two\n");
+    let undo = done["undo"].clone();
+    let done = restore(json!({ "artifact": undo, "expect": second }))
+        .await
+        .unwrap();
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(file("main.txt"), "three\n", "undone");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_chat_reads_no_kept_version_of_a_project_it_is_not_part_of() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = folder(dir.path(), "own");
+    let host = open(&dir.path().join("store")).await;
+    std::fs::write(own.join("main.txt"), "one\n").unwrap();
+    let first = window(&host).await;
+    let chat = agent_chat(&host, "scout", Some(&own)).await;
+    let before = turn_writing(&host, &chat, "two").await;
+
+    host.call("add_project", json!({ "name": "Second" }))
+        .await
+        .unwrap();
+    let second = window(&host).await;
+    // From the other project: its own chat finds no such version, and this agent's chat is
+    // refused under its location.
+    let e = artifact_op(&host, &second, "artifact", &before)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(!e.contains("one"), "{e}");
+    let crossed = at(&second, chat["session"].as_str().unwrap());
+    let e = artifact_op(&host, &crossed, "artifact", &before)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("does not match"), "{e}");
+    // A chat of this project keeps reading nothing of the other one through the agent.
+    let other = agent_chat(&host, "other", Some(&folder(dir.path(), "foreign"))).await;
+    let crossed = at(&first, other["session"].as_str().unwrap());
+    let e = artifact_op(&host, &crossed, "artifact", &before)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("does not match"), "{e}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_files_and_their_kept_versions_may_name_an_agent_chat() {
     let dir = tempfile::tempdir().unwrap();
     let host = open(&dir.path().join("store")).await;
     let chat = agent_chat(&host, "scout", Some(&folder(dir.path(), "own"))).await;

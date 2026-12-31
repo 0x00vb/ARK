@@ -3492,7 +3492,7 @@ impl Host {
         };
         anyhow::ensure!(
             project == r.location.project
-                || (r.kind == ResourceKind::File && self.agent_chat_scope(r)?.is_some()),
+                || (r.of_agent_chat() && self.agent_chat_scope(r)?.is_some()),
             "the resource's project does not match its chat"
         );
         self.engine

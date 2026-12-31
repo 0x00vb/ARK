@@ -20,6 +20,7 @@
 ### Fixed
 
 - While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
+- The changes of an agent's chat open when the agent works in its own folder: the diff, a comment on a line and Restore work, not "Could not read the changes".
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
 - Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.

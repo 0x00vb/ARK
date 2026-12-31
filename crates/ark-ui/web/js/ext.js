@@ -106,7 +106,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      (`{ runtime, project, session }`, same runtime and project as the window).
 //                      Optional `fileLocation()` returns where the chat's files are: an agent's chat
 //                      names its own session, and its files are in the agent's folder (ADR 0124). The
-//                      view opens files, reads their thumbnails and lists folders there; every other
+//                      view opens files, reads their thumbnails and changes and lists folders there; every other
 //                      call keeps the window's location. Ask `ark.at(location).agentChatFiles()`
 //                      before naming the session: a runtime without that flag refuses it.
 //                      Optional `exchanges` (ADR 0119): `{ project, agent, session?, name?, look? }`, or

@@ -120,7 +120,7 @@ pub(crate) async fn notes(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
 /// The list's row of a note: without its page.
 pub(crate) fn note_row(mut note: Value) -> Value {
     if let Some(fields) = note.as_object_mut() {
-        for page in ["body", "tasks", "decisions"] {
+        for page in ["body", "note", "tasks", "decisions"] {
             fields.remove(page);
         }
     }
@@ -160,13 +160,22 @@ fn notes_of(boards: &[ClientBoard]) -> Vec<Value> {
                 }
             }
             let done = tasks.iter().filter(|t| t["status"] == "done").count();
-            notes.push(json!({
+            let mut note = json!({
                 "id": board["id"], "projectId": part.project, "project": part.project_name,
                 "title": title, "folder": board["folder"].as_str().unwrap_or_default(),
                 "done": done, "total": tasks.len(), "createdMs": board["created_ms"],
                 "body": board["body"].as_str().unwrap_or_default(),
                 "tasks": tasks, "decisions": decisions,
-            }));
+            });
+            // A linked computer's page is not held to this one's limit on writing.
+            if note["body"]
+                .as_str()
+                .is_some_and(|body| body.len() as u64 > VERSION_BYTES)
+            {
+                note["body"] = json!("");
+                note["note"] = json!("Too large to show here.");
+            }
+            notes.push(note);
         }
     }
     notes.sort_by_key(|note| std::cmp::Reverse(note["createdMs"].as_u64()));
@@ -1157,6 +1166,27 @@ mod tests {
             let (path, new) = (case[0].as_str().unwrap(), case[1].as_bool().unwrap());
             assert_eq!(deliverable(path, new), case[2] == true, "{path} new={new}");
         }
+    }
+
+    #[test]
+    fn a_page_too_long_to_send_says_so_and_has_no_text() {
+        let board = |id: &str, long: u64| json!({ "id": id, "goal": "Launch", "created_ms": 1, "body": "x".repeat(long as usize) });
+        let part = ClientBoard {
+            project: "p-1".into(),
+            project_name: "Website".into(),
+            place: String::new(),
+            view: json!({ "boards": [board("b-1", VERSION_BYTES), board("b-2", VERSION_BYTES + 1)] }),
+        };
+        let notes = notes_of(&[part]);
+        assert_eq!(
+            notes[0]["body"].as_str().unwrap().len() as u64,
+            VERSION_BYTES
+        );
+        assert!(notes[0].get("note").is_none());
+        assert_eq!(notes[1]["body"], "");
+        assert_eq!(notes[1]["note"], "Too large to show here.");
+        let typed: ark_protocol::NoteDetail = serde_json::from_value(notes[1].clone()).unwrap();
+        assert_eq!(json!(typed), notes[1]);
     }
 
     #[test]

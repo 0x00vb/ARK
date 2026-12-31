@@ -19,12 +19,13 @@
 - `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
 - A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
 - A paired phone can list notes and read one, with its tasks and what you decided (`GET /client/v1/notes`, protocol 1.18). A note named like a file that holds keys is not sent.
-- A paired phone can read what each turn of a chat changed, file by file, before and after (`GET /client/v1/chats/{id}/changes`, protocol 1.18). Files that hold keys are not sent.
+- A paired phone can read what each turn of a chat changed, file by file, before and after (`GET /client/v1/chats/{id}/changes`, protocol 1.18). Files that hold keys are not sent. Of a linked computer's chats, only the changes of one it made for this computer are read; the others are not read yet.
 - A paired phone can add a task to a project, with a day or a time (`task.create`, protocol 1.18).
 - A paired phone can change or clear the day and time of a task (`task.change` with `due`, protocol 1.18).
 
 ### Changed
 
+- Copies of a project now also leave out an untracked `credentials.json`, `.git-credentials` or `.aws/credentials`, as they do other files that hold keys.
 - A program that asks how a team stands (`team_status`) gets its unfinished tasks, the last 10 finished and a count of the older ones, not every task it ever sent. `get_result` still reads any one by its id.
 - For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).

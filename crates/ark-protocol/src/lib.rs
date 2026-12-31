@@ -577,6 +577,9 @@ wire!(
         created_ms: u64,
         /// Markdown.
         body: String,
+        /// Why `body` is empty when the page has text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
         tasks: Vec<TaskRow>,
         decisions: Vec<NoteDecision>,
     }

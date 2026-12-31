@@ -1055,6 +1055,7 @@ public struct NoteDetail: Codable, Equatable, Sendable {
     public let done: Int
     public let folder: String
     public let id: String
+    public let note: String?
     public let project: String
     public let projectId: String
     public let tasks: [TaskRow]
@@ -1068,6 +1069,7 @@ public struct NoteDetail: Codable, Equatable, Sendable {
         done: Int,
         folder: String,
         id: String,
+        note: String? = nil,
         project: String,
         projectId: String,
         tasks: [TaskRow],
@@ -1080,6 +1082,7 @@ public struct NoteDetail: Codable, Equatable, Sendable {
         self.done = done
         self.folder = folder
         self.id = id
+        self.note = note
         self.project = project
         self.projectId = projectId
         self.tasks = tasks

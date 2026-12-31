@@ -589,6 +589,13 @@ impl Links {
         let f = self.get(runtime)?;
         match tokio::time::timeout(CALL, f.client.client_read(path)).await {
             Ok(Ok(v)) => Ok(v),
+            // Its own "not here" keeps its code, for a caller that answers with it.
+            Ok(Err(e))
+                if e.downcast_ref::<ProtocolError>()
+                    .is_some_and(|said| !said.is_transport() && said.status == 404) =>
+            {
+                Err(e)
+            }
             Ok(Err(e)) => Err(anyhow::anyhow!(plain(&e, &f.link))),
             Err(_) => anyhow::bail!("{runtime} is not answering"),
         }

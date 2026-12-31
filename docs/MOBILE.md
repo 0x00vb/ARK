@@ -492,14 +492,15 @@ date is the client's. A board that cannot be read is left out. Like `done`, a hu
 Protocol 1.18 also adds `GET /client/v1/notes` and `GET /client/v1/notes/{id}` (capability
 `notes.read`): the pages of Notes, newest first, linked computers included; one note carries its
 Markdown, its tasks and what you decided on them. A note named like a file that holds keys
-(`.env`, `*.pem`, `*.key`) is not sent. The rule reads the name, not the text. A hub token is
+(`.env`, `*.pem`, `*.key`) is not sent. The rule reads the name, not the text. A page over 512 KB
+has an empty `body` and a `note` saying why. A hub token is
 refused.
 
 Protocol 1.18 also adds `GET /client/v1/chats/{id}/changes` (capability `changes.read`): the files
 each of the last 50 turns changed, with the text before and after, from the same records the
 window's changes view reads. Each turn's `messageId` is the id of the message in the chat that
 its changes belong under (a turn still running may have none there yet); `index` only orders the
-turns. A linked computer answers only for a chat it made for the runtime it joined. Files made to be opened and files whose name says they hold keys are
+turns. A linked computer answers only for a chat it made for the runtime it joined; for another it says `chat_missing` (404). Files made to be opened and files whose name says they hold keys are
 left out. A version over 512 KB, not text, or past 4 MB in one answer has a `note` and no text.
 
 Protocol 1.18 adds `chatId` to a question of Home: the chat it waits in, read with

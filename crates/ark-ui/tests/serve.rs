@@ -5676,6 +5676,40 @@ async fn the_phone_adds_a_task_to_the_projects_list() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_phones_task_sent_again_without_its_receipt_is_added_once() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let title = json!({"title":"Call the bank"});
+    let body = runtime.phone.mutation("task.create", &project, title);
+    let made = runtime.phone.send(&body).await;
+    assert_eq!(made["status"], "completed", "{made}");
+
+    // The computer stopped after adding it and before writing the receipt.
+    let mut records = runtime.store.list_records("client_mutation", None).unwrap();
+    records.retain(|record| record["operation"] == "task.create");
+    let mut record = records.remove(0);
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    let device = record["device"].as_str().unwrap().to_string();
+    let id = format!(
+        "{device}:{}:{}",
+        sent["epoch"].as_str().unwrap(),
+        sent["counter"].as_str().unwrap()
+    );
+    record["receipt"]["status"] = json!("accepted");
+    runtime
+        .store
+        .put_record("client_mutation", &id, &device, &record)
+        .unwrap();
+
+    let again = runtime.phone.send(&body).await;
+    assert_eq!(again["status"], "completed", "{again}");
+    assert_eq!(again["resourceId"], made["resourceId"]);
+    let items = task_items(&runtime).await;
+    let added = items.iter().filter(|row| row["title"] == "Call the bank");
+    assert_eq!(added.count(), 1, "{items:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_phone_changes_a_tasks_day_and_time() {
     let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
     let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();

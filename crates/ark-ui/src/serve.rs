@@ -3500,13 +3500,13 @@ async fn client_changes<S: AsyncWrite + Unpin>(
         Some((placed, chat)) => match host.client_mirror_changes(&placed, &chat, id).await {
             Ok(body) => Some(body),
             Err(error) => {
-                return client_error(
-                    sock,
-                    "computer_unavailable",
-                    &error.to_string(),
-                    "503 Service Unavailable",
-                )
-                .await;
+                // The computer's own refusal is its answer; anything else is the way there.
+                let (code, status) =
+                    match error.downcast_ref::<ark_interact::remote::ProtocolError>() {
+                        Some(said) => (said.code.as_str(), "404 Not Found"),
+                        None => ("computer_unavailable", "503 Service Unavailable"),
+                    };
+                return client_error(sock, code, &error.to_string(), status).await;
             }
         },
         None => crate::client::changes(host, id).await?,

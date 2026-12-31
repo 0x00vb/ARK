@@ -126,6 +126,13 @@ async fn a_chat_makes_agents_whose_model_ark_chooses() {
         assert_eq!(agent.spec.model.as_deref(), Some("auto"), "{name}");
         assert_eq!(agent.spec.work, Some(work), "{name}");
         assert_eq!(agent.model, model, "{name}");
+        let node = o
+            .graph()
+            .agents
+            .into_iter()
+            .find(|a| a.name == name)
+            .unwrap();
+        assert!(node.auto && node.model == model, "{name}: both are read");
     }
 
     // The person writes to an agent they just set to "ARK chooses": the run is on the model

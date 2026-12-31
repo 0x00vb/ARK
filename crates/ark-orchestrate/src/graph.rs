@@ -54,6 +54,9 @@ pub struct AgentNode {
     #[serde(default)]
     pub running: Vec<String>,
     pub model: String,
+    /// "ARK chooses" (ADR 0187). `model` stays the chosen one, which an older app can show.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
     pub account: String,
     /// Its managed vendor session, when it runs on a subscription.
     pub session: Option<SessionSnapshot>,
@@ -219,6 +222,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 current_task: r.current_task.clone(),
                 running: r.running.clone(),
                 model: r.model.clone(),
+                auto: r.spec.model.as_deref() == Some(ark_model::pick::AUTO),
                 account: r.account.clone(),
                 session: sessions
                     .iter()

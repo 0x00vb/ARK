@@ -4015,6 +4015,97 @@ async function agentConversations(page, fromNewChat = false) {
 scenarios["agent-conversations-consumer"] = page => agentConversations(page);
 scenarios["named-agent-chat"] = page => agentConversations(page, true);
 
+// An agent's chat drawn as an app draws it (`ark.chatView` with `fileLocation`): the chat is in
+// the window's project, the work in the agent's own folder. Its changes open, a comment on a line
+// reaches the agent, and Restore and Undo change the file and nothing else.
+scenarios["agent-changes"] = async (page) => {
+  await page.locator("#app.ready").waitFor();
+  await page.evaluate(async (folder) => {
+    const ark = window.ark;
+    const location = ark.summary().location;
+    await ark.call("spawn_agent", { spec: { name: "scout", allow_mutate: true } });
+    await ark.call("agent_folder", { agent: "scout", project: location.project, path: folder });
+    const { conversation } = await ark.call("agent_conversation_start", { agent: "scout" });
+    const files = { ...location, session: conversation };
+    const tasks = [];
+    let view;
+    const draw = async () => {
+      const turns = [];
+      for (const id of tasks) {
+        const r = await ark.call("task", { task: id });
+        const done = r.task.state === "done";
+        turns.push({
+          key: `task:${id}`, input: r.task.objective, activity: r.feed.flatMap((row) => row.activity || []),
+          ...(done ? { answer: r.task.result } : { working: { label: "Working", since: Date.now() } }),
+        });
+        if (!done) setTimeout(draw, 200);
+      }
+      view.render(turns);
+    };
+    const send = async (text) => {
+      const { task } = await ark.call("submit_task", { agent: "scout", task: { objective: text, thread: conversation } });
+      tasks.push(task);
+      await draw();
+    };
+    ark.view({ id: "agent-chat", agentConversation: true, resourceScoped: true, title: "Scout", icon: "chat", render(el, params, scoped) {
+      view = scoped.chatView(el, {
+        chat: () => ({ id: "scout-chat", runtime: location.runtime, project: location.project }),
+        location: () => location,
+        fileLocation: () => files,
+        submit: (text, { context } = {}) => void send([text, context?.text].filter(Boolean).join("\n\n")).then(() => context?.sent()),
+        call: (key, id) => scoped.call("task_call", { task: key.replace(/^task:/, ""), call: id }),
+      });
+      return {
+        conversation: () => ({ surface: el.querySelector(".chat-view"), title: "Scout", location: { ...location, session: "" } }),
+        dispose: () => view.dispose(),
+      };
+    } });
+    ark.openView("agent-chat");
+    window.probe = { read: () => ark.at(files).call("file_read", { path: "main.txt" }).then((r) => r.text) };
+    await send("Make main.txt say two");
+  }, process.env.ARK_TEST_FOLDER);
+
+  const chat = page.locator(".chat-view");
+  const changes = page.locator(".turn-diff");
+  const lines = () => changes.locator(".git-ln .git-code").allInnerTexts();
+  const onDisk = (want) => page.waitForFunction(async (w) => (await window.probe.read()) === w, want);
+
+  await chat.locator(".turn-changes").first().click();
+  await changes.locator(".git-ln").first().waitFor();
+  assert.deepEqual(await lines(), ["one", "two"]);
+
+  await changes.locator("button.git-ln", { hasText: "two" }).click();
+  await changes.getByRole("textbox", { name: "Comment" }).fill("Say three instead.");
+  await page.keyboard.press("Enter");
+  await chat.getByText("1 comment").waitFor();
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `agent-changes-comment-${scheme}`);
+  }
+  await chat.locator(".composer textarea").fill("Fix it");
+  await page.keyboard.press("Enter");
+
+  await chat.locator(".turn").nth(1).locator(".turn-changes").click();
+  await changes.locator(".git-ln", { hasText: "three" }).waitFor();
+  assert.deepEqual(await lines(), ["two", "three"]);
+  await onDisk("three\n");
+
+  await changes.getByRole("button", { name: "Restore main.txt" }).click();
+  await onDisk("two\n");
+  const undo = changes.getByRole("button", { name: "Undo restore of main.txt" });
+  await undo.waitFor();
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `agent-changes-restored-${scheme}`);
+  }
+  await undo.click();
+  await onDisk("three\n");
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `agent-changes-${scheme}`);
+  }
+};
+
 // A section as a chart: what each mark says, its rows and the way back, by mouse and by keyboard.
 scenarios["section-chart"] = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);

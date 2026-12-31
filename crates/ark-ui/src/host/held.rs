@@ -70,14 +70,15 @@ impl Host {
         held::get(&self.engine, session)
     }
 
-    /// The held chat a resource goes through. A file opened from a chat of an agent on that
-    /// computer names the agent's chat there (ADR 0124), which this runtime does not hold: the
-    /// held chat of the same project there carries it, and the computer checks the agent chat.
+    /// The held chat a resource goes through. A file or a kept version opened from a chat of an
+    /// agent on that computer names the agent's chat there (ADR 0124), which this runtime does
+    /// not hold: the held chat of the same project there carries it, and the computer checks the
+    /// agent chat.
     fn held_resource_chat(&self, r: &crate::resource::ResourceRef) -> Option<HeldChat> {
         if let Some(chat) = self.held_chat(&r.location.session) {
             return Some(chat);
         }
-        if r.kind != crate::resource::ResourceKind::File {
+        if !r.of_agent_chat() {
             return None;
         }
         ark_interact::held::list(&self.engine, None)

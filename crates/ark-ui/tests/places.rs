@@ -5368,7 +5368,24 @@ async fn a_file_in_a_chat_of_an_agent_on_the_linked_computer_opens_from_its_fold
         .unwrap_or_else(|e| panic!("the file opens: {e}"));
     assert_eq!(read["text"], "from its folder\n", "{read}");
 
-    // Only a file goes through the project's held chat: a Terminal named by the agent chat does not.
+    // A kept version of its changes goes the same way: the computer is the one that looks.
+    let e = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "artifact", "id": "0" },
+                "operation": { "kind": "artifact", "input": { "id": "0" } },
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !e.contains("no linked chat") && !e.contains("does not match"),
+        "{e}"
+    );
+
+    // Only files and their kept versions go through the project's held chat: a Terminal named by the agent chat does not.
     let e = a
         .call(
             "resource",

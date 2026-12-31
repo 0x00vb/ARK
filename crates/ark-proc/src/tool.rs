@@ -17,6 +17,9 @@ pub const STOP: &str = "process.stop";
 /// How long a start waits for ready unless the agent asks for less or more, and the most.
 const WAIT: u64 = 30;
 const MAX_WAIT: u64 = 300;
+/// The most a `process.list` waits for one to end: as long as any other wait, so none is better
+/// at waiting for a command.
+const MAX_WAIT_END: u64 = 900;
 /// Output the agent gets of a command that has ended, and of one that still runs: with its
 /// start, only enough to show that it lives, and with `process.list {id}`.
 const RESULT: usize = 8_000;
@@ -108,7 +111,7 @@ impl ProcessTool {
         {
             let info = match input.get("wait").and_then(Json::as_u64) {
                 Some(secs) => {
-                    let wait = Duration::from_secs(secs.min(MAX_WAIT));
+                    let wait = Duration::from_secs(secs.min(MAX_WAIT_END));
                     self.0.wait_end(id, wait).await
                 }
                 None => self.0.get(id),
@@ -231,7 +234,7 @@ impl Adapter for ProcessTool {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "wait": { "type": "integer", "description": format!("with `id`: seconds to wait for it to end, at most {MAX_WAIT}") }
+                    "wait": { "type": "integer", "description": format!("with `id`: seconds to wait for it to end, at most {MAX_WAIT_END}") }
                 }
             })),
             ActionDescriptor::new(
@@ -373,6 +376,19 @@ mod wait_tests {
             "running"
         );
         assert!(at.elapsed() >= Duration::from_secs(1));
+        tool.0.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_the_end_may_last_15_minutes() {
+        let (_dir, tool, id) = run("sleep 60").await;
+        // Paused, the clock jumps to the next timer: the limit itself, with no real wait.
+        tokio::time::pause();
+        let at = tokio::time::Instant::now();
+        let out = tool.list(&json!({ "id": id, "wait": 3600 })).await;
+        assert_eq!(out.unwrap().output["state"], "running");
+        assert_eq!(at.elapsed().as_secs(), MAX_WAIT_END);
+        tokio::time::resume();
         tool.0.stop_all().await;
     }
 

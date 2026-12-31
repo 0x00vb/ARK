@@ -249,6 +249,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_one_off_command_is_numbered_one_and_two() {
+        let (approver, mut rx) = ChannelApprover::channel();
+        let approver = Arc::new(approver);
+        let mut req = request();
+        req.action = "process.start".into();
+        req.class = "process.start:git status; df -h@".into();
+        req.input = serde_json::json!({ "command": "git status; df -h" });
+        let task = tokio::spawn(async move { approver.decide(&req).await });
+        let mut m = Menu::new(Question::local(
+            rx.recv().await.unwrap(),
+            "git status; df -h".into(),
+        ));
+        let text = m.render(&Theme::default().with_color(false)).join("\n");
+        assert!(
+            text.contains("1. Allow") && text.contains("2. Not now"),
+            "{text}"
+        );
+        assert!(!text.contains("3.") && !text.contains("Always"), "{text}");
+        for key in ['a', '3'] {
+            let press = KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE);
+            assert_eq!(m.key(press), MenuKey::Ignore, "{key}");
+        }
+        let second = KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE);
+        assert_eq!(m.key(second), MenuKey::Decide(ApprovalDecision::Deny));
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn render_shows_call_and_choices() {
         let (m, _task) = menu().await;
         let theme = Theme::default().with_color(false);

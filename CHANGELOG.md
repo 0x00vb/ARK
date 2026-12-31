@@ -16,6 +16,7 @@
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
 - The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
+- A question about a command written for one time (several lines or commands, a heredoc, an inline script) no longer offers "Always allow": the saved rule would never match again. Rules already saved stay.
 - Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
 - An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. While a turn runs, the steps fold under the message that started them.
 - A command's row says what it is for (`process.start` takes an optional `purpose`).

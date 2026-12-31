@@ -3989,6 +3989,25 @@ async fn an_answer_in_the_last_moment_stands() {
     assert!(o.task(&id).unwrap().missed.is_empty());
 }
 
+/// `/task answer <task> always` and an old client, for a command written for one time.
+#[tokio::test]
+async fn always_for_a_one_off_command_is_refused_and_the_task_still_asks() {
+    let (_dir, o, id) = moves_fixture().await;
+    let mut request = open_question().request;
+    request.action = "process.start".into();
+    request.input = serde_json::json!({ "command": "git status; df -h" });
+    o.inner.move_task(&id, TaskEvent::Start, |_| {}).unwrap();
+    let (_, mut answer) = o.inner.ask(&id, "first", &request).await;
+    let refused = o.answer(&id, ApprovalDecision::AllowAlways).unwrap_err();
+    assert!(
+        refused.to_string().contains("cannot be always allowed"),
+        "{refused}"
+    );
+    assert!(answer.try_recv().is_err());
+    o.answer(&id, ApprovalDecision::AllowOnce).unwrap();
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::AllowOnce);
+}
+
 #[tokio::test]
 async fn a_question_for_work_from_another_computer_closes_too() {
     let (_dir, o, id) = moves_fixture().await;

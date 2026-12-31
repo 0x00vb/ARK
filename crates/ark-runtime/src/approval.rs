@@ -64,6 +64,28 @@ pub struct ApprovalRequest {
     pub items: Vec<ark_core::ApprovalItem>,
 }
 
+/// What a client is told when it answers "always" where that was never offered.
+const NO_LASTING_YES: &str = "This command is written for this one time, so it cannot be always allowed. Answer allow or no.";
+
+impl ApprovalRequest {
+    /// Whether this asks for a command written for one time, which no saved rule would match
+    /// again: a lasting yes is neither offered nor accepted.
+    pub fn is_one_off(&self) -> bool {
+        self.action == "process.start"
+            && self.input["command"]
+                .as_str()
+                .is_some_and(crate::one_off::is_one_off_command)
+    }
+
+    /// Refuses an answer this question does not take. The question stays open.
+    pub fn check_answer(&self, decision: ApprovalDecision) -> Result<(), &'static str> {
+        if decision == ApprovalDecision::AllowAlways && self.is_one_off() {
+            return Err(NO_LASTING_YES);
+        }
+        Ok(())
+    }
+}
+
 type Hear = Box<dyn Fn(Option<&str>) + Send + Sync>;
 
 tokio::task_local! {

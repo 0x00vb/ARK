@@ -1015,6 +1015,9 @@ impl Orchestrator {
             if !q.open() {
                 return Err(OrchError::AlreadyAnswered);
             }
+            q.request
+                .check_answer(decision)
+                .map_err(|why| OrchError::NotAllowed(why.into()))?;
             // A window answers its card instead, and its yes starts the work (`answer_card`).
             if let Yes::Here(line) = &q.yes {
                 if decision.allows() {

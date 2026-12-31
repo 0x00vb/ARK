@@ -953,6 +953,28 @@ impl Engine {
         Ok(art)
     }
 
+    /// Keep `bytes` as the version before of the project file `rel` (ADR 0034). `runnable`:
+    /// whether that file could be run, where known.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_version(
+        &self,
+        project: &ProjectId,
+        rel: &str,
+        name: &str,
+        kind: ArtifactKind,
+        bytes: &[u8],
+        provenance: Provenance,
+        runnable: Option<bool>,
+    ) -> Result<ArtifactId, AgentError> {
+        let mut a = self.keep_bytes(project, name, kind, bytes, provenance)?;
+        a.meta = serde_json::json!({ "path": rel, "before": true });
+        if let Some(runnable) = runnable {
+            a.meta["executable"] = runnable.into();
+        }
+        self.store.put_artifact(project, &a)?;
+        Ok(a.id)
+    }
+
     /// Keep file `rel` of the project folder, as it is now, as a version before (ADR 0034): an
     /// artifact with meta `{path, before: true}` that [`Engine::restore_file`] puts back. For a
     /// change about to be made outside a call, such as a project copy brought back (ADR 0052).
@@ -970,24 +992,19 @@ impl Engine {
         };
         let name = rel.rsplit('/').next().unwrap_or(rel);
         let kind = self.detect_kind(name, &now);
-        let mut a = self.keep_bytes(
-            project,
-            name,
-            kind,
-            &now,
-            Provenance::Ingested {
-                path: rel.to_string(),
-            },
-        )?;
-        a.meta = serde_json::json!({ "path": rel, "before": true });
-        self.store.put_artifact(project, &a)?;
-        Ok(Some(a.id))
+        let runnable = ark_os::fs::runnable(&std::fs::metadata(&file)?);
+        let provenance = Provenance::Ingested {
+            path: rel.to_string(),
+        };
+        self.keep_version(project, rel, name, kind, &now, provenance, runnable)
+            .map(Some)
     }
 
     /// Put a file of the project folder back as artifact `id` holds it: a version kept before a
     /// call changed or removed the file (ADR 0034). Only when the file is still as `expect` says,
     /// else [`Restored::Changed`] and nothing is written. The file as it is now is kept first,
     /// the same way, so `undo` puts it back in turn. `undo` is `None` when there was no file.
+    /// A file that is gone comes back for its owner alone, runnable if it was.
     pub fn restore_file(
         &self,
         project: &ProjectId,
@@ -1016,7 +1033,11 @@ impl Engine {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        ark_os::fs::write_atomic(&file, &bytes)?;
+        match art.meta["executable"].as_bool() {
+            Some(run) => ark_os::fs::write_back(&file, &bytes, run)?,
+            // A version an older ARK kept does not say.
+            None => ark_os::fs::write_atomic(&file, &bytes)?,
+        }
         let record = serde_json::json!({ "to": art.id, "undo": undo });
         let key = format!("{}:{rel}", project.as_str());
         self.store
@@ -1418,21 +1439,26 @@ impl Engine {
                 prod.kind
             };
             // A file's version before the call is kept, not indexed: it is not what
-            // the file says now.
-            let mut art = if prod.before {
-                self.keep_bytes(project, &prod.name, kind, &prod.bytes, provenance)?
-            } else {
-                self.ingest_bytes(project, &prod.name, kind, &prod.bytes, provenance)?
-            };
+            // the file says now. It names the file, so a front-end can put it back
+            // (ADR 0034).
+            if let (true, Some(path)) = (prod.before, &prod.path) {
+                let id = self.keep_version(
+                    project,
+                    path,
+                    &prod.name,
+                    kind,
+                    &prod.bytes,
+                    provenance,
+                    prod.runnable,
+                )?;
+                inv.produced.push(id);
+                continue;
+            }
+            let mut art = self.ingest_bytes(project, &prod.name, kind, &prod.bytes, provenance)?;
             // A snapshot of a project file names the file, so a front-end opens the
-            // file itself, as it is now. The file's version before the call names it
-            // too, so a front-end can put it back (ADR 0034).
+            // file itself, as it is now.
             if let Some(path) = prod.path {
-                art.meta = if prod.before {
-                    serde_json::json!({ "path": path, "before": true })
-                } else {
-                    serde_json::json!({ "path": path })
-                };
+                art.meta = serde_json::json!({ "path": path });
                 self.store.put_artifact(project, &art)?;
             }
             inv.produced.push(art.id);

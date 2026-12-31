@@ -5,6 +5,7 @@
 ### Breaking
 
 - `ark_orchestrate::TaskNode` has a new field, `waits`.
+- `ark_tools::ProducedArtifact` has a new field, `runnable`.
 
 ### Added
 
@@ -71,6 +72,7 @@
 - A phone that asks for a chat this computer does not have is told the chat is no longer available, instead of losing the connection.
 - Closing what you opened from the Tasks calendar puts you back on its event, also when the calendar was read again meanwhile.
 - Work stopped by a provider's usage limit no longer fails: it says "Waiting for Claude, until 03:20" on Now, the ticket, the chat and the phone, and goes on by itself in the same chat at the reset, also after a restart. Stop, or another model, ends the wait at once.
+- Restoring a deleted script brings it back runnable (Mac and Linux). A restored deleted file is readable by you alone; versions kept by an older ARK restore as before.
 
 ## [0.89.1] - 2026-12-30
 

@@ -330,6 +330,30 @@ pub fn replace(tmp: &Path, dest: &Path) -> io::Result<()> {
 /// file it points to is written. A link to nothing is refused, since no one has checked where
 /// it leads. The temporary file is removed when the write fails.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_through(path, bytes, None)
+}
+
+/// [`write_atomic`] for putting back a file that may be gone: one that is not there is made
+/// for its owner alone, who can run it when `run`. Windows ignores `run`.
+pub fn write_back(path: &Path, bytes: &[u8], run: bool) -> io::Result<()> {
+    write_through(path, bytes, Some(run))
+}
+
+/// Whether anyone can run the file; `None` where the system has no such permission.
+pub fn runnable(file: &std::fs::Metadata) -> Option<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Some(file.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+        None
+    }
+}
+
+fn write_through(path: &Path, bytes: &[u8], back: Option<bool>) -> io::Result<()> {
     use std::io::Write;
     let target;
     let path = if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
@@ -340,7 +364,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         path
     };
     let before = std::fs::metadata(path).ok().filter(|m| m.is_file());
-    let (tmp, mut file) = create_beside(path, before.is_some())?;
+    let (tmp, mut file) = create_beside(path, before.is_some() || back.is_some())?;
     let written = (|| {
         file.write_all(bytes)?;
         // Windows has only "read only", which would stop the swap: a new file there takes
@@ -348,6 +372,9 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         #[cfg(unix)]
         if let Some(before) = &before {
             file.set_permissions(before.permissions())?;
+        } else if back == Some(true) {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
         }
         drop(file);
         replace(&tmp, path)

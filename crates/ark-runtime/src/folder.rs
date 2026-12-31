@@ -120,6 +120,9 @@ pub struct Before {
     files: Vec<(String, Seen)>,
     copies: PathBuf,
     copied: HashSet<String>,
+    /// Which of `copied` could be run. `None`: not known (Windows, an older listing).
+    #[serde(default)]
+    runnable: Option<HashSet<String>>,
 }
 
 /// What the work changed, against [`Before`].
@@ -151,11 +154,13 @@ impl Before {
                 files: files(root),
                 copies: copies.to_path_buf(),
                 copied: HashSet::new(),
+                runnable: None,
             };
         }
         let _ = std::fs::remove_dir_all(copies);
         let files = files(root);
         let mut copied = HashSet::new();
+        let mut runnable = cfg!(unix).then(HashSet::new);
         let mut total = 0u64;
         for (rel, f) in &files {
             if f.len > BEFORE_FILE || total + f.len > BEFORE_TOTAL {
@@ -167,10 +172,15 @@ impl Before {
                 .map_or(Ok(()), std::fs::create_dir_all)
                 .and_then(|_| ark_os::fs::open_capture(root, &root.join(rel)))
                 .and_then(|source| {
+                    let run = ark_os::fs::runnable(&source.metadata()?);
                     ark_os::fs::copy_bounded(source, &to, BEFORE_FILE.min(BEFORE_TOTAL - total))
+                        .map(|size| (size, run))
                 });
-            if let Ok(size) = made {
+            if let Ok((size, run)) = made {
                 total += size;
+                if let (Some(true), Some(runnable)) = (run, &mut runnable) {
+                    runnable.insert(rel.clone());
+                }
                 copied.insert(rel.clone());
             }
         }
@@ -178,6 +188,7 @@ impl Before {
             files,
             copies: copies.to_path_buf(),
             copied,
+            runnable,
         }
     }
 
@@ -235,11 +246,9 @@ impl Before {
             match bytes {
                 Some(b) if kept.versions.len() < MAX_VERSIONS => {
                     retained += b.len() as u64;
-                    kept.versions.push(ProducedArtifact::before(
-                        ArtifactKind::Blob,
-                        rel.as_str(),
-                        b,
-                    ));
+                    let run = self.runnable.as_ref().map(|r| r.contains(rel));
+                    let version = ProducedArtifact::before(ArtifactKind::Blob, rel.as_str(), b);
+                    kept.versions.push(version.runnable(run));
                 }
                 _ => kept.no_copy.push(rel.clone()),
             }

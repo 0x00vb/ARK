@@ -211,6 +211,8 @@ pub struct ProducedArtifact {
     /// The bytes are the file at `path` as it was before this call changed or removed it, kept
     /// so the person can put it back (ADR 0034). Not a file the call wrote.
     pub before: bool,
+    /// For a version before: whether the file could be run. `None` where not known.
+    pub runnable: Option<bool>,
 }
 
 impl ProducedArtifact {
@@ -222,6 +224,7 @@ impl ProducedArtifact {
             provenance: None,
             path: None,
             before: false,
+            runnable: None,
         }
     }
 
@@ -233,12 +236,19 @@ impl ProducedArtifact {
             provenance: None,
             path: None,
             before: false,
+            runnable: None,
         }
     }
 
     /// The bytes are the file at `path` in the project folder (relative, with `/`).
     pub fn at(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());
+        self
+    }
+
+    /// Whether the file of a version before could be run ([`ProducedArtifact::before`]).
+    pub fn runnable(mut self, runnable: Option<bool>) -> Self {
+        self.runnable = runnable;
         self
     }
 

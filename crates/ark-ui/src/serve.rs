@@ -1089,11 +1089,13 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     // The owner's window, or a device they signed in: said here once for every route.
     let owners = authed || (client_authed && !hub_read);
     let caller = Caller {
+        away: check.away(&req, port, session.is_some()),
         session,
         client_credential,
         cookie,
         authed,
         hub_authed,
+        hub_read,
         client_authed,
         external_client_authed,
         native_push_authed,
@@ -1117,11 +1119,15 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
 
 /// Who a request is from, as [`handle`] found.
 struct Caller<'a> {
+    /// The person may be at another device than this computer ([`Check::away`]).
+    away: bool,
     session: Option<String>,
     client_credential: &'a str,
     cookie: Cookie,
     authed: bool,
     hub_authed: bool,
+    /// One of the few reads a hub makes for its own clients.
+    hub_read: bool,
     client_authed: bool,
     external_client_authed: bool,
     native_push_authed: bool,
@@ -1194,11 +1200,13 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
     mut places: Places,
 ) -> anyhow::Result<()> {
     let Caller {
+        away,
         session,
         client_credential,
         cookie,
         authed,
         hub_authed,
+        hub_read,
         client_authed,
         external_client_authed,
         native_push_authed,
@@ -3143,7 +3151,6 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                     "only this computer's window opens a port here"
                 ))
             } else if authed {
-                let away = check.away(&req, port, session.is_some());
                 crate::host::from_away(away, host.call(&method, params)).await
             } else {
                 host.hub_call(&method, params).await

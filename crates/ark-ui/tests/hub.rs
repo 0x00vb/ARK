@@ -1787,6 +1787,52 @@ async fn team() -> Team {
     }
 }
 
+/// A computer served with no window hands the app its host, and dials a team joined while it
+/// runs, without a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_served_computer_hands_out_its_host_and_dials_a_team_joined_later() {
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let tokens = Tokens::in_store(dirs[0].path());
+    let owner = tokens.create("owner").unwrap();
+    let (host, served) = ArkUi::new(team_runtime(dirs[0].path(), &Did::default()))
+        .computers(setup())
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let url = format!("http://127.0.0.1:{}", served.port);
+    let hub = Hub {
+        host,
+        owner: Client::new(&url, &owner),
+        url,
+    };
+    let (opened, host) = tokio::sync::oneshot::channel();
+    let serving = ArkUi::new(team_runtime(dirs[1].path(), &Did::default())).serve_with_host(
+        "127.0.0.1:0",
+        move |host| {
+            let _ = opened.send(host);
+            Ok(())
+        },
+    );
+    let checked = async {
+        let host = host.await.unwrap();
+        spawn(&host, "scout").await;
+        let code = invite(&hub).await;
+        join(dirs[1].path(), &hub.url, &code, "mac-b")
+            .await
+            .unwrap();
+        let links = hub.host.links();
+        until(30, async || {
+            links.state("mac-b") == Some(ark_interact::links::State::Ok)
+        })
+        .await
+    };
+    tokio::select! {
+        ended = serving => panic!("serving ended: {ended:?}"),
+        dialed = checked => assert!(dialed, "the served computer dials in"),
+    }
+}
+
 /// A1, A2: after joining, with no restart, the window lists the cloud agent and the other
 /// computer's agent in their places, and its own agent once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]

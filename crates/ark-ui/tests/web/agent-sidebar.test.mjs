@@ -2945,6 +2945,8 @@ const seed = async (page, control, view) => {
 test("Tasks lists them by when, with what is late and what waits first; a tick is done with Undo", () => fixture(async (page, { control }) => {
   await seed(page, control, "plan");
   await page.locator(".task-row", { hasText: "Pay the invoice" }).waitFor();
+  // What repeats is read apart from the tasks and may land after them.
+  await page.locator(".plan-group", { hasText: "Scheduled" }).waitFor();
   assert.deepEqual(await page.locator(".plan-group").allTextContents(), ["Today", "Next", "No date", "Scheduled", "Done"]);
   assert.equal((await page.locator(".task-row .task-title").allTextContents())[0], "Book the venue", "what waits for the person first");
   assert.equal(await page.locator(".task-row", { hasText: "Pay the invoice" }).locator(".task-meta").getAttribute("data-late"), "true");

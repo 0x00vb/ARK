@@ -46,6 +46,13 @@ pub enum Access {
     Tokens(Tokens),
 }
 
+impl Check {
+    /// A saved token or session may be a phone or another computer.
+    fn away(&self) -> bool {
+        matches!(self, Check::Tokens(_))
+    }
+}
+
 /// Account binding for one registered runtime route.
 #[derive(Clone)]
 pub struct AccountPairing {
@@ -3074,7 +3081,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     "only this computer's window opens a port here"
                 ))
             } else if authed {
-                host.call(&method, params).await
+                crate::host::from_away(check.away(), host.call(&method, params)).await
             } else {
                 host.hub_call(&method, params).await
             } {

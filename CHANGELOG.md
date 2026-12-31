@@ -114,6 +114,7 @@
 
 ### Changed
 
+- A yes to Install from a phone or another computer installs on the computer that asked, says there how it ended, and the call goes on once it finished; a failed install says why and the call does not run. A yes to Connect says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A run that had a question close says first what did not run ("Not done: nobody answered in time"), and a scheduled run that fails that way no longer counts toward pausing its schedule.
 - A question nobody answers closes after 10 minutes, or 10 minutes after your last message in that chat; a scheduled run waits until its next time. Nothing runs and nothing is granted, the agent goes on with the rest, and a late tap says "This question closed. Nothing ran."
 - A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.

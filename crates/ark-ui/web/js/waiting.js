@@ -9,7 +9,7 @@
 // cards drawn here and answered there, its rows open there.
 
 import { h, icon, clip, $ } from "./dom.js";
-import { approvalCard } from "./conversation.js";
+import { approvalCard, followInstall } from "./conversation.js";
 
 // Rows shown before "N more".
 const SHOWN = 3;
@@ -155,7 +155,8 @@ export class Waiting {
         request: { agent: q.agent || q.runtime },
       }, async (_id, decision) => {
         try {
-          await this.transport.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
+          const reply = await this.transport.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
+          followInstall((m, p) => this.transport.call(m, p), (said) => this.api.toast(said), reply, q.runtime).catch(() => {});
         } catch (e) {
           // Not answered (the other computer stopped answering): the card stays.
           card.restore();

@@ -6,6 +6,7 @@ use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving_peer, SIGN_
 use ark_interact::ark_sdk::prelude::{ApprovalDecision, ApprovalRequest};
 use serde_json::json;
 
+use super::install::{sign_in_is_here, Watch};
 use super::Host;
 
 /// Which question is answered.
@@ -51,7 +52,12 @@ impl Host {
         asked: Asked<'_>,
         within: Within<'_>,
         decision: ApprovalDecision,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let asked = match asked {
+            Asked::Kept(id) => self.install_card(id)?.map_or(Asked::Kept(id), Asked::Live),
+            live => live,
+        };
+        let mut installing = None;
         // The task and approval class a denial is learned for, when a task asked.
         let (asker, id) = match asked {
             Asked::Kept(question) => {
@@ -110,6 +116,7 @@ impl Host {
                             serde_json::from_value(shown["request"].clone())?;
                         request.check_answer(decision).map_err(anyhow::Error::msg)?;
                     }
+                    sign_in_is_here(&shown["request"], decision)?;
                     approvals.remove(&id).ok_or_else(gone)?
                 };
                 let request = &shown["request"];
@@ -117,7 +124,9 @@ impl Host {
                     .as_str()
                     .zip(request["class"].as_str())
                     .map(|(task, class)| (task.to_string(), class.to_string()));
+                let watch = Watch::of(request, decision);
                 self.send_answer(id, &shown, reply, decision)?;
+                installing = watch.map(|watch| self.watch_install(id, watch));
                 (asker, json!(id))
             }
         };
@@ -129,7 +138,7 @@ impl Host {
             self.learn_in_task(&task, denied);
         }
         self.emit(json!({ "kind": "approval_closed", "id": id }));
-        Ok(())
+        Ok(installing)
     }
 }
 

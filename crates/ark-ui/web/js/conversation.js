@@ -1234,6 +1234,16 @@ export function takeKeys(card) {
   card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true });
 }
 
+/// A yes that started an install says so where it was pressed, then how it ended.
+export async function followInstall(call, toast, reply, runtime) {
+  if (!reply?.installing) return;
+  toast(reply.installing);
+  let end;
+  do end = await call("install_outcome", { watch: reply.watch, runtime });
+  while (end.running);
+  toast(end.said);
+}
+
 export function approvalCard(msg, onDecide, api = window.ark) {
   const req = msg.request;
   if (req.action === "vault.ask") return vaultCard(msg, onDecide);

@@ -7,7 +7,7 @@
 import { askedWords } from "./plan-store.js";
 import { h, icon, clip, duration, agentFace, waitingWords } from "./dom.js";
 import { waitOf } from "./sidebar.js";
-import { approvalCard } from "./conversation.js";
+import { approvalCard, followInstall } from "./conversation.js";
 import { emptyState } from "./empty.js";
 import { dayFrom, dueWords } from "./due.js";
 import { plainFailure } from "./failure.js";
@@ -99,7 +99,10 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
     ...waiting.questions.map((q) => ({
       id: `${q.runtime}:${q.id}`, agent: q.agent, where: q.runtime, away: waiting.away.has(q.runtime),
       msg: { id: q.id, title: null, line: q.title, choices: q.choices, request: { agent: q.agent || q.runtime } },
-      answer: (decision) => ark.call("attention_answer", { runtime: q.runtime, id: q.id, decision }),
+      answer: async (decision) => {
+        const reply = await ark.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
+        followInstall((m, p) => ark.call(m, p), (said) => ark.toast(said), reply, q.runtime).catch(() => {});
+      },
     })),
   ];
 

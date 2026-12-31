@@ -11,6 +11,16 @@ use serde::Deserialize;
 
 use crate::{Processes, Shell, Start, State};
 
+type Ended = (String, Result<(), String>);
+
+static ENDS: std::sync::LazyLock<tokio::sync::broadcast::Sender<Ended>> =
+    std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(16).0);
+
+/// How each install the person allowed ends: the need it was asked for, and why it failed.
+pub fn install_ends() -> tokio::sync::broadcast::Receiver<Ended> {
+    ENDS.subscribe()
+}
+
 /// The longest an install may take.
 const INSTALL_TIME: Duration = Duration::from_secs(20 * 60);
 
@@ -164,6 +174,22 @@ impl AcquisitionProvider for Installs {
     }
 
     async fn acquire(&self, need: &str, approved: bool) -> AcquisitionResult {
+        let result = self.install(need, approved).await;
+        if approved {
+            let ok = self.plan(need).await.is_some_and(|p| p.installed);
+            let why = if ok {
+                Ok(())
+            } else {
+                Err(result.summary.clone())
+            };
+            let _ = ENDS.send((need.to_string(), why));
+        }
+        result
+    }
+}
+
+impl Installs {
+    async fn install(&self, need: &str, approved: bool) -> AcquisitionResult {
         let Some(plan) = self.plan(need).await else {
             return AcquisitionResult::info(format!("no program ARK installs matches `{need}`."));
         };

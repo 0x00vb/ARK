@@ -466,10 +466,21 @@ impl Links {
     }
 
     /// Answer a question waiting on `runtime` (its kept question `id`).
-    pub async fn answer(&self, runtime: &str, id: &str, d: ApprovalDecision) -> anyhow::Result<()> {
+    /// What it answers there: `installing` and `watch` when the yes started an install.
+    pub async fn answer(
+        &self,
+        runtime: &str,
+        id: &str,
+        d: ApprovalDecision,
+    ) -> anyhow::Result<Value> {
         let f = self.get(runtime)?;
-        call(&f, "approve", json!({ "id": id, "decision": d })).await?;
-        Ok(())
+        call(&f, "approve", json!({ "id": id, "decision": d })).await
+    }
+
+    /// How an install a yes started on `runtime` ended (`install_outcome` there).
+    pub async fn install_outcome(&self, runtime: &str, watch: &Value) -> anyhow::Result<Value> {
+        let f = self.get(runtime)?;
+        call(&f, "install_outcome", json!({ "watch": watch })).await
     }
 
     /// Clear a result or a failure on `runtime`.

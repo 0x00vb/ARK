@@ -6,7 +6,7 @@ import { connect, reportInput } from "./transport.js";
 import { watchHolds } from "./hold.js";
 import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace, duration } from "./dom.js";
 import { markdown } from "./md.js";
-import { Thread, approvalCard } from "./conversation.js";
+import { Thread, approvalCard, followInstall } from "./conversation.js";
 import { projectPath } from "./reader.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
@@ -1755,7 +1755,8 @@ function placeAsks() {
 
 async function decide(id, decision) {
   try {
-    await transport.call("approve", { id, decision });
+    const reply = await transport.call("approve", { id, decision });
+    followInstall((m, p) => transport.call(m, p), toast, reply).catch(() => {});
   } catch (e) {
     for (const card of document.querySelectorAll(`.approval[data-id="${id}"]`)) card.restore?.();
     toast(e.message);

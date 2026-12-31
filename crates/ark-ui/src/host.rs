@@ -76,6 +76,7 @@ use ark_sdk::prelude::ark_runtime::{
 };
 use ark_sdk::prelude::*;
 use base64::Engine as _;
+pub(crate) use install::from_away;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -91,6 +92,7 @@ mod documents;
 mod groups;
 mod held;
 mod hub;
+mod install;
 mod lend;
 mod limit;
 mod links;
@@ -1035,6 +1037,7 @@ pub struct Host {
     feed: Arc<Feed>,
     approvals: Mutex<HashMap<u64, (Value, oneshot::Sender<ApprovalDecision>)>>,
     next_id: AtomicU64,
+    installing: install::Installing,
     snapshot: Mutex<Snapshot>,
     handlers: HashMap<String, Handler>,
     transcription: Option<Arc<dyn crate::transcription::TranscriptionProvider>>,
@@ -1687,6 +1690,7 @@ impl Host {
             feed: Feed::new(),
             approvals: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+            installing: Default::default(),
             snapshot: Mutex::new(Snapshot::default()),
             handlers,
             transcription,
@@ -2263,14 +2267,13 @@ impl Host {
                     .parse::<u64>()
                     .map(Value::from)
                     .unwrap_or_else(|_| Value::String(request.target.clone()));
-                match self
-                    .call(
-                        "approve",
-                        json!({ "id": id, "decision": request.input["choiceId"] }),
-                    )
-                    .await
-                {
-                    Ok(_) => ("completed", "Recorded"),
+                let answer = json!({ "id": id, "decision": request.input["choiceId"] });
+                // A client of the protocol is a phone or another computer.
+                match from_away(true, self.call("approve", answer)).await {
+                    Ok(reply) => {
+                        said = reply["installing"].as_str().map(Into::into);
+                        ("completed", "Recorded")
+                    }
                     Err(error)
                         if error.chain().any(|cause| {
                             cause.is::<ark_store::StoreError>()
@@ -6151,14 +6154,7 @@ impl Host {
             }
             // What waits for the person in any project (ADR 0043): the same list as `/waiting`.
             // `done: true` adds what was done and read (ADR 0183).
-            "attention" => {
-                let (engine, labels) = (&self.engine, &self.labels);
-                Ok(serde_json::to_value(if params["done"] == true {
-                    ark_interact::attention::try_done(engine, labels)?
-                } else {
-                    ark_interact::attention::try_list(engine, labels)?
-                })?)
-            }
+            "attention" => self.attention_list(params["done"] == true),
             // Notifications to this device (ADR 0047). `_by` and `_origin` come from the server:
             // the token or session that asked, and the address the page has.
             "push_key" => Ok(json!({ "key": self.notifier.public_key() })),
@@ -6199,6 +6195,7 @@ impl Host {
                     ark_interact::attention::try_everywhere(engine, labels, &links)?
                 };
                 self.once_or_no_from_joined(&mut items);
+                self.with_installs(&mut items);
                 Ok(json!({
                     "items": items,
                     "notes": ark_interact::attention::link_notes(&links, false),
@@ -6209,11 +6206,10 @@ impl Host {
             "attention_answer" => {
                 let decision: ApprovalDecision =
                     serde_json::from_value(params["decision"].clone())?;
-                self.links()
-                    .answer(&s("runtime"), &s("id"), decision)
-                    .await?;
-                Ok(json!({ "ok": true }))
+                let (links, runtime, id) = (self.links(), s("runtime"), s("id"));
+                links.answer(&runtime, &id, decision).await
             }
+            "install_outcome" => self.install_ended(params).await,
             // Opening an item where it is, in this window: that runtime's page, on the item. Only
             // a window can; a browser shows the item's words instead (`attention_open`).
             "attention_go" => {
@@ -6283,8 +6279,8 @@ impl Host {
                     Some(question) => Asked::Kept(question),
                     None => Asked::Live(n("id").unwrap_or(0)),
                 };
-                self.answer_approval(asked, Within::Anywhere, decision)?;
-                Ok(json!({}))
+                let started = self.answer_approval(asked, Within::Anywhere, decision)?;
+                Ok(started.unwrap_or_else(|| json!({})))
             }
             "command" => {
                 let line = s("line");

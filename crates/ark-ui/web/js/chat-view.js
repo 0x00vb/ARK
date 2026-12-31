@@ -21,7 +21,7 @@
 // other agents, and the line opens what they said over this surface. The lines come from the
 // window call `exchange_lines`. Null: no lines and no calls.
 
-import { Thread, takeKeys } from "./conversation.js";
+import { Thread, takeKeys, followInstall } from "./conversation.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { exchangeLine, exchangeView } from "./exchange.js";
@@ -197,7 +197,9 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   function decide(id, decision) {
     decided.add(String(id));
     keys.delete(String(id));
-    Promise.resolve(base.call("approve", { id, decision })).catch((e) => {
+    Promise.resolve(base.call("approve", { id, decision })).then((reply) => {
+      followInstall((m, p) => base.call(m, p), (said) => base.toast(said), reply).catch(() => {});
+    }, (e) => {
       // Not answered: the card takes an answer again.
       decided.delete(String(id));
       for (const card of surface.querySelectorAll(`.approval[data-id="${CSS.escape(String(id))}"]`)) card.restore?.();

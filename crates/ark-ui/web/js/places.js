@@ -121,9 +121,12 @@ export class Places {
       // The page rebuilds for the new chat first, so the turn draws once.
       await this.api.shown(r.session?.id);
       const copy = r.copy || {};
-      if (copy.busy) this.api.toast(`Work runs in this project on ${place}: ${this.here}'s changes go with the next chat`);
-      else if (copy.kept_back?.length) this.api.toast(`${files(copy.kept_back.length)} changed on ${place} too: kept as they are there`);
-      if (copy.refused?.length) this.api.toast(notCopied(place, copy.refused));
+      // One notice: a second one would replace the first.
+      const notes = copy.busy ? [`Work runs in this project on ${place}: ${this.here}'s changes go with the next chat`]
+        : [copy.kept_back?.length && `${files(copy.kept_back.length)} changed on ${place} too: kept as they are there`,
+          leftBehind(place, this.here, copy)];
+      const note = notes.filter(Boolean).join(". ");
+      if (note) this.api.toast(note);
       await this.api.call("send", { text, images: images.map((i) => i.path) });
       for (const image of images) if (image.url) URL.revokeObjectURL(image.url);
     } catch (e) {
@@ -247,10 +250,17 @@ export class Places {
   }
 }
 
-/// One line for what the other computer refused: the first path, how many more, and why.
-export function notCopied(place, [[path, why], ...more]) {
-  const rest = more.length ? ` and ${more.length.toLocaleString()} more` : "";
-  return `Not copied to ${place}: ${path}${rest} (${why})`;
+/// One line for what a send left behind, empty when nothing: the key files by name (the first
+/// 3), and the first path the other computer refused, with why.
+export function leftBehind(place, here, { keys_stayed: keys, refused }) {
+  const more = (n) => (n > 0 ? ` and ${n.toLocaleString()} more` : "");
+  const lines = [];
+  if (keys?.length) lines.push(`Files with keys stayed on ${here}: ${keys.slice(0, 3).join(", ")}${more(keys.length - 3)}`);
+  if (refused?.length) {
+    const [[path, why]] = refused;
+    lines.push(`Not copied to ${place}: ${path}${more(refused.length - 1)} (${why})`);
+  }
+  return lines.join(". ");
 }
 
 function files(n) {

@@ -521,7 +521,8 @@ impl Host {
     /// Before a chat starts on `place`: send what changed in the project here since the last
     /// send. The first send carries everything a send carries (and `.git`); above the limit it
     /// waits for the person (`big`). A file the computer changed meanwhile is never replaced
-    /// (`kept_back`). Answers `{ask}` for the size question, else what happened.
+    /// (`kept_back`), and key files stay here (`keys_stayed`). Answers `{ask}` for the size
+    /// question, else what happened.
     pub(super) async fn copy_send(
         self: &Arc<Self>,
         place: &str,
@@ -546,30 +547,33 @@ impl Host {
         let remote: Changes = serde_json::from_value(state["changes"].clone()).unwrap_or_default();
         let now: Manifest = serde_json::from_value(state["now"].clone()).unwrap_or_default();
         let d = dir.clone();
-        let (files, deleted, kept_back, with_git, ask) = tokio::task::spawn_blocking(move || {
-            if first {
-                let sel = copy::select(&d)?;
-                let ask = (sel.over_limit() && !big)
-                    .then(|| json!({ "bytes": sel.bytes, "files": sel.count }));
-                anyhow::Ok((sel.files, Vec::new(), Vec::new(), sel.git, ask))
-            } else {
-                let mut theirs = remote.all();
-                let here = copy::scan(&d, &theirs)?;
-                // Deleted on both sides is no conflict: the send settles it.
-                theirs.retain(|path| {
-                    !copy::same(&here, &now, path)
-                        && (here.entries.contains_key(path) || !remote.deleted.contains(path))
-                });
-                let plan = copy::plan_send(&d, &base, &theirs)?;
-                anyhow::Ok((plan.files, plan.deleted, plan.kept_back, false, None))
-            }
-        })
-        .await??;
+        let (files, deleted, kept_back, with_git, ask, keys_stayed) =
+            tokio::task::spawn_blocking(move || {
+                let keys_stayed = copy::keys_stayed(&d)?;
+                if first {
+                    let sel = copy::select(&d)?;
+                    let ask = (sel.over_limit() && !big)
+                        .then(|| json!({ "bytes": sel.bytes, "files": sel.count }));
+                    anyhow::Ok((sel.files, Vec::new(), Vec::new(), sel.git, ask, keys_stayed))
+                } else {
+                    let mut theirs = remote.all();
+                    let here = copy::scan(&d, &theirs)?;
+                    // Deleted on both sides is no conflict: the send settles it.
+                    theirs.retain(|path| {
+                        !copy::same(&here, &now, path)
+                            && (here.entries.contains_key(path) || !remote.deleted.contains(path))
+                    });
+                    let plan = copy::plan_send(&d, &base, &theirs)?;
+                    let (files, deleted) = (plan.files, plan.deleted);
+                    anyhow::Ok((files, deleted, plan.kept_back, false, None, keys_stayed))
+                }
+            })
+            .await??;
         if let Some(ask) = ask {
             return Ok(json!({ "ask": ask }));
         }
         if !first && files.is_empty() && deleted.is_empty() {
-            return Ok(json!({ "sent": 0, "kept_back": kept_back }));
+            return Ok(json!({ "sent": 0, "kept_back": kept_back, "keys_stayed": keys_stayed }));
         }
         let touched: Vec<String> = files.iter().chain(&deleted).cloned().collect();
         let sent_plan = copy::scan(&dir, &touched)?;
@@ -607,6 +611,7 @@ impl Host {
         Ok(json!({
             "sent": applied.written.len() + applied.deleted.len(),
             "kept_back": kept_back,
+            "keys_stayed": keys_stayed,
             "refused": applied.refused,
         }))
     }

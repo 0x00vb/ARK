@@ -3822,6 +3822,7 @@ impl Host {
         value["place"] = json!(place);
         value["project"] = json!({ "id": project.id, "name": project.name });
         value["refused"] = sent["refused"].clone();
+        value["keys_stayed"] = sent["keys_stayed"].clone();
         Ok(value)
     }
 

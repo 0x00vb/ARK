@@ -385,8 +385,15 @@ function plan(el, ark, deps, params) {
   /// Whether it can be paused, run or deleted now: its computer answers.
   const acts = (r) => !r.away;
 
+  /// What opened the panel: an event of the calendar is found again when it was drawn anew.
+  function openerNow() {
+    const from = detail.opener, event = from?.dataset?.event;
+    if (from?.isConnected) return from;
+    return event ? board.querySelector(`[data-event="${CSS.escape(event)}"]`) : null;
+  }
+
   function focusRow(id) {
-    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || (detail.opener?.isConnected ? detail.opener : nav.querySelector("h2") || add))?.focus();
+    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || openerNow() || nav.querySelector("h2") || add)?.focus();
     (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"], [data-id="${CSS.escape(id || "")}"] .task-open`) || actionNow()).focus();
   }
 

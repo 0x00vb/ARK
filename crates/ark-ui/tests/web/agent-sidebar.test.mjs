@@ -176,7 +176,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         control.calendarCalls = [...(control.calendarCalls || []), { project, ...input }];
         if (control.silent === project) throw Error("That computer is not answering");
         if (control.crowded && input.to_ms - input.from_ms > control.crowded) throw Error("Calendar has more than 1000 occurrences; choose a shorter period");
-        return { events: structuredClone((control.calendars?.[project] || []).filter((e) => Date.parse(e.start) < input.to_ms && Date.parse(e.end) > input.from_ms)) };
+        const answer = { events: structuredClone((control.calendars?.[project] || []).filter((e) => Date.parse(e.start) < input.to_ms && Date.parse(e.end) > input.from_ms)) };
+        return control.holdCalendar ? control.holdCalendar.then(() => answer) : answer;
       }
       return resource({
       ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
@@ -2130,6 +2131,23 @@ test("a month leaves a daily schedule to Week and Day", () => fixture(async (pag
   assert.equal(await daily.count(), 0);
   await day.locator(".cal-date").click();
   await daily.waitFor();
+}, { scheds: twoFolders() }));
+
+test("focus goes back to the event when the calendar was drawn again under the editor", () => fixture(async (page, { control }) => {
+  control.calendars = calendars();
+  const day = await tomorrow(page);
+  let release;
+  control.holdCalendar = new Promise((done) => { release = done; });
+  await day.locator(".cal-date").click();
+  const event = day.locator(".cal-event", { hasText: "Sum up the week" });
+  await event.click();
+  await panel(page).locator("textarea").waitFor();
+  const before = await event.elementHandle();
+  release();
+  await page.waitForFunction((button) => !button.isConnected, before);
+  await page.keyboard.press("Escape");
+  await panel(page).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement?.title), "Sum up the week");
 }, { scheds: twoFolders() }));
 
 test("a schedule opens the list's own editor from the calendar, and an empty hour makes one at that time", () => fixture(async (page, { control }) => {

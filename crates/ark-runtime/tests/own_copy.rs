@@ -6,7 +6,19 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ark_runtime::own_copy::{self, Attached, OwnCopy};
+use ark_core::ProjectId;
+use ark_runtime::own_copy::{self, Attached, OwnCopy, Ran, Whose};
+
+fn chat(chat: &str) -> Whose {
+    Whose {
+        scope: ProjectId("p1".into()),
+        chat: chat.into(),
+    }
+}
+
+fn scout() -> Whose {
+    chat("first")
+}
 
 fn git_may_fail(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = Command::new("git")
@@ -69,7 +81,7 @@ impl World {
 
     fn try_copy(&self) -> Option<OwnCopy> {
         let attached = Attached::default();
-        own_copy::make(&self.copies(), "p1", &self.home(), "Cris", attached).unwrap()
+        own_copy::make(&self.copies(), &scout(), &self.home(), "Cris", attached).unwrap()
     }
 
     fn copy(&self) -> OwnCopy {
@@ -344,12 +356,12 @@ fn a_folder_cloned_again_gets_a_copy_of_its_own() {
     start(&world.home(), "main");
     write(&world.home().join("a"), "today\n");
     save(&world.home(), "today");
-    assert!(own_copy::find(&world.copies(), "p1", &world.home()).is_none());
+    assert!(own_copy::find(&world.copies(), &scout(), &world.home()).is_none());
     let copy = world.copy();
     assert_ne!(copy.folder(), old.folder());
     assert_eq!(read(&copy.folder().join("a")), "today\n");
     assert_eq!(read(&old.folder().join("a")), "stale\n");
-    let found = own_copy::find(&world.copies(), "p1", &world.home());
+    let found = own_copy::find(&world.copies(), &scout(), &world.home());
     assert_eq!(found, Some(copy));
 }
 
@@ -357,7 +369,13 @@ fn a_folder_cloned_again_gets_a_copy_of_its_own() {
 fn no_copy_is_made_inside_the_repository_it_is_of() {
     let world = World::new();
     let inside = world.home().join("store/copies");
-    let made = own_copy::make(&inside, "p1", &world.home(), "Cris", Attached::default());
+    let made = own_copy::make(
+        &inside,
+        &scout(),
+        &world.home(),
+        "Cris",
+        Attached::default(),
+    );
     assert_eq!(made, Ok(None));
     assert_eq!(git(&world.home(), &["status", "--porcelain"]), "");
 }
@@ -367,7 +385,13 @@ fn copies_inside_another_repository_are_not_files_of_it() {
     let world = World::new();
     start(&world.at("other"), "main");
     let copies = world.at("other/copies");
-    let made = own_copy::make(&copies, "p1", &world.home(), "Cris", Attached::default());
+    let made = own_copy::make(
+        &copies,
+        &scout(),
+        &world.home(),
+        "Cris",
+        Attached::default(),
+    );
     assert!(made.unwrap().is_some());
     assert_eq!(git(&world.at("other"), &["status", "--porcelain"]), "");
 }
@@ -533,8 +557,8 @@ fn a_start_or_a_removal_that_was_cut_is_cleared_and_never_used() {
     let making = world.copies().join(format!("{name}.making"));
     let going = world.copies().join(format!("{name}.going"));
     let home = world.home();
-    let find = || own_copy::find(&world.copies(), "p1", &home);
-    let clear = || own_copy::clear(&world.copies(), "p1", &home);
+    let find = || own_copy::find(&world.copies(), &scout(), &home);
+    let clear = || own_copy::clear(&world.copies(), &scout().scope, &home);
     let moved = |from: &Path, to: &Path| {
         let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
         git(&home, &["worktree", "move", &from, &to]);
@@ -561,4 +585,87 @@ fn a_start_or_a_removal_that_was_cut_is_cleared_and_never_used() {
     clear();
     assert!(going.join("late").exists());
     assert_ne!(world.copy().folder(), top);
+}
+
+#[test]
+fn each_chat_has_a_copy_and_a_branch_of_its_own() {
+    let world = World::new();
+    let make = |of: &str| {
+        let none = Attached::default();
+        own_copy::make(&world.copies(), &chat(of), &world.home(), "Cris", none)
+            .unwrap()
+            .unwrap()
+    };
+    let (one, two) = (make("first"), make("second"));
+    assert_ne!(one.folder(), two.folder());
+    write(&one.folder().join("a"), "one\n");
+    let find = |of: &str| own_copy::find(&world.copies(), &chat(of), &world.home());
+    assert_eq!(find("first"), Some(one.clone()));
+    assert_eq!(find("second"), Some(two.clone()));
+    assert_eq!(find("third"), None);
+    let scope = scout().scope;
+    let all = own_copy::of_scope(&world.copies(), &scope, &world.home());
+    assert_eq!(all.len(), 2);
+    assert!(two.tidy().unwrap());
+    assert_eq!(read(&one.folder().join("a")), "one\n");
+    let branches = git(&world.home(), &["branch", "--format=%(refname:short)"]);
+    assert_eq!(branches, "ark/cris\nmain");
+}
+
+#[test]
+fn work_left_in_the_persons_folder_is_the_chats_that_did_it() {
+    let world = World::new();
+    let home = world.home();
+    let now = || {
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        at.unwrap().as_millis() as u64
+    };
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(1100));
+    let ran = |work: &dyn Fn()| {
+        pause();
+        let from = now();
+        work();
+        let to = now();
+        pause();
+        [Ran { from, to }]
+    };
+    let left = |runs: &[Ran]| own_copy::holds_work(&home, runs, Default::default).unwrap();
+
+    write(&home.join("persons"), "not of an agent\n");
+    let nothing = ran(&|| {});
+    assert!(!left(&nothing), "the person's own file is not the chat's");
+    assert!(!left(&[]));
+
+    let wrote = ran(&|| write(&home.join("d/new"), "x\n"));
+    assert!(left(&wrote));
+    assert!(!left(&nothing), "another chat's file is not this one's");
+    std::fs::remove_file(home.join("d/new")).unwrap();
+    assert!(!left(&nothing));
+
+    let removed = ran(&|| std::fs::remove_file(home.join("b")).unwrap());
+    assert!(left(&removed), "a file that is gone is work too");
+    pause();
+    write(&home.join("later"), "x\n");
+    assert!(left(&removed), "also after the folder changed again");
+    std::fs::remove_file(home.join("later")).unwrap();
+    git(&home, &["checkout", "-q", "b"]);
+
+    let committed = ran(&|| {
+        git(&home, &["switch", "-q", "-c", "work"]);
+        write(&home.join("a"), "two\n");
+        git(&home, &["commit", "-q", "-m", "work", "a"]);
+    });
+    assert!(
+        left(&committed),
+        "on a branch that is not in the default one"
+    );
+    assert!(!left(&nothing));
+    git(&home, &["branch", "-f", "main", "work"]);
+    assert!(!left(&committed), "merged, it is finished");
+
+    let wrote = ran(&|| write(&home.join("a"), "three\n"));
+    write(&home.join("a"), "the person went on\n");
+    assert!(!left(&wrote));
+    let known = || ["a".to_string()].into();
+    assert!(own_copy::holds_work(&home, &wrote, known).unwrap());
 }

@@ -428,18 +428,7 @@ impl Orchestrator {
             return Err(OrchError::Terminated(agent.into()));
         }
         refuse_program(&record)?;
-        if let Some(id) = record.session {
-            return Ok(id);
-        }
-        let made = self.inner.new_chat(&record)?.id().to_string();
-        let kept = self
-            .inner
-            .update_agent(agent, |a| {
-                a.session.get_or_insert(made);
-            })
-            .and_then(|a| a.session)
-            .ok_or_else(|| OrchError::UnknownAgent(agent.into()))?;
-        Ok(kept)
+        self.inner.first_chat(&record)
     }
 
     /// The conversations of `agent` with turns or a running turn, and its default one, newest
@@ -706,6 +695,19 @@ fn refuse_program(agent: &AgentRecord) -> Result<(), OrchError> {
 }
 
 impl Inner {
+    /// The default conversation of `agent`, made now when it has none.
+    pub(super) fn first_chat(&self, agent: &AgentRecord) -> Result<String, OrchError> {
+        if let Some(id) = &agent.session {
+            return Ok(id.clone());
+        }
+        let made = self.new_chat(agent)?.id().to_string();
+        self.update_agent(&agent.name, |a| {
+            a.session.get_or_insert(made);
+        })
+        .and_then(|a| a.session)
+        .ok_or_else(|| OrchError::UnknownAgent(agent.name.clone()))
+    }
+
     /// The schedule tools a chat turn of `agent` gets (ADR 0120): those its `tools` allow, unless
     /// the chat is in Plan or its mode cannot be read. The chat's mode is read now, once for
     /// the turn; a chat with no record yet is a new one, in Auto.

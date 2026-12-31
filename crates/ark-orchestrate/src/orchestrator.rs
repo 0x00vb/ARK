@@ -804,16 +804,38 @@ impl Orchestrator {
         self.inner.spawn_for_schedule(spec).await
     }
 
-    /// What `agent`'s own copy of the folder holds that the person's does not (ADR 0190).
-    /// `None` when it works in the person's folder.
-    pub async fn agent_copy(&self, agent: &str) -> Result<Option<AgentCopy>, OrchError> {
-        self.inner.agent_copy(agent).await
+    /// What the copy of the folder that `chat` of `agent` has holds and the person's folder does
+    /// not (ADR 0190). No `chat` is its first one. `None` when it works in the person's
+    /// folder.
+    pub async fn agent_copy(
+        &self,
+        agent: &str,
+        chat: Option<&str>,
+    ) -> Result<Option<AgentCopy>, OrchError> {
+        self.inner.agent_copy(agent, chat).await
     }
 
-    /// Put `agent`'s work into the person's folder as `seen` ([`AgentCopy::look`]) showed it.
-    /// How many files changed there.
-    pub async fn bring_agent(&self, agent: &str, seen: &str) -> Result<usize, OrchError> {
-        self.inner.bring_agent(agent, seen).await
+    /// Put the work of `chat` of `agent` into the person's folder as `seen`
+    /// ([`AgentCopy::look`]) showed it. How many files changed there.
+    pub async fn bring_agent(
+        &self,
+        agent: &str,
+        chat: Option<&str>,
+        seen: &str,
+    ) -> Result<usize, OrchError> {
+        self.inner.bring_agent(agent, chat, seen).await
+    }
+
+    /// The folder the work of `chat` of `agent` is in, outside a run of it.
+    pub fn chat_folder(
+        &self,
+        agent: &str,
+        chat: Option<&str>,
+    ) -> Result<std::path::PathBuf, OrchError> {
+        Ok(self
+            .inner
+            .engine
+            .chat_dir(&self.inner.whose(agent, chat)?)?)
     }
 
     /// Every agent, in the order they were spawned.
@@ -3964,7 +3986,10 @@ impl Inner {
         let dest = self
             .scope_of(owner)
             .ok_or_else(|| OrchError::UnknownAgent(owner.into()))?;
-        let images = self.admit_images(&spec, &origin, &dest)?;
+        let images = self.admit_images(&spec, &origin, || {
+            let whose = self.whose(owner, spec.thread.as_deref())?;
+            Ok(self.engine.chat_dir(&whose)?)
+        })?;
         let expect = self.admit_expect(&spec, &dest)?;
         let id = format!("t-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let source = match &origin {
@@ -5346,7 +5371,7 @@ impl Inner {
             self.engine.scoped_for(&scope, registry)
         }
         .owned_by(owner_name)
-        .working_in(&scope, folder);
+        .working_in(&scope, folder.clone());
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
         // through another: not through a group, nor by work handed on in Ask first (ADR 0175).
@@ -5509,14 +5534,7 @@ impl Inner {
                 follows_auto: follows_auto.then(|| still_auto.clone()),
             })))
         });
-        let pictures = match self
-            .start_pictures(
-                &task.images,
-                &ProjectId(agent.scope.clone()),
-                &format!("{owner}'s folder"),
-            )
-            .await
-        {
+        let pictures = match self.run_pictures(&task, &agent.scope, folder, owner).await {
             Ok(pictures) => pictures,
             Err(why) => return Attempt::Fatal(why),
         };
@@ -6084,12 +6102,12 @@ impl Inner {
         self.admit_expect(&spec, &scope)
     }
 
-    /// The files `spec` declares, checked at admission in the folder `scope` works in.
+    /// The files `spec` declares, checked at admission in the person's folder of `scope`.
     fn admit_expect(&self, spec: &TaskSpec, scope: &ProjectId) -> Result<Vec<String>, OrchError> {
         if spec.expect.is_empty() {
             return Ok(Vec::new());
         }
-        let root = self.engine.workspace_dir(scope)?;
+        let root = self.engine.home_dir(scope)?;
         crate::expect::admit(&root, &spec.expect)
     }
 

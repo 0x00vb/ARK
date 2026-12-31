@@ -19,6 +19,7 @@ use ark_tools::{Registry, RunCtx, ToolSource};
 use crate::blobs::StoreBlobs;
 use crate::cancel::{CancelToken, RunGuard, Stopping};
 use crate::error::AgentError;
+use crate::own_copy::{OwnCopy, Whose};
 use crate::plugins::{PluginSpec, PluginStatus, Plugins};
 
 /// The error of a call a stopped process left running. A state-changing one may or may not
@@ -85,8 +86,8 @@ pub struct Engine {
 pub struct AtWork {
     /// The run.
     pub work: String,
-    /// Who asked for it: runs with the same one are one piece of work and share a folder.
-    pub of: String,
+    /// The chat that asked for it: its runs are one piece of work and share a folder.
+    pub of: Whose,
     pub folder: std::path::PathBuf,
 }
 
@@ -815,28 +816,34 @@ impl Engine {
         )))
     }
 
-    /// The folder `project`'s work is in: its own copy while it has one (ADR 0190), else
-    /// [`home_dir`](Engine::home_dir).
+    /// The folder of the run this engine is for ([`working_in`](Engine::working_in)), else
+    /// [`home_dir`](Engine::home_dir). Outside a run, what a chat of an agent sees is
+    /// [`chat_dir`](Engine::chat_dir).
     pub fn workspace_dir(&self, project: &ProjectId) -> Result<std::path::PathBuf, AgentError> {
-        if let Some((_, folder)) = self.placed.as_ref().filter(|(of, _)| of == project) {
-            return Ok(folder.clone());
+        match self.placed.as_ref().filter(|(of, _)| of == project) {
+            Some((_, folder)) => Ok(folder.clone()),
+            None => self.home_dir(project),
         }
-        let home = self.home_dir(project)?;
-        let own = crate::own_copy::find(&self.copies_dir(), project.as_str(), &home);
+    }
+
+    /// The folder a chat's work is in: its own copy while it has one (ADR 0190), else the
+    /// person's.
+    pub fn chat_dir(&self, whose: &Whose) -> Result<std::path::PathBuf, AgentError> {
+        let home = self.home_dir(&whose.scope)?;
+        let own = crate::own_copy::find(&self.copies_dir(), whose, &home);
         Ok(own.map_or(home, |copy| copy.folder()))
     }
 
-    /// The copy `project` works in, when it has one.
-    pub fn own_copy(
-        &self,
-        project: &ProjectId,
-    ) -> Result<Option<crate::own_copy::OwnCopy>, AgentError> {
-        let home = self.home_dir(project)?;
-        Ok(crate::own_copy::find(
-            &self.copies_dir(),
-            project.as_str(),
-            &home,
-        ))
+    /// The copy a chat works in, when it has one.
+    pub fn own_copy(&self, whose: &Whose) -> Result<Option<OwnCopy>, AgentError> {
+        let home = self.home_dir(&whose.scope)?;
+        Ok(crate::own_copy::find(&self.copies_dir(), whose, &home))
+    }
+
+    /// The copies the chats of `scope` have of the person's folder.
+    pub fn own_copies(&self, scope: &ProjectId) -> Result<Vec<OwnCopy>, AgentError> {
+        let home = self.home_dir(scope)?;
+        Ok(crate::own_copy::of_scope(&self.copies_dir(), scope, &home))
     }
 
     /// Where own copies are: beside the store, or inside the work root when there is one.

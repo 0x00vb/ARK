@@ -53,7 +53,7 @@ crates/ark-interact/src/work.rs|view|203
 crates/ark-orchestrate/src/conversation_tests.rs|work_contexts_isolate_state_and_explicit_files_and_survive_reopen_and_compaction|219
 crates/ark-orchestrate/src/orchestrator.rs|load|273
 crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|222
-crates/ark-orchestrate/src/orchestrator.rs|attempt|793
+crates/ark-orchestrate/src/orchestrator.rs|attempt|786
 crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|442
 crates/ark-orchestrate/src/tools.rs|run|361
 crates/ark-runtime/src/harness.rs|ask_inner|1247
@@ -61,7 +61,7 @@ crates/ark-runtime/src/harness.rs|handle_meta|237
 crates/ark-store/src/lib.rs|compare_put_records_impl|393
 crates/ark-ui/src/desktop.rs|run|211
 crates/ark-ui/src/host.rs|apply_client_mutation|353
-crates/ark-ui/src/host.rs|resource_basics|590
+crates/ark-ui/src/host.rs|resource_basics|589
 crates/ark-ui/src/host.rs|resource_work|385
 crates/ark-ui/src/host.rs|resource_more|515
 crates/ark-ui/src/host.rs|own_call|1208

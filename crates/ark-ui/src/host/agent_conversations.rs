@@ -367,9 +367,8 @@ impl Host {
                 return Ok(("refused", "Send files when this reply finishes"));
             }
             let scope = ProjectId(entry.agent.scope.clone());
-            let root = self
-                .engine
-                .workspace_dir(&scope)
+            let root = orchestrator
+                .chat_folder(&entry.agent.name, thread)
                 .map_err(|error| ClientMutationError::Store(error.into()))?;
             match self.client_attach(device, upload, &scope, root, &body) {
                 Ok(attached) => (body, images) = (attached.body, attached.images),

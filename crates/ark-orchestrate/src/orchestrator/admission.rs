@@ -487,7 +487,7 @@ impl Inner {
         let scope = agent
             .as_ref()
             .map_or_else(|| self.project.id.clone(), |a| ProjectId(a.scope.clone()));
-        let images = self.admit_images(&spec, &Origin::External, &scope)?;
+        let images = self.admit_images(&spec, &Origin::External, || self.persons(&scope))?;
         let expect = self.admit_expect(&spec, &scope)?;
         if matches!(target, WorkTarget::General { .. })
             && (!spec.after.is_empty()

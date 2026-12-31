@@ -807,7 +807,8 @@ async fn the_window_reads_an_agents_own_copy_and_brings_it() {
     let store = dir.path().join("store");
     let host = open(&store).await;
     let chat = agent_chat(&host, "scout", Some(&shop)).await;
-    let look = json!({ "agent": "scout", "copy": true, "diffs": true });
+    let session = chat["session"].clone();
+    let look = json!({ "agent": "scout", "session": session, "copy": true, "diffs": true });
 
     let alone = project_call(&host, "agent_folder", look.clone())
         .await
@@ -825,7 +826,10 @@ async fn the_window_reads_an_agents_own_copy_and_brings_it() {
         .to_string();
     let copy = ark_sdk::prelude::ark_runtime::own_copy::make(
         &std::fs::canonicalize(&store).unwrap().join("copies"),
-        &scope,
+        &ark_sdk::prelude::ark_runtime::own_copy::Whose {
+            scope: ProjectId(scope),
+            chat: chat["session"].as_str().unwrap().into(),
+        },
         &shop,
         "scout",
         Default::default(),
@@ -838,6 +842,9 @@ async fn the_window_reads_an_agents_own_copy_and_brings_it() {
         .await
         .unwrap();
     assert!(read.to_string().contains("two"), "{read}");
+    let other = json!({ "agent": "scout", "copy": true });
+    let other = project_call(&host, "agent_folder", other).await.unwrap();
+    assert_eq!(other["copy"], Value::Null, "another chat's: {other}");
     let seen = project_call(&host, "agent_folder", look).await.unwrap();
     assert_eq!(seen["folder"], json!(shop), "the person's folder: {seen}");
     assert_eq!(seen["copy"]["branch"], "ark/scout");
@@ -851,7 +858,7 @@ async fn the_window_reads_an_agents_own_copy_and_brings_it() {
         project_call(
             &host,
             "agent_folder",
-            json!({ "agent": "scout", "bring": seen }),
+            json!({ "agent": "scout", "session": session, "bring": seen }),
         )
     };
     let refused = bring(json!("something else")).await.unwrap_err();

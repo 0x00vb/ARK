@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use ark_core::ProjectId;
 use ark_os::git::{self, Failed};
 use serde::Serialize;
 
@@ -13,9 +14,11 @@ use crate::folder::SKIPPED;
 
 mod branches;
 mod bring;
+mod left;
 
 use branches::{base, forget_branches, free_branch, joined, marked};
 pub use bring::mend;
+pub use left::{holds_work, Ran};
 
 /// The largest diff of one file that is shown, and of all of them.
 const DIFF_FILE: usize = 256 * 1024;
@@ -32,6 +35,15 @@ const UNFINISHED: [&str; 7] = [
     "rebase-apply",
     "sequencer",
 ];
+
+/// Whose work it is: one chat of an agent. Two chats of one agent are two pieces of work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Whose {
+    /// The agent's own scope.
+    pub scope: ProjectId,
+    /// The conversation. Empty for an agent that has none.
+    pub chat: String,
+}
 
 /// A copy that exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,29 +205,50 @@ pub struct Attached<'a> {
 /// Told to an agent that shares the folder because no copy could be made of it.
 pub const SHARED: &str = "Another agent is working in this same folder now. Change only the files your task needs, and do not switch branches, commit its files or undo its changes.";
 
-/// The copy of `scope` under `copies`, when there is one of `home`.
-pub fn find(copies: &Path, scope: &str, home: &Path) -> Option<OwnCopy> {
-    let named = place(scope, home);
+/// The copy of `home` that `whose` has under `copies`.
+pub fn find(copies: &Path, whose: &Whose, home: &Path) -> Option<OwnCopy> {
+    let named = place(whose, home);
+    standing(copies, home, |name| {
+        let more = name.strip_prefix(&named);
+        more.is_some_and(|more| more.is_empty() || more.starts_with('-'))
+    })
+    .into_iter()
+    .next()
+}
+
+/// Every copy of `home` that a chat of `scope` has under `copies`.
+pub fn of_scope(copies: &Path, scope: &ProjectId, home: &Path) -> Vec<OwnCopy> {
+    let named = format!("{scope}.");
+    standing(copies, home, |name| name.starts_with(&named))
+}
+
+/// The whole copies of `home` whose names are `ours`. One made of a repository that was at this
+/// path before is not among them: its files are old.
+fn standing(copies: &Path, home: &Path, ours: impl Fn(&str) -> bool) -> Vec<OwnCopy> {
     let mut there: Vec<PathBuf> = std::fs::read_dir(copies)
-        .ok()?
+        .into_iter()
         .flatten()
-        .filter(|entry| {
-            let name = entry.file_name();
-            let more = name.to_str().and_then(|name| name.strip_prefix(&named));
-            more.is_some_and(|more| more.is_empty() || more.starts_with('-'))
-        })
+        .flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(&ours))
         .map(|entry| entry.path())
         .filter(|top| !is_cut(top) && top.join(".git").is_file())
         .collect();
+    if there.is_empty() {
+        return Vec::new();
+    }
     there.sort();
-    let (home_top, inside) = repository(home)?;
-    // One made of a repository that was at this path before is not used: its files are old.
-    let top = there.into_iter().find(|top| belongs(&home_top, top))?;
-    Some(OwnCopy {
-        top,
-        home_top,
-        inside,
-    })
+    let Some((home_top, inside)) = repository(home) else {
+        return Vec::new();
+    };
+    there
+        .into_iter()
+        .filter(|top| belongs(&home_top, top))
+        .map(|top| OwnCopy {
+            top,
+            home_top: home_top.clone(),
+            inside: inside.clone(),
+        })
+        .collect()
 }
 
 /// Every scope that has a copy under `copies`.
@@ -233,13 +266,13 @@ pub fn scopes(copies: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Make the copy of `home` for `scope`, on a new branch named after `name`, cut from the
+/// Make the copy of `home` for `whose`, on a new branch named after `name`, cut from the
 /// repository's default branch. `None` when `home` has nothing a copy could be made from: it
 /// is not in git, has no commit, is not tracked, holds repositories of its own that a copy
 /// would lack, or `copies` is inside its repository.
 pub fn make(
     copies: &Path,
-    scope: &str,
+    whose: &Whose,
     home: &Path,
     name: &str,
     attached: Attached<'_>,
@@ -266,7 +299,7 @@ pub fn make(
     }
     // The store may be in another repository, which must not take the copies for its files.
     std::fs::write(copies.join(".gitignore"), "*\n").map_err(unread)?;
-    let named = place(scope, home);
+    let named = place(whose, home);
     sweep(copies, &home_top, &named);
     let free = |top: &PathBuf| {
         let taken = |at: &Path| at.symlink_metadata().is_ok();
@@ -320,7 +353,7 @@ impl OwnCopy {
             false => "",
         };
         format!(
-            "You work in a copy of the person's repository that is only yours, on branch {}, because another agent is or was working in their folder ({}). It starts from what is committed: changes the person has not committed are not here. Commit here; the person brings your work into their folder. Files git ignores (.env, node_modules) are not here.{submodules} To start from another branch the person names, switch to a new branch cut from it.",
+            "You work in a copy of the person's repository that is only this chat's, on branch {}, because other work is or was under way in their folder ({}). It starts from what is committed: changes the person has not committed are not here. Commit here; the person brings your work into their folder. Files git ignores (.env, node_modules) are not here.{submodules} To start from another branch the person names, switch to a new branch cut from it.",
             self.branch(),
             self.home_top.join(&self.inside).display(),
         )
@@ -657,11 +690,12 @@ fn unread(error: std::io::Error) -> Failed {
     }
 }
 
-/// What the folder of the copy of `home` for `scope` is called. Another folder is another copy,
+/// What the folder of the copy of `home` for `whose` is called. Another folder is another copy,
 /// so choosing one for the agent and going back finds the first again.
-fn place(scope: &str, home: &Path) -> String {
-    let of = blake3::hash(home.to_string_lossy().as_bytes()).to_hex();
-    format!("{scope}.{}", &of[..8])
+fn place(whose: &Whose, home: &Path) -> String {
+    let of = format!("{}\0{}", whose.chat, home.to_string_lossy());
+    let of = blake3::hash(of.as_bytes()).to_hex();
+    format!("{}.{}", whose.scope, &of[..12])
 }
 
 /// Where the copy at `top` is while it is made: no agent works in it yet.
@@ -684,10 +718,11 @@ fn moved(home_top: &Path, from: &Path, to: &Path) -> Result<(), Failed> {
     git::run(home_top, &["worktree", "move", "-f", "-f", &from, &to]).map(drop)
 }
 
-/// Remove what a start or a removal that was cut left of the copies of `home` for `scope`.
-pub fn clear(copies: &Path, scope: &str, home: &Path) {
+/// Remove what a start or a removal that was cut left of the copies of `home` for the chats of
+/// `scope`.
+pub fn clear(copies: &Path, scope: &ProjectId, home: &Path) {
     if let Some((home_top, _)) = repository(home) {
-        sweep(copies, &home_top, &place(scope, home));
+        sweep(copies, &home_top, &format!("{scope}."));
     }
 }
 

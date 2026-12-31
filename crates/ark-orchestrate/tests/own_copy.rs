@@ -50,11 +50,16 @@ impl Provider for Model {
         if !called {
             self.briefs.lock().unwrap().push(brief.clone());
             if brief.contains("hand on") {
-                let objective = format!("part {{{}}}", script.unwrap_or(""));
+                let (to, what) = match brief {
+                    _ if brief.contains("hand on twice") => ("tester", "hand on to writer"),
+                    _ if brief.contains("to writer") => ("writer", "part"),
+                    _ => ("tester", "part"),
+                };
+                let objective = format!("{what} {{{}}}", script.unwrap_or(""));
                 let objective = objective.replace("{", "[[").replace("}", "]]");
                 return Ok(call(
                     "agents.delegate",
-                    json!({ "to": "tester", "objective": objective }),
+                    json!({ "to": to, "objective": objective }),
                 ));
             }
             if let Some(path) = script.and_then(|script| script.strip_prefix("write ")) {
@@ -145,7 +150,6 @@ fn repo() -> tempfile::TempDir {
 }
 
 struct World {
-    ark: Ark,
     o: Orchestrator,
     m: Arc<Model>,
 }
@@ -178,7 +182,7 @@ async fn world(store: &Path, folder: &Path) -> World {
         .configure_models(move |b| b.provider("m", mm as Arc<dyn Provider>))
         .build()
         .unwrap();
-    for agent in ["coder", "tester"] {
+    for agent in ["coder", "tester", "writer"] {
         if o.agent(agent).is_none() {
             let spec = AgentSpec::new(agent)
                 .model("m")
@@ -186,18 +190,22 @@ async fn world(store: &Path, folder: &Path) -> World {
             let spec = spec.allow_mutate(true);
             let spec = match agent {
                 "coder" => spec.delegates_to(["tester"]),
+                "tester" => spec.delegates_to(["writer"]),
                 _ => spec,
             };
             o.spawn(spec).await.unwrap();
         }
     }
-    World { ark, o, m }
+    World { o, m }
 }
 
 impl World {
     fn folder(&self, agent: &str) -> PathBuf {
-        let scope = ark_core::ProjectId(self.o.agent(agent).unwrap().scope);
-        self.ark.engine().workspace_dir(&scope).unwrap()
+        self.o.chat_folder(agent, None).unwrap()
+    }
+
+    fn chat_folder(&self, agent: &str, chat: &str) -> PathBuf {
+        self.o.chat_folder(agent, Some(chat)).unwrap()
     }
 
     /// `coder` starts on `script` in the person's folder and stays at work.
@@ -214,6 +222,19 @@ impl World {
         let done = self.o.run(agent, said(text)).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
         done
+    }
+
+    /// One message in a chat of `agent` that is not its first.
+    async fn done_in(&self, agent: &str, chat: &str, text: &str) -> TaskRecord {
+        let mut spec = said(text);
+        spec.thread = Some(chat.into());
+        let done = self.o.run(agent, spec).await.unwrap();
+        assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+        done
+    }
+
+    fn persons(&self) -> PathBuf {
+        self.o.chat_folder("coder", Some("no such chat")).unwrap()
     }
 
     async fn let_go(&self, task: &str) {
@@ -314,7 +335,7 @@ async fn unmerged_work_stays_and_is_brought_whole() {
         .await;
     let own = w.folder("tester");
 
-    let seen = w.o.agent_copy("tester").await.unwrap().unwrap();
+    let seen = w.o.agent_copy("tester", None).await.unwrap().unwrap();
     assert_eq!(seen.look.branch, "label");
     assert_eq!(seen.look.into, "main");
     assert_eq!(seen.look.bring, Bring::Ready);
@@ -324,7 +345,7 @@ async fn unmerged_work_stays_and_is_brought_whole() {
         .diff
         .as_ref()
         .is_some_and(|diff| diff.contains("+label")));
-    assert!(w.o.agent_copy("coder").await.unwrap().is_none());
+    assert!(w.o.agent_copy("coder", None).await.unwrap().is_none());
 
     w.let_go(&coder).await;
     // Its next message, now that nobody else is at work, still finds its earlier work.
@@ -334,7 +355,10 @@ async fn unmerged_work_stays_and_is_brought_whole() {
         "unsaved work is not removed"
     );
 
-    let brought = w.o.bring_agent("tester", &seen.look.seen).await.unwrap();
+    let brought =
+        w.o.bring_agent("tester", None, &seen.look.seen)
+            .await
+            .unwrap();
     assert_eq!(brought, 2);
     for file in ["label.txt", "loose.txt"] {
         assert!(repo.path().join(file).exists(), "{file}");
@@ -364,7 +388,7 @@ async fn a_conflict_or_an_unsaved_file_is_named_and_changes_nothing() {
     .await;
     w.let_go(&coder).await;
 
-    let look = w.o.agent_copy("tester").await.unwrap().unwrap().look;
+    let look = w.o.agent_copy("tester", None).await.unwrap().unwrap().look;
     let files = vec!["notes.txt".to_string()];
     assert_eq!(
         look.bring,
@@ -372,15 +396,21 @@ async fn a_conflict_or_an_unsaved_file_is_named_and_changes_nothing() {
             files: files.clone()
         }
     );
-    assert!(w.o.bring_agent("tester", &look.seen).await.is_err());
+    assert!(w.o.bring_agent("tester", None, &look.seen).await.is_err());
 
     git(repo.path(), &["commit", "-q", "-a", "-m", "mine"]);
     let head = git(repo.path(), &["rev-parse", "HEAD"]);
-    let stale = w.o.bring_agent("tester", &look.seen).await.unwrap_err();
+    let stale =
+        w.o.bring_agent("tester", None, &look.seen)
+            .await
+            .unwrap_err();
     assert!(stale.to_string().contains("Look again"), "{stale}");
-    let look = w.o.agent_copy("tester").await.unwrap().unwrap().look;
+    let look = w.o.agent_copy("tester", None).await.unwrap().unwrap().look;
     assert_eq!(look.bring, Bring::Conflict { files });
-    let refused = w.o.bring_agent("tester", &look.seen).await.unwrap_err();
+    let refused =
+        w.o.bring_agent("tester", None, &look.seen)
+            .await
+            .unwrap_err();
     assert!(refused.to_string().contains("notes.txt"), "{refused}");
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD"]), head);
     assert_eq!(git(repo.path(), &["status", "--porcelain"]), "");
@@ -403,14 +433,14 @@ async fn an_ignored_file_of_the_person_is_never_written_over() {
     )
     .await;
     w.let_go(&coder).await;
-    let look = w.o.agent_copy("tester").await.unwrap().unwrap().look;
+    let look = w.o.agent_copy("tester", None).await.unwrap().unwrap().look;
     assert_eq!(
         look.bring,
         Bring::Unsaved {
             files: vec!["local.env".into()]
         }
     );
-    assert!(w.o.bring_agent("tester", &look.seen).await.is_err());
+    assert!(w.o.bring_agent("tester", None, &look.seen).await.is_err());
     assert_eq!(
         std::fs::read_to_string(repo.path().join("local.env")).unwrap(),
         "mine\n"
@@ -427,8 +457,11 @@ async fn work_on_both_sides_is_joined() {
     std::fs::write(repo.path().join("cart.txt"), "zero\none\ntwo\nthree\n").unwrap();
     git(repo.path(), &["commit", "-q", "-m", "mine", "cart.txt"]);
     let mine = git(repo.path(), &["rev-parse", "HEAD"]);
-    let look = w.o.agent_copy("tester").await.unwrap().unwrap().look;
-    assert_eq!(w.o.bring_agent("tester", &look.seen).await.unwrap(), 1);
+    let look = w.o.agent_copy("tester", None).await.unwrap().unwrap().look;
+    assert_eq!(
+        w.o.bring_agent("tester", None, &look.seen).await.unwrap(),
+        1
+    );
     assert_eq!(git(repo.path(), &["rev-parse", "HEAD^1"]), mine);
     assert_eq!(
         git(repo.path(), &["log", "-1", "--format=%an %s"]),
@@ -489,7 +522,7 @@ fn a_restart_goes_on_in_the_same_copy() {
         assert_eq!(git(repo.path(), &["rev-parse", "label^"]), main);
         assert_eq!(git(repo.path(), &["rev-parse", "qty^"]), main);
         assert_eq!(git(repo.path(), &["worktree", "list"]).lines().count(), 2);
-        assert!(w.o.agent_copy("tester").await.unwrap().is_some());
+        assert!(w.o.agent_copy("tester", None).await.unwrap().is_some());
     });
 }
 
@@ -522,9 +555,9 @@ async fn a_detached_folder_gives_a_copy_and_takes_nothing_until_it_has_a_branch(
     let coder = w.coder_at_work("true").await;
     w.done("tester", &format!("[[{LABEL}]]")).await;
     w.let_go(&coder).await;
-    let look = w.o.agent_copy("tester").await.unwrap().unwrap().look;
+    let look = w.o.agent_copy("tester", None).await.unwrap().unwrap().look;
     assert_eq!(look.bring, Bring::NoBranch);
-    assert!(w.o.bring_agent("tester", &look.seen).await.is_err());
+    assert!(w.o.bring_agent("tester", None, &look.seen).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -540,14 +573,14 @@ async fn an_ignored_file_where_the_agent_made_a_folder_stays() {
     )
     .await;
     w.let_go(&coder).await;
-    let look = w.o.agent_copy("tester").await.unwrap().unwrap().look;
+    let look = w.o.agent_copy("tester", None).await.unwrap().unwrap().look;
     assert_eq!(
         look.bring,
         Bring::Unsaved {
             files: vec!["data".into()]
         }
     );
-    assert!(w.o.bring_agent("tester", &look.seen).await.is_err());
+    assert!(w.o.bring_agent("tester", None, &look.seen).await.is_err());
     assert_eq!(
         std::fs::read_to_string(repo.path().join("data")).unwrap(),
         "mine\n"
@@ -560,16 +593,18 @@ async fn nothing_is_brought_under_an_agent_at_work_and_a_cancel_frees_the_folder
     let w = world(store.path(), repo.path()).await;
     let coder = w.coder_at_work("true").await;
     w.done("tester", &format!("[[{LABEL}]]")).await;
-    let copy = w.o.agent_copy("tester").await.unwrap().unwrap();
+    let copy = w.o.agent_copy("tester", None).await.unwrap().unwrap();
     assert!(copy.working);
-    let refused = w.o.bring_agent("tester", &copy.look.seen).await;
+    let refused = w.o.bring_agent("tester", None, &copy.look.seen).await;
     let refused = refused.unwrap_err().to_string();
-    assert!(refused.contains("Another agent is working"), "{refused}");
+    assert!(refused.contains("An agent is working"), "{refused}");
     assert!(!repo.path().join("label.txt").exists());
 
     w.o.cancel(&coder).unwrap();
     w.o.wait(&coder).await.unwrap();
-    w.o.bring_agent("tester", &copy.look.seen).await.unwrap();
+    w.o.bring_agent("tester", None, &copy.look.seen)
+        .await
+        .unwrap();
     w.done("tester", "[[echo here > here.txt]]").await;
     assert!(repo.path().join("here.txt").exists());
 }
@@ -599,7 +634,7 @@ async fn a_copy_that_names_another_repository_is_not_followed() {
     w.let_go(&coder).await;
     let elsewhere = format!("gitdir: {}\n", other.path().join(".git").display());
     std::fs::write(own.join(".git"), elsewhere).unwrap();
-    assert!(w.o.agent_copy("tester").await.unwrap().is_none());
+    assert!(w.o.agent_copy("tester", None).await.unwrap().is_none());
     assert!(own.join("label.txt").exists(), "its files stay");
 }
 
@@ -661,4 +696,134 @@ async fn a_bring_cut_before_a_restart_is_put_back_before_anyone_works() {
     let notes = std::fs::read_to_string(repo.path().join("notes.txt")).unwrap();
     assert_eq!(notes, "the person is writing this\n");
     assert_eq!(git(repo.path(), &["for-each-ref", "refs/worktree"]), "");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_chats_of_one_agent_at_once_keep_their_work_apart() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    let main = git(repo.path(), &["rev-parse", "main"]);
+    let second = w.o.start_thread("coder").unwrap();
+
+    let first = w.coder_at_work(QTY).await;
+    let more = "; echo loose > loose.txt";
+    w.done_in("coder", &second, &format!("[[{LABEL}{more}]]"))
+        .await;
+    assert_eq!(git(repo.path(), &["rev-parse", "qty^"]), main);
+    assert_eq!(git(repo.path(), &["rev-parse", "label^"]), main);
+    assert_eq!(w.folder("coder"), w.persons());
+    let own = w.chat_folder("coder", &second);
+    assert_ne!(own, w.persons());
+
+    // Each next message, also while the other chat works, finds its own work and no other.
+    let is = |name: &str| format!("test \"$(git branch --show-current)\" = {name}");
+    w.done_in(
+        "coder",
+        &second,
+        &format!("[[{}; test -f loose.txt]]", is("label")),
+    )
+    .await;
+    w.let_go(&first).await;
+    let first = w.coder_at_work(&is("qty")).await;
+    w.done_in("coder", &second, &format!("[[{}]]", is("label")))
+        .await;
+    w.let_go(&first).await;
+    assert!(!repo.path().join("loose.txt").exists());
+
+    assert!(w.o.agent_copy("coder", None).await.unwrap().is_none());
+    let seen =
+        w.o.agent_copy("coder", Some(&second))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(seen.look.branch, "label");
+    let brought =
+        w.o.bring_agent("coder", Some(&second), &seen.look.seen)
+            .await;
+    assert_eq!(brought.unwrap(), 2);
+    assert!(repo.path().join("loose.txt").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_with_unfinished_work_in_the_persons_folder_stays_there() {
+    for (work, finds) in [
+        ("echo mine > mine.txt", "test -f mine.txt"),
+        (QTY, "grep -q four cart.txt"),
+        ("rm cart.txt", "test ! -f cart.txt"),
+    ] {
+        let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+        let w = world(store.path(), repo.path()).await;
+        w.done("tester", &format!("[[{work}]]")).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let coder = w.coder_at_work("echo other > other.txt").await;
+        w.done("tester", &format!("[[{finds}]]")).await;
+        assert_eq!(w.folder("tester"), w.persons(), "{work}");
+        let told = w.m.briefs.lock().unwrap()[2].contains("Another agent is working in this same");
+        assert!(told, "{work}");
+        // A chat that left nothing there gets a copy, whatever the others left.
+        w.done("writer", "[[true > none.txt]]").await;
+        assert_ne!(w.folder("writer"), w.persons(), "{work}");
+        w.let_go(&coder).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_work_is_merged_starts_again_from_the_default_branch() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    w.done("tester", &format!("[[{LABEL}]]")).await;
+    git(repo.path(), &["switch", "-q", "main"]);
+    git(repo.path(), &["merge", "-q", "label"]);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let coder = w.coder_at_work("echo other > other.txt").await;
+    w.done("tester", "[[test -f label.txt; echo next > next.txt]]")
+        .await;
+    assert_ne!(w.folder("tester"), w.persons());
+    assert!(!repo.path().join("next.txt").exists());
+    w.let_go(&coder).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn work_handed_on_twice_stays_in_the_copy_of_the_chat_that_asked() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    let second = w.o.start_thread("coder").unwrap();
+    let first = w.coder_at_work("true").await;
+    w.done_in("coder", &second, "hand on twice [[echo part > part.txt]]")
+        .await;
+    let own = w.chat_folder("coder", &second);
+    assert_ne!(own, w.persons());
+    assert!(own.join("part.txt").exists());
+    assert!(!repo.path().join("part.txt").exists());
+    assert_eq!(w.folder("tester"), w.persons());
+    assert_eq!(w.folder("writer"), w.persons());
+    assert_eq!(git(repo.path(), &["worktree", "list"]).lines().count(), 2);
+    w.let_go(&first).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_work_of_a_chat_that_was_deleted_is_kept() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    let coder = w.coder_at_work("true").await;
+    w.done("tester", &format!("[[{LABEL}; echo loose > loose.txt]]"))
+        .await;
+    let (own, chat) = (w.folder("tester"), w.o.default_thread("tester").unwrap());
+    let db = rusqlite::Connection::open(store.path().join("meta.db")).unwrap();
+    db.execute("DELETE FROM sessions WHERE id=?1", [&chat])
+        .unwrap();
+    w.done("tester", "[[test ! -f loose.txt; echo new > new.txt]]")
+        .await;
+    w.let_go(&coder).await;
+    assert_ne!(w.o.default_thread("tester").unwrap(), chat);
+    assert_ne!(w.folder("tester"), own, "a new chat is new work");
+    let loose = std::fs::read_to_string(own.join("loose.txt")).unwrap();
+    assert_eq!(loose, "loose\n");
+    let seen =
+        w.o.agent_copy("tester", Some(&chat))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(seen.look.branch, "label");
+    assert_eq!(seen.look.files.len(), 2);
 }

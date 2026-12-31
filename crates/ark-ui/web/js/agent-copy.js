@@ -1,4 +1,4 @@
-// An agent's own copy of the person's folder (ADR 0190): one line over its chat's composer with
+// A chat's own copy of the person's folder (ADR 0190): one line over its composer with
 // the branch it is on and what changed there, and the view that shows the changes and brings
 // them. The words for why they cannot be brought come from the runtime.
 
@@ -8,7 +8,8 @@ import { fileSection, OPEN } from "./turn-changes.js";
 /// The line asks again at most this often while agents work.
 const EVERY = 4000;
 const files = (n) => `${n} file${n === 1 ? "" : "s"}`;
-const read = async (api, of, more) => (await api.call("agent_copy", { project: of.project, agent: of.agent, copy: true, ...more })).copy || null;
+const chatOf = (of) => ({ project: of.project, agent: of.agent, session: of.session || "" });
+const read = async (api, of, more) => (await api.call("agent_copy", { ...chatOf(of), copy: true, ...more })).copy || null;
 
 /// What the agent is asked when only it can settle why its work cannot be brought.
 const ASK = {
@@ -17,14 +18,14 @@ const ASK = {
   repository: (copy) => `${copy.repositories.join(", ")} is a repository of its own inside mine. If its files belong here, make them plain files of this repository and commit them. If not, move it out of the folder.`,
 };
 
-/// The line. `target()` is `{ project, agent, name }` of the chat on screen, or null; `write`
+/// The line. `target()` is `{ project, agent, session, name }` of the chat on screen, or null; `write`
 /// puts text in its composer.
 export function copyLine(api, { target, write }) {
   const el = h("div.place-line", { role: "status", "data-tone": "branch", hidden: true });
   let drawn = "";
   let asked = 0;
   let timer = 0;
-  const same = (of) => { const now = target(); return !!now && now.project === of.project && now.agent === of.agent; };
+  const same = (of) => { const now = target(); return !!now && JSON.stringify(chatOf(now)) === JSON.stringify(chatOf(of)); };
   const draw = (of, copy) => {
     const n = copy?.files.length || 0;
     const sig = copy && (n || copy.working || copy.says) ? JSON.stringify([of, copy.branch, n, !!copy.says]) : "";
@@ -72,7 +73,7 @@ export function copyView(el, api, first) {
     button.disabled = true;
     const { of, after } = now;
     try {
-      const { brought } = await api.call("agent_copy", { project: of.project, agent: of.agent, bring: copy.seen });
+      const { brought } = await api.call("agent_copy", { ...chatOf(of), bring: copy.seen });
       api.toast(`${files(brought)} brought into ${copy.into}`);
       after();
     } catch (error) {

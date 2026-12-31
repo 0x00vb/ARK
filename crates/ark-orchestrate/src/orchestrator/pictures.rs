@@ -5,14 +5,14 @@ use super::*;
 use crate::record::TaskImage;
 
 impl Inner {
-    /// What was admitted for `spec`, or why it is refused. Pictures belong to a message the
+    /// What was admitted for `spec` from the folder `root`, or why it is refused. Pictures belong to a message the
     /// person sent from their own chat: delegation, `agents.start`, schedules,
     /// group turns and results posted into a chat refuse them.
     pub(super) fn admit_images(
         &self,
         spec: &TaskSpec,
         origin: &Origin,
-        scope: &ProjectId,
+        root: impl FnOnce() -> Result<std::path::PathBuf, OrchError>,
     ) -> Result<Vec<TaskImage>, OrchError> {
         if spec.images.is_empty() {
             return Ok(Vec::new());
@@ -28,7 +28,7 @@ impl Inner {
                 "pictures go only with a message the person sends".into(),
             ));
         }
-        let root = self.engine.workspace_dir(scope)?;
+        let root = root()?;
         let paths = spec.images.clone();
         let read = off_the_runtime(|| ark_files::images(&root, &paths))
             .map_err(|error| OrchError::NotAllowed(error.to_string()))?;
@@ -42,22 +42,42 @@ impl Inner {
             .collect())
     }
 
-    /// The admitted pictures as the model is shown them. A file that is not in the folder of
-    /// `scope` (`whose`: how the failure names it) or is another file since admission fails
-    /// the turn, naming it.
+    /// The pictures of a run of `owner` that works in `folder`. Those of submitted work are the
+    /// person's files; a chat's are where the chat works.
+    pub(super) async fn run_pictures(
+        &self,
+        task: &TaskRecord,
+        scope: &str,
+        folder: std::path::PathBuf,
+        owner: &str,
+    ) -> Result<Vec<ark_model::Picture>, String> {
+        let root = match task.submission {
+            Some(_) => self
+                .persons(&ProjectId(scope.into()))
+                .map_err(|error| error.to_string())?,
+            None => folder,
+        };
+        let whose = format!("{owner}'s folder");
+        self.start_pictures(&task.images, root, &whose).await
+    }
+
+    /// The person's folder of `scope`.
+    pub(super) fn persons(&self, scope: &ProjectId) -> Result<std::path::PathBuf, OrchError> {
+        Ok(self.engine.home_dir(scope)?)
+    }
+
+    /// The admitted pictures as the model is shown them. A file that is not in the folder `root`
+    /// (`whose`: how the failure names it) or is another file since admission fails the turn,
+    /// naming it.
     pub(super) async fn start_pictures(
         &self,
         admitted: &[TaskImage],
-        scope: &ProjectId,
+        root: std::path::PathBuf,
         whose: &str,
     ) -> Result<Vec<ark_model::Picture>, String> {
         if admitted.is_empty() {
             return Ok(Vec::new());
         }
-        let root = self
-            .engine
-            .workspace_dir(scope)
-            .map_err(|error| error.to_string())?;
         let admitted = admitted.to_vec();
         let whose = whose.to_string();
         tokio::task::spawn_blocking(move || read_admitted(&root, &admitted, &whose))
@@ -127,9 +147,10 @@ impl Orchestrator {
                 Ok(serde_json::from_value::<admission::Submission>(value)?.images)
             },
         )?;
+        let root = self.inner.engine.home_dir(&self.project().id)?;
         let pictures = self
             .inner
-            .start_pictures(&admitted, &self.project().id, "the project folder")
+            .start_pictures(&admitted, root, "the project folder")
             .await
             .map_err(OrchError::NotAllowed)?;
         Ok((admitted.into_iter().map(|i| i.path).collect(), pictures))

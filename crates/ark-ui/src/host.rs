@@ -71,7 +71,7 @@ use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, Vau
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld};
 use ark_sdk::prelude::ark_runtime::{
-    instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
+    instructions, learn::Signal, own_copy::Whose, Expect, Restored, STATE_DIGEST_ITEMS,
 };
 use ark_sdk::prelude::*;
 use base64::Engine as _;
@@ -3673,9 +3673,6 @@ impl Host {
         };
         let here_agent = agent.is_some();
         let project = agent.filter(|p| p.workspace.is_some()).unwrap_or(project);
-        // An agent of another computer: that computer opens the shell in the agent's own
-        // folder. One that does not know the field opens the project's.
-        let far_agent = if place.is_empty() { "" } else { name };
         // A project that mirrors a joined computer's has its folder there: the shell opens on
         // that computer through its anchor chat, never a copy here and never a shell on this
         // runtime.
@@ -3710,7 +3707,10 @@ impl Host {
             input: json!({
                 "cols": params["cols"],
                 "rows": params["rows"],
-                "agent": far_agent,
+                // The computer it opens on finds the folder that chat works in. One that does not
+                // know the fields opens the project's.
+                "agent": name,
+                "chat": params["chat"],
             }),
         };
 
@@ -3945,7 +3945,13 @@ impl Host {
         );
         let project = self.resource_project(&r)?;
         let scope = self.resource_scope(&r, &project)?;
-        let workspace = self.engine.workspace_dir(&scope)?;
+        let workspace = match scope == project.id {
+            true => self.engine.workspace_dir(&scope)?,
+            false => self.engine.chat_dir(&Whose {
+                scope: scope.clone(),
+                chat: r.location.session.clone(),
+            })?,
+        };
         use ResourceOperationKind as O;
         let call = ResourceCall {
             r,
@@ -4058,11 +4064,9 @@ impl Host {
             }
             O::TerminalOpen => {
                 let size = |k: &str, d: u64| n(k).unwrap_or(d).clamp(2, 1000) as u16;
-                // An agent with a folder of its own opens its shell there, as on this computer.
-                let workspace = match self.local_agent_project(&project, &s("agent"))? {
-                    Some(own) if own.workspace.is_some() => self.engine.workspace_dir(&own.id)?,
-                    _ => workspace,
-                };
+                let folder =
+                    self.agent_chat_folder(&project, &s("agent"), input["chat"].as_str())?;
+                let workspace = folder.unwrap_or(workspace);
                 let opened = self.terminals.open(
                     &self.feed,
                     project.id.as_str(),
@@ -4321,9 +4325,10 @@ impl Host {
             O::FileVersion => crate::files::version(&workspace, self.resource_path(&r, &input)),
             O::FileRestore => {
                 let id = ArtifactId(s("artifact"));
+                let engine = (*self.engine).clone().working_in(&scope, workspace);
                 // `check` only says whether this version is the one a restore put back.
                 if input["check"] == true {
-                    let last = self.engine.restored(&scope, &id)?;
+                    let last = engine.restored(&scope, &id)?;
                     return Ok(json!({
                         "restored": last.is_some(), "undo": last.and_then(|last| last.undo),
                     }));
@@ -4336,7 +4341,7 @@ impl Host {
                     (false, Some(Value::Null)) => Expect::Gone,
                     _ => anyhow::bail!("Reload the window to restore files"),
                 };
-                let restored = self.engine.restore_file(&scope, &id, &expect)?;
+                let restored = engine.restore_file(&scope, &id, &expect)?;
                 if let Restored::Done { path, .. } = &restored {
                     self.files_changed(&scope, std::slice::from_ref(path));
                     self.learn_in(scope.as_str(), Signal::Undone { path: path.clone() });

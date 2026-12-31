@@ -24,7 +24,7 @@ const added = "diff --git a/notes.md b/notes.md\\n--- /dev/null\\n+++ b/notes.md
 const state = window.state = {
   copies: { cto: { branch: "ark/cto", into: "main", seen: "s1", state: "ready", working: false, says: null,
     files: [{ path: "src/total.js", kind: "changed", diff }, { path: "notes.md", kind: "added", diff: added }] } },
-  calls: [], toasts: [], orch: [], fail: "", target: { project: "p", agent: "cto", name: "CTO" },
+  calls: [], toasts: [], orch: [], fail: "", target: { project: "p", agent: "cto", session: "c1", name: "CTO" },
 };
 let view = null;
 window.api = {
@@ -37,7 +37,8 @@ window.api = {
       state.copies[params.agent] = null;
       return { brought };
     }
-    return { copy: structuredClone(state.copies[params.agent] || null) };
+    const held = params.session === state.elsewhere ? null : state.copies[params.agent];
+    return { copy: structuredClone(held || null) };
   },
   openSide(id, title, make, params) {
     if (view) return view.update(params);
@@ -112,7 +113,7 @@ for (const theme of ["light", "dark"]) test(`the line says the branch, and Revie
   await button(page, "Bring to main").click();
   await page.getByText("No changes to bring.").waitFor();
   await line(page).waitFor({ state: "hidden" });
-  assert.deepEqual(await page.evaluate(() => [window.state.toasts, window.state.calls.filter((c) => c.bring)]), [["2 files brought into main"], [{ project: "p", agent: "cto", bring: "s1" }]]);
+  assert.deepEqual(await page.evaluate(() => [window.state.toasts, window.state.calls.filter((c) => c.bring)]), [["2 files brought into main"], [{ project: "p", agent: "cto", session: "c1", bring: "s1" }]]);
 }, { theme }));
 
 test("a conflict is named, cannot be brought, and is handed to the agent unsent", () => open(async (page) => {
@@ -184,6 +185,17 @@ test("the line follows the chat on screen and the agents' news, and is not there
   await line(page).waitFor();
   assert.equal(await line(page).innerText(), "ark/cmo");
   assert.equal(await button(page, "Review").count(), 0);
+}));
+
+test("another chat of the agent does not show this one's work", () => open(async (page) => {
+  await line(page).waitFor();
+  for (const session of ["c2", ""]) {
+    await page.evaluate((session) => { window.state.elsewhere = session; window.state.target = { ...window.state.target, session }; void window.view.refreshExchanges(); }, session);
+    await line(page).waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.state.calls.at(-1).session), session);
+    await page.evaluate(() => { window.state.target = { ...window.state.target, session: "c1" }; void window.view.refreshExchanges(); });
+    await line(page).waitFor();
+  }
 }));
 
 test("at 390 px the line and its button fit", () => open(async (page) => {

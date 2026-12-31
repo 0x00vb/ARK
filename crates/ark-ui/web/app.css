@@ -3307,8 +3307,8 @@ p.task-panel-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 
 .now-col { max-width: 720px; margin: 0 auto; padding: 24px 24px 64px; box-sizing: border-box; }
 .now-calm { padding: 32px 0 16px; display: grid; place-items: center; }
 .now-group + .now-group { margin-top: 20px; }
-.now-face, .now-time { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.now-face svg, .now-time svg { max-width: 100%; }
+.now-face { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; color: var(--text-2); }
+.now-face svg { max-width: 100%; }
 .now-row { flex: 1; min-width: 0; width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
 .now-row:active { scale: 0.99; }
 .now-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }

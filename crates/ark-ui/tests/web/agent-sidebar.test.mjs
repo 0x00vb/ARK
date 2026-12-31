@@ -3213,8 +3213,8 @@ test("a long note title is read whole on a phone", () => fixture(async (page, { 
 
 test("Now shows what waits, answers it here, and the sidebar counts it", () => fixture(async (page, { control, emit }) => {
   await seed(page, control, "now");
-  await page.locator(".now-group", { hasText: "Today" }).waitFor();
-  assert.equal(await page.locator(".now .empty").count(), 0, "not calm while today has something");
+  await page.getByText("Nothing needs you").waitFor();
+  assert.equal(await page.locator(".now .now-row", { hasText: "Call the bank" }).count(), 0, "a task due today shows in Tasks only");
   await emit({ kind: "approval", id: 7, session: "", project: "a", line: "Send the invoice to Ada", request: { agent: "Mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }, { label: "Not now", decision: "deny" }] });
   const ask = page.locator(".now-ask", { hasText: "Send the invoice to Ada" });
   await ask.waitFor();

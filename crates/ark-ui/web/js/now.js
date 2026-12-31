@@ -1,4 +1,4 @@
-// Now: what needs the person, what is being done, what is next today, and what was done: what was
+// Now: what needs the person, what is being done, and what was done: what was
 // asked, what the agent answered and the files it left (ADR 0183). It is the first place to look and
 // the only list of what waits: the questions of this computer and of the ones it reaches are
 // answered here. A row opens its work beside Now, in the panel Tasks uses: its ticket, else what
@@ -8,7 +8,7 @@ import { h, icon, clip, duration, agentFace, waitingWords } from "./dom.js";
 import { waitOf } from "./sidebar.js";
 import { approvalCard } from "./conversation.js";
 import { emptyState } from "./empty.js";
-import { dayFrom, dueWords, readDue } from "./due.js";
+import { dayFrom, dueWords } from "./due.js";
 import { plainFailure } from "./failure.js";
 import { KIND_ICON, kindOf, shownName } from "./file.js";
 import { markdown } from "./md.js";
@@ -76,9 +76,9 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
   const show = (target) => panel.show(target, { focus: "panel" });
   const showTicket = (w) => show({ at: w.id, task: w });
 
-  const face = (project, name, size = 36) => {
+  const face = (project, name) => {
     const a = agents.find((x) => x.name === name && (!project || x.project === project));
-    return h("span.now-face", name ? agentFace(name, size, a?.look || "") : icon("check"));
+    return h("span.now-face", name ? agentFace(name, 36, a?.look || "") : icon("check"));
   };
   // Under the work: what its agent waits for, then who it is, unless the title says it.
   const saidOf = ({ agent, title }) => {
@@ -247,7 +247,6 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
 
   function read() {
     const inScope = store.deps.scopeFilter();
-    const today = dayFrom(0), items = store.items();
     // What needs the person and what they have not seen show whatever project is picked, as they
     // are counted; the rest follows it.
     const asked = questions().filter((q) => !q.agent || q.where || agents.some((a) => a.name === q.agent));
@@ -257,7 +256,6 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
       asked,
       waits: store.items(true).filter((w) => w.status === "ask" && !w.question),
       working: atWork.flatMap(worksOf),
-      today: items.filter((w) => w.state === "todo" && w.status !== "ask" && readDue(w.due) && readDue(w.due).day <= today).sort((a, b) => readDue(a.due).ms - readDue(b.due).ms),
       failed: waiting.done.filter((n) => n.kind === "failed"),
       days: byDay(waiting.done.filter((n) => n.kind !== "failed" && (!n.done?.seen || followed(n)))),
     };
@@ -287,14 +285,13 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
   function draw() {
     const v = read();
     panel.draw();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title, waitOf(w.agent)]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title, waitOf(w.agent)]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return mark(v.working);
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
     const onClear = document.activeElement?.matches(".now-clear");
     const kept = new Map([...col.querySelectorAll(".now-ask")].map((row) => [row.dataset.id, row]));
-    // Calm only when there is nothing for the person to do, a task due today or before included.
-    const quiet = !v.asked.length && !v.waits.length && !v.failed.length && !v.today.length;
+    const quiet = !v.asked.length && !v.waits.length && !v.failed.length;
     col.querySelector(":scope > .now-calm")?.remove();
     if (quiet && waiting.loaded) col.prepend(h("div.now-calm", emptyState({ pose: "friendly", line: "Nothing needs you",
       // With no agent yet there is nothing to wait for: the way on is to ask for something.
@@ -310,7 +307,6 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
       sub: saidOf(row),
       end: h("span.agent-live-state", { "data-state": "working", role: "img", "aria-label": "Working" }), open: () => show(working(row)),
     })));
-    section("today", "Today", v.today.map((w) => line({ id: w.id, task: true, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => showTicket(w) })));
     const days = new Set(v.days.map(({ day }) => day));
     for (const name of groups.keys()) if (name.startsWith("done:") && !days.has(name.slice(5))) section(name, "", []);
     for (const { day, rows } of v.days) {

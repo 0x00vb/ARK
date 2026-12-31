@@ -2891,7 +2891,7 @@ async function nowTicket(page) {
   const ticket = async () => (await page.evaluate(() => window.ark.call("board"))).items.find((w) => w.title === "Put the new prices on the site");
   assert.deepEqual([(await ticket()).state, (await ticket()).owner], ["doing", "writer"], "at work on the board too");
   await shot(page, "now-ticket-working");
-  await page.getByRole("region", { name: "Today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
+  await page.getByRole("region", { name: "Done today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
   assert.equal((await ticket()).state, "done");
   await panel.getByText("Reading the price list, then I update the page.").waitFor();
   await shot(page, "now-ticket-done");

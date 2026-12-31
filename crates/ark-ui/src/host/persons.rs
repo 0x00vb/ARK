@@ -608,7 +608,7 @@ impl Host {
                 let scope = ProjectId(agent.scope.clone());
                 let now = self
                     .engine
-                    .workspace_dir(&scope)
+                    .home_dir(&scope)
                     .map_err(unavailable)?
                     .to_string_lossy()
                     .into_owned();

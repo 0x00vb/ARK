@@ -21,7 +21,6 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use ark_sdk::prelude::{ark_files, ark_os};
 use ark_store::Store;
@@ -225,28 +224,11 @@ fn select_on(dir: &Path, side: Side) -> anyhow::Result<Selection> {
 
 /// The files `git ls-files` lists in `dir` for `which`, or `None` when git cannot say.
 fn git_files(dir: &Path, which: &[&str]) -> Option<Vec<String>> {
-    let mut git = Command::new("git");
-    ark_os::process::scrub_runtime_credentials(&mut git);
-    let out = git
-        .arg("-C")
-        .arg(dir)
-        // A repository inside the project must not start a program from its settings.
-        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
-        .args(which)
-        // The folder decides, not the caller's environment.
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
+    let mut args = vec!["ls-files", "-z"];
+    args.extend(which);
+    let out = ark_os::git::run(dir, &args).ok()?;
     Some(
-        out.stdout
-            .split(|b| *b == 0)
+        out.split(|b| *b == 0)
             .filter_map(|p| String::from_utf8(p.to_vec()).ok())
             // An untracked folder that is a repository of its own shows as `name/`.
             .filter(|p| !p.is_empty() && !p.ends_with('/'))

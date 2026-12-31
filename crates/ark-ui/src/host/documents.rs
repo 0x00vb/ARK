@@ -61,7 +61,7 @@ pub(super) async fn of(
     designs: bool,
 ) -> anyhow::Result<Value> {
     let project = &o.project().id;
-    let mut folders = vec![(engine.workspace_dir(project)?, chat_of(engine, project)?)];
+    let mut folders = vec![(engine.home_dir(project)?, chat_of(engine, project)?)];
     for agent in o.agents() {
         if agent.state == AgentState::Terminated {
             continue;
@@ -75,7 +75,7 @@ pub(super) async fn of(
                 continue;
             };
             // An agent whose folder is gone has no documents; the others still show.
-            match engine.workspace_dir(&scope) {
+            match engine.home_dir(&scope) {
                 Ok(folder) if folders.iter().any(|(have, _)| *have == folder) => {}
                 Ok(folder) => folders.push((folder, session)),
                 Err(_) => {}

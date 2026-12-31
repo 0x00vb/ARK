@@ -1,3 +1,12 @@
+# An agent has its own copy of the folder while another works there (branch `agent-worktrees`) (2026-12-31)
+
+| Item | State |
+|---|---|
+| Where | Branch `agent-worktrees`, on 79ae026a. Not merged, not pushed. Card 835783be |
+| Change | ADR 0190, `CHANGELOG.md` `[Unreleased]`. Plan `../board/evidence/daily-use-20261231/WORKTREES.md` |
+| Limits | Folders with several repositories stay shared; two chats of one agent share its folder; turns with ARK outside an agent's chat are not counted; a branch merged by squash keeps its copy; no iPhone screen |
+| Not verified | A live model, Desktop's own window and its Changes panel, a linked computer, a very large repository |
+
 # Core 0.89.1: a row of Now opens its work with the ticket and what the agent says, a question closes alone, tasks of every computer on the phone (2026-12-30)
 
 | Item | State |

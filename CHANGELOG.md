@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Two agents at work in one git repository no longer share a checkout: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). `Engine::workspace_dir` answers the copy while there is one and `Engine::home_dir` the person's folder; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
+
 ### Changed
 
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).

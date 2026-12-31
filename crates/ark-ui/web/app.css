@@ -2750,6 +2750,10 @@ button.git-ln:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent
 .place-line > svg { width: 14px; height: 14px; flex: none; color: var(--text-3); }
 .place-line-text { flex: 1 1 auto; min-width: 0; }
 .place-line[data-tone="down"] > svg { color: var(--warn); }
+.place-line[data-tone="branch"], .place-line[data-tone="branch"] .place-line-text { display: flex; flex-wrap: nowrap; }
+.place-line[data-tone="branch"][hidden] { display: none; }
+.place-line[data-tone="branch"] .place-branch + span { flex: none; }
+.place-line[data-tone="branch"] .place-branch { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .place-line[data-tone="ask"] { flex-direction: column; align-items: stretch; }
 .place-conflict { display: flex; align-items: center; gap: 8px; }
 .place-file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/1.4 var(--mono, ui-monospace, monospace); color: var(--text); }

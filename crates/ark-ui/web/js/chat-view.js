@@ -23,6 +23,7 @@ import { Thread, takeKeys } from "./conversation.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { exchangeLine, exchangeView } from "./exchange.js";
+import { copyLine } from "./agent-copy.js";
 import { h } from "./dom.js";
 
 const NEAR_END = 80;
@@ -444,8 +445,14 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     decorate();
   }
 
+  // The agent's own copy of the folder, over the composer.
+  const copy = exchanges && api.openSide ? copyLine(api, { target, write: (text) => writers.get(el)(text) }) : null;
+  if (copy) elements.dock.prepend(copy.el);
+
   function scheduleLines() {
-    if (!exchanges || timer || document.hidden) return;
+    if (!exchanges || document.hidden) return;
+    copy?.later();
+    if (timer) return;
     timer = setTimeout(() => {
       timer = 0;
       const t = target();
@@ -465,6 +472,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     drawnLines = new Map();
     reads = 0;
     decorate();
+    void copy?.reset();
     return loadLines();
   }
 
@@ -496,6 +504,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   }
 
   if (exchanges) void loadLines();
+  void copy?.refresh();
 
   return {
     render,
@@ -544,6 +553,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     dispose() {
       disposed = true;
       clearTimeout(timer);
+      copy?.dispose();
       stopListening?.();
       open?.close();
       for (const entry of views.values()) entry.view.stop();

@@ -400,7 +400,7 @@ const RESOURCE_METHODS = {
   graph: ["project", "graph"], task_trace: ["project", "task_trace"], task: ["project", "task"], task_call: ["project", "task_call"], orch_events: ["project", "orch_events"],
   agents: ["project", "agents"], create_agent: ["project", "create_agent"], spawn_agent: ["project", "spawn_agent"], submit_task: ["project", "submit_task"],
   agent_conversation_start: ["project", "agent_conversation_start"], agent_conversations: ["project", "agent_conversations"],
-  agent_command: ["project", "agent_command"],
+  agent_command: ["project", "agent_command"], agent_copy: ["project", "agent_folder"],
   work_admit: ["project", "work_admit"], work_receipt: ["project", "work_receipt"], work_execute: ["project", "work_execute"],
   work_answer: ["project", "work_answer"], work_cancel: ["project", "work_cancel"],
   work_get: ["project", "work_get"],

@@ -4,7 +4,7 @@
 
 import { h, icon, clear } from "./dom.js";
 import { kindOf } from "./file.js";
-import { diffView, unified } from "./diff.js";
+import { diffLines, diffView, unified } from "./diff.js";
 
 const MADE = new Set(["sheet", "document", "pdf", "image", "map", "model"]);
 /// Made to open or send, though ARK has no viewer of its own for them.
@@ -12,7 +12,7 @@ const PACKED = /\.(pptx?|key|odp|odt|ods|rtf|epub|zip|gz|tar|7z|mp4|mov|webm|mp3
 /// The most of one version that is read to compare it.
 const LIMIT = 512 * 1024;
 /// Past this many files each starts closed.
-const OPEN = 8;
+export const OPEN = 8;
 
 /// Whether a file of a turn is a card of its own. A Markdown file is one when the turn wrote it
 /// new (a report); a change to one that was there is a change to the project's text.
@@ -117,6 +117,30 @@ async function versions(api, { files, calls, detail }) {
   })));
 }
 
+/// One file of a list of changes: its name, which opens and closes its diff. `empty` stands in
+/// for a diff with no lines.
+export function fileSection({ id, path, tag, open, text, empty, location, actions = [], note = null }) {
+  const cut = path.lastIndexOf("/") + 1;
+  const body = h("div.turn-diff-body", { id, hidden: !open });
+  // Lines are drawn when the file is opened.
+  let lines = null;
+  const fill = () => {
+    if (lines) return;
+    lines = diffLines(text).length ? diffView({ path, text, location }).el : h("div.turn-diff-note", empty);
+    body.append(lines);
+  };
+  if (open) fill();
+  const toggle = h("button.turn-diff-name", { type: "button", title: path, "aria-expanded": String(open), "aria-controls": id, onclick: () => {
+    body.hidden = !body.hidden;
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+    fill();
+  } },
+    icon("chevron-right"),
+    h("span.turn-diff-file", h("span", path.slice(cut)), cut ? h("span.turn-diff-dir", path.slice(0, cut - 1)) : null),
+    tag ? h("span.turn-diff-tag", tag) : null);
+  return { el: h("section", h("div.turn-diff-head", toggle, ...actions), note, body) };
+}
+
 /// The side pane's view of one answer's changes. `turn`: `{ key, files: [{ path, before,
 /// removed }], calls, detail(call) }`.
 export function changesView(el, api, first) {
@@ -170,26 +194,13 @@ export function changesView(el, api, first) {
         restore.recall().catch((error) => console.error("ark: could not ask about a restore", error));
       }
       const text = lost ? "" : unified(before, after);
-      const body = h("div.turn-diff-body", { id: `turn-diff-${own}-${i}`, hidden: turn.files.length > OPEN });
-      // Lines are drawn when the file is opened.
-      let lines = null;
-      const fill = () => {
-        if (lines) return;
-        lines = text ? diffView({ path: file.path, text, location }).el
-          : h("div.turn-diff-note", lost || (file.removed || before == null ? "An empty file." : "No change in the text."),
-            lost && !file.removed ? [" ", h("button.link", { type: "button", onclick: () => api.openFile(file.path) }, "Open file")] : null);
-        body.append(lines);
-      };
-      if (!body.hidden) fill();
-      const toggle = h("button.turn-diff-name", { type: "button", title: file.path, "aria-expanded": String(!body.hidden), "aria-controls": body.id, onclick: () => {
-        body.hidden = !body.hidden;
-        toggle.setAttribute("aria-expanded", String(!body.hidden));
-        fill();
-      } },
-        icon("chevron-right"),
-        h("span.turn-diff-file", h("span", name), cut ? h("span.turn-diff-dir", file.path.slice(0, cut - 1)) : null),
-        file.removed ? h("span.turn-diff-tag", "Removed") : !file.before && !lost ? h("span.turn-diff-tag", "New") : null);
-      return h("section", h("div.turn-diff-head", toggle, opener, restore?.btn), restore?.note, body);
+      return fileSection({
+        id: `turn-diff-${own}-${i}`, path: file.path, open: turn.files.length <= OPEN, text, location,
+        tag: file.removed ? "Removed" : !file.before && !lost ? "New" : "",
+        empty: [lost || (file.removed || before == null ? "An empty file." : "No change in the text."),
+          lost && !file.removed ? [" ", h("button.link", { type: "button", onclick: () => api.openFile(file.path) }, "Open file")] : null],
+        actions: [opener, restore?.btn], note: restore?.note,
+      }).el;
     });
     // A file the answer wrote new has nothing to go back to: Restore all leaves it, and says so.
     const fresh = turn.files.filter((f) => !f.before).map((f) => f.path);

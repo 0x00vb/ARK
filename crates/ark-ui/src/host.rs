@@ -93,6 +93,7 @@ mod hub;
 mod lend;
 mod lower;
 mod moving;
+mod own_copy;
 mod persons;
 pub(crate) mod placed;
 mod plugins;
@@ -3215,7 +3216,7 @@ impl Host {
             .get_project(&scope)?
             .and_then(|p| p.workspace)
             .is_some();
-        Ok(json!({ "folder": self.engine.workspace_dir(&scope)?, "own_folder": own }))
+        Ok(json!({ "folder": self.engine.home_dir(&scope)?, "own_folder": own }))
     }
 
     /// A project of another computer only names it here: its agents are made there (ADR 0161).
@@ -4183,20 +4184,21 @@ impl Host {
                         "*",
                         r,
                     );
-                    Ok(json!(p.list_for(&workspace)))
+                    Ok(json!(self.project_processes(p, &project.id, &workspace)))
                 }
                 None => anyhow::bail!("this app does not start processes"),
             },
-            O::ProcessOutput => match self
-                .processes
-                .as_ref()
-                .and_then(|p| p.raw_output_for(&workspace, &r.id))
-            {
+            O::ProcessOutput => match self.processes.as_ref().and_then(|p| {
+                p.raw_output_for(&self.process_folder(&r.id, &project.id, &workspace), &r.id)
+            }) {
                 Some(out) => Ok(json!({ "data": out })),
                 None => anyhow::bail!("there is no process `{}` in this project", r.id),
             },
             O::ProcessStop => match &self.processes {
-                Some(p) => match p.stop_for(&workspace, &r.id).await {
+                Some(p) => match p
+                    .stop_for(&self.process_folder(&r.id, &project.id, &workspace), &r.id)
+                    .await
+                {
                     Some(info) => Ok(json!(info)),
                     None => anyhow::bail!("there is no process `{}` in this project", r.id),
                 },
@@ -4491,8 +4493,7 @@ impl Host {
             }
             O::AgentFolder => {
                 let o = self.resource_orchestrator(&r).await?;
-                let change = Self::folder_change(input.get("path"), false)?;
-                self.agent_folder_of(&o, &s("agent"), change)
+                self.agent_folder_op(&o, &s("agent"), &input).await
             }
             O::AgentCarry => {
                 let o = self.resource_orchestrator(&r).await?;
@@ -8308,18 +8309,11 @@ async fn forward_processes(
                         .map(|process| process.project)
                 });
                 let Some(root) = root else { continue };
-                let project = h.engine.store.list_projects().ok().and_then(|projects| {
-                    projects.into_iter().find(|p| {
-                        h.engine
-                            .workspace_dir(&p.id)
-                            .is_ok_and(|dir| dir == std::path::Path::new(&root))
-                    })
-                });
-                let Some(project) = project else { continue };
-                for mut reference in
+                let projects = h.projects_of_folder(std::path::Path::new(&root));
+                for mut reference in projects.iter().flat_map(|project| {
                     h.resource_subscribers
-                        .aliases(ResourceKind::Process, project.id.as_str(), id)
-                {
+                        .aliases(ResourceKind::Process, project.as_str(), id)
+                }) {
                     reference.id = id.to_string();
                     h.emit(json!({
                         "kind": "proc",

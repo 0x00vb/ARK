@@ -622,3 +622,93 @@ async fn a_project_where_nobody_chatted_shows_its_documents_and_opens_them() {
     assert_eq!(found["documents"][0]["path"], "offer.md", "{found}");
     assert_eq!(found["documents"][0]["session"], chat, "one chat, not two");
 }
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_reads_an_agents_own_copy_and_brings_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let shop = folder(dir.path(), "shop");
+    git(&shop, &["init", "-q", "-b", "main"]);
+    git(&shop, &["config", "user.name", "Ana"]);
+    git(&shop, &["config", "user.email", "ana@example.com"]);
+    std::fs::write(shop.join("cart.md"), "one\n").unwrap();
+    git(&shop, &["add", "-A"]);
+    git(&shop, &["commit", "-q", "-m", "start"]);
+    let store = dir.path().join("store");
+    let host = open(&store).await;
+    let chat = agent_chat(&host, "scout", Some(&shop)).await;
+    let look = json!({ "agent": "scout", "copy": true, "diffs": true });
+
+    let alone = project_call(&host, "agent_folder", look.clone())
+        .await
+        .unwrap();
+    assert_eq!(alone["copy"], Value::Null, "{alone}");
+
+    let agents = project_call(&host, "agents", json!({})).await.unwrap();
+    let scope = agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "scout")
+        .and_then(|a| a["scope"].as_str())
+        .unwrap_or_else(|| panic!("{agents}"))
+        .to_string();
+    let copy = ark_sdk::prelude::ark_runtime::own_copy::make(
+        &std::fs::canonicalize(&store).unwrap().join("copies"),
+        &scope,
+        &shop,
+        "scout",
+        Default::default(),
+    )
+    .unwrap()
+    .unwrap();
+    std::fs::write(copy.folder().join("cart.md"), "one\ntwo\n").unwrap();
+
+    let read = file_op(&host, &chat, "file_read", "cart.md", json!({}))
+        .await
+        .unwrap();
+    assert!(read.to_string().contains("two"), "{read}");
+    let seen = project_call(&host, "agent_folder", look).await.unwrap();
+    assert_eq!(seen["folder"], json!(shop), "the person's folder: {seen}");
+    assert_eq!(seen["copy"]["branch"], "ark/scout");
+    assert_eq!(seen["copy"]["into"], "main");
+    assert_eq!(seen["copy"]["state"], "ready");
+    assert_eq!(seen["copy"]["files"][0]["path"], "cart.md");
+    let diff = seen["copy"]["files"][0]["diff"].as_str().unwrap();
+    assert!(diff.contains("+two"), "{diff}");
+
+    let bring = |seen: Value| {
+        project_call(
+            &host,
+            "agent_folder",
+            json!({ "agent": "scout", "bring": seen }),
+        )
+    };
+    let refused = bring(json!("something else")).await.unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "The files changed since you looked. Look again."
+    );
+    assert_eq!(
+        std::fs::read_to_string(shop.join("cart.md")).unwrap(),
+        "one\n"
+    );
+    let brought = bring(seen["copy"]["seen"].clone()).await.unwrap();
+    assert_eq!(brought["brought"], 1, "{brought}");
+    assert_eq!(
+        std::fs::read_to_string(shop.join("cart.md")).unwrap(),
+        "one\ntwo\n"
+    );
+    assert_eq!(git(&shop, &["status", "--porcelain"]), "");
+    assert!(!copy.folder().exists(), "a brought copy goes");
+}

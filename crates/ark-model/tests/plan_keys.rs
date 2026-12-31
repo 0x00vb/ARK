@@ -50,4 +50,31 @@ async fn the_key_is_not_passed_where_a_subscription_is_signed_in() {
         let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
         assert_eq!(seen.trim(), expected, "signed in: {signed_in}");
     }
+
+    // A gateway's token reads like a plan's sign-in and is billed by the use: not a plan.
+    // (Same test: the environment is the whole process's.)
+    std::env::set_var("ANTHROPIC_AUTH_TOKEN", "not-a-token");
+    let dir = tempfile::tempdir().unwrap();
+    let path = program(dir.path(), true);
+    let script = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, script.replace("claude.ai", "oauth_token")).unwrap();
+    let model = CliModel::new(Cli::Claude, "sonnet").with_program(path);
+    let _ = model.complete("", &[Message::user("hi")], &[]).await;
+    let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+    assert_eq!(seen.trim(), "key=not-a-key", "a gateway token");
+    std::env::remove_var("ANTHROPIC_AUTH_TOKEN");
+
+    // A sign-in that cannot be checked in time does not let the key through.
+    let dir = tempfile::tempdir().unwrap();
+    let path = program(dir.path(), true);
+    let script = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        script.replace("= auth ]; then", "= auth ]; then exec sleep 25"),
+    )
+    .unwrap();
+    let model = CliModel::new(Cli::Claude, "sonnet").with_program(path);
+    let _ = model.complete("", &[Message::user("hi")], &[]).await;
+    let seen = std::fs::read_to_string(dir.path().join("seen")).unwrap();
+    assert_eq!(seen.trim(), "key=none", "an unchecked sign-in");
 }

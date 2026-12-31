@@ -426,7 +426,12 @@ pub(crate) async fn keep_to_plan(cli: Cli, bin: &Path, cmd: &mut tokio::process:
         .stdin(Stdio::null())
         .kill_on_drop(true);
     let out = tokio::time::timeout(Duration::from_secs(20), ask.output()).await;
-    let Ok(Ok(out)) = out else { return };
+    // A sign-in that cannot be checked does not let the key through: the call may fail, but it
+    // bills nobody.
+    let Ok(Ok(out)) = out else {
+        cmd.env_remove(key);
+        return;
+    };
     // Claude prints JSON on stdout, and a warning on stderr is not part of it.
     let text = match cli {
         Cli::Claude => out.stdout,
@@ -442,10 +447,14 @@ pub(crate) async fn keep_to_plan(cli: Cli, bin: &Path, cmd: &mut tokio::process:
 fn parse_status(cli: Cli, ok: bool, text: &str) -> (bool, String) {
     match cli {
         Cli::Claude => match serde_json::from_str::<Value>(text.trim()) {
-            Ok(v) if v["loggedIn"].as_bool() == Some(true) => (
-                true,
-                v["authMethod"].as_str().unwrap_or("signed in").to_string(),
-            ),
+            Ok(v) if v["loggedIn"].as_bool() == Some(true) => {
+                // A gateway's token or address reads like a plan's sign-in and bills by the use.
+                let gateway = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]
+                    .iter()
+                    .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+                let how = v["authMethod"].as_str().unwrap_or("signed in");
+                (true, if gateway { "gateway" } else { how }.to_string())
+            }
             _ => (false, "not signed in".into()),
         },
         Cli::Codex => {

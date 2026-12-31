@@ -388,6 +388,8 @@ fn prefer_action() -> ActionDescriptor {
         "keep the person's rule for which models \"ARK chooses\" uses; only when they ask",
         RiskTier::Mutate,
     )
+    // The rules can let ARK pay per use, so no Auto or earlier yes changes them.
+    .person_only()
     .with_input_schema(json!({
         "type": "object",
         "properties": {
@@ -3409,5 +3411,11 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    #[test]
+    fn changing_the_model_rules_waits_for_the_person_also_in_auto() {
+        let action = super::prefer_action();
+        assert!(action.person_only && action.ask_each_time);
     }
 }

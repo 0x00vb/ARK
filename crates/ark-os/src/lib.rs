@@ -13,6 +13,7 @@
 //! | [`ports`] | the TCP ports this runtime listens on itself |
 //! | [`lock`] | a file lock that is let go at once when dropped |
 //! | [`fs`] | replacing a file atomically; names every OS accepts; files only their owner reads; folders only their owner changes |
+//! | [`git`] | asking git about a folder without its hooks or the runtime's environment |
 //! | [`http`] | HTTP clients that share one reading of the computer's certificates (feature `http`) |
 //! | [`memory`] | how much memory this process may use, a container's cap included |
 //! | [`time`] | the current Unix time; the local UTC offset |
@@ -25,6 +26,7 @@
 pub mod dirs;
 pub mod find;
 pub mod fs;
+pub mod git;
 #[cfg(feature = "http")]
 pub mod http;
 pub mod lock;

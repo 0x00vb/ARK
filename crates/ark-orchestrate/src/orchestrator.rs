@@ -66,6 +66,7 @@ pub use general::{GeneralWorkResult, GeneralWorkStart, GeneralWorkState};
 pub use groups::GroupChange;
 mod ownership;
 mod pictures;
+mod placing;
 mod resolution;
 mod results;
 pub use resolution::{WorkFailure, WorkRunRef};
@@ -81,6 +82,7 @@ pub use threads::{
 mod work;
 mod work_snapshot;
 pub use moving::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
+pub use placing::AgentCopy;
 pub use work_snapshot::{WorkEntry, WorkPage, WorkTemplate};
 
 pub(crate) const AGENT: &str = "orch_agent";
@@ -207,6 +209,7 @@ impl<'a> OrchestratorBuilder<'a> {
             computer: self.ark.computer().cloned(),
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
+            processes: self.ark.processes().cloned(),
             daily_tokens: self.daily_tokens,
             global: Arc::new(Semaphore::new(self.max_parallel)),
             chat_waits: Mutex::new(Vec::new()),
@@ -225,7 +228,10 @@ impl<'a> OrchestratorBuilder<'a> {
         // stopped process left open continues the same way.
         if tokio::runtime::Handle::try_current().is_ok() {
             orch.spawn_schedule_timer(SCHEDULE_TICK);
+            orch.inner.hold_left(&recover);
             orch.inner.recover(&recover);
+            let inner = orch.inner.clone();
+            tokio::spawn(async move { inner.tidy_copies().await });
         }
         Ok(orch)
     }
@@ -766,6 +772,18 @@ impl Orchestrator {
         spec: AgentSpec,
     ) -> Result<AgentRecord, OrchError> {
         self.inner.spawn_for_schedule(spec).await
+    }
+
+    /// What `agent`'s own copy of the folder holds that the person's does not (ADR 0190).
+    /// `None` when it works in the person's folder.
+    pub async fn agent_copy(&self, agent: &str) -> Result<Option<AgentCopy>, OrchError> {
+        self.inner.agent_copy(agent).await
+    }
+
+    /// Put `agent`'s work into the person's folder as `seen` ([`AgentCopy::look`]) showed it.
+    /// How many files changed there.
+    pub async fn bring_agent(&self, agent: &str, seen: &str) -> Result<usize, OrchError> {
+        self.inner.bring_agent(agent, seen).await
     }
 
     /// Every agent, in the order they were spawned.
@@ -1853,6 +1871,8 @@ pub(crate) struct Inner {
     folders: Mutex<HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// The folder each such task holds, from its first run until it ends (a pause included).
     holding: Mutex<HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
+    /// The commands agents started: a copy of a folder stays while one runs in it.
+    processes: Option<ark_sdk::prelude::ark_proc::Processes>,
     /// See [`OrchestratorBuilder::unattended_tokens_per_day`].
     daily_tokens: u64,
     global: Arc<Semaphore>,
@@ -4060,7 +4080,8 @@ impl Inner {
                 },
                 Err(error) => Final::failed(format!("could not read the retained result: {error}")),
             };
-            if f.end.is_some() {
+            let ended = f.end.is_some();
+            if ended {
                 me.end_work(&id).await;
             }
             let task = me
@@ -4084,6 +4105,9 @@ impl Inner {
                 }
             }
             me.finish(&id, f).await;
+            if ended {
+                me.leave_folder(&id).await;
+            }
             if let Err(error) = me.cleanup_work_result(&id) {
                 tracing::error!(task = %id, %error, "could not settle the retained work result");
             }
@@ -4269,6 +4293,7 @@ impl Inner {
                 drop(guard);
                 continue;
             }
+            self.place(id).await;
             match self.take_folder(id).await {
                 Ok(()) => {}
                 Err(Stop::Suspend) => {
@@ -5247,12 +5272,17 @@ impl Inner {
                 }
             }
         }
+        let folder = match self.task_folder(id, &scope) {
+            Ok(folder) => folder,
+            Err(e) => return Attempt::Failed(e.to_string()),
+        };
         let engine = if task.submission.is_some() {
             self.engine.for_work(id).scoped_for(&scope, registry)
         } else {
             self.engine.scoped_for(&scope, registry)
         }
-        .owned_by(owner_name);
+        .owned_by(owner_name)
+        .working_in(&scope, folder);
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
         // through another: not through a group, nor by work handed on in Ask first (ADR 0175).
@@ -5339,18 +5369,9 @@ impl Inner {
             item: item.as_ref(),
         }
         .render();
-        let brief = with_ticket_line(brief, comments);
+        let brief = self.with_folder_line(id, with_ticket_line(brief, comments));
         let brief_tokens = estimate_tokens(&brief);
-        // Nobody wrote a continuation: its stored turn has no person's message (ADR 0126). The
-        // stored turn is what people read (the chat, its title, search), so it holds the request,
-        // never the brief: the model alone gets the brief.
-        let conversation_input = if task.continues.is_some() {
-            String::new()
-        } else if task.context.trim().is_empty() {
-            task.objective.clone()
-        } else {
-            format!("{}\n\n{}", task.objective, task.context)
-        };
+        let conversation_input = stored_input(&task);
 
         let mut session = if let Some(conversation) = &task.conversation {
             match Session::open(&self.engine, conversation) {
@@ -6033,7 +6054,7 @@ impl Inner {
         let expect = record.expect.clone();
         let root = self
             .scope_of(&record.owner)
-            .and_then(|scope| self.engine.workspace_dir(&scope).ok());
+            .and_then(|scope| self.task_folder(id, &scope).ok());
         let all = || crate::expect::Absent {
             patterns: expect.clone(),
             cut: false,
@@ -8040,6 +8061,19 @@ const TICKET_LINE: &str = "Your ticket: use board.update `comment` when you star
 /// An agent program gets none of ARK's tools.
 fn may_comment(task: &TaskRecord, agent: &AgentRecord, board: &Registry) -> bool {
     task.item.is_some() && !agent.on_program() && board.descriptor(tools::BOARD_UPDATE).is_some()
+}
+
+/// What a task's stored turn holds. Nobody wrote a continuation: its turn has no person's
+/// message (ADR 0126). The stored turn is what people read (the chat, its title, search), so it
+/// holds the request, never the brief: the model alone gets the brief.
+fn stored_input(task: &TaskRecord) -> String {
+    if task.continues.is_some() {
+        String::new()
+    } else if task.context.trim().is_empty() {
+        task.objective.clone()
+    } else {
+        format!("{}\n\n{}", task.objective, task.context)
+    }
 }
 
 fn with_ticket_line(brief: String, comments: bool) -> String {

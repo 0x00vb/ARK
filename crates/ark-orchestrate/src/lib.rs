@@ -130,9 +130,11 @@ pub enum OrchError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Move(#[from] MoveRefusal),
+    #[error(transparent)]
+    NotBrought(#[from] ark_runtime::own_copy::NotBrought),
 }
 
-pub use orchestrator::{words_of, PERSON_SCHEDULES};
+pub use orchestrator::{words_of, AgentCopy, PERSON_SCHEDULES};
 pub use orchestrator::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
 pub use plugin_tools::{PLUGINS_GUIDE, PLUGINS_OFFER};
 pub use schedule::ScheduleRunReceipt;

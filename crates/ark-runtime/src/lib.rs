@@ -36,6 +36,7 @@ pub mod ledger;
 pub mod memory;
 pub mod metrics;
 pub mod notebook;
+pub mod own_copy;
 pub mod per_agent;
 pub mod plugins;
 pub mod process;

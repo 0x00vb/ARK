@@ -72,6 +72,22 @@ pub struct Engine {
     work_root: Arc<std::sync::OnceLock<std::path::PathBuf>>,
     /// One project is given its default folder at a time, so two of the same name never get one.
     assigning: Arc<std::sync::Mutex<()>>,
+    /// Which folder each piece of work is in now, in every engine made from this one.
+    at_work: Arc<std::sync::Mutex<Vec<AtWork>>>,
+    /// Held while a folder is chosen for some work, or an own copy is changed.
+    placing: Arc<tokio::sync::Mutex<()>>,
+    /// The folder of the one run this engine is for ([`working_in`](Engine::working_in)).
+    placed: Option<(ProjectId, std::path::PathBuf)>,
+}
+
+/// Work under way in a folder ([`Engine::hold_folder`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AtWork {
+    /// The run.
+    pub work: String,
+    /// Who asked for it: runs with the same one are one piece of work and share a folder.
+    pub of: String,
+    pub folder: std::path::PathBuf,
 }
 
 /// Whether `path` is below `root` (never `root` itself) once symlinks and `..` are resolved. A
@@ -202,6 +218,9 @@ impl Engine {
             guard: None,
             work_root: Arc::default(),
             assigning: Arc::default(),
+            at_work: Arc::default(),
+            placing: Arc::default(),
+            placed: None,
         }
     }
 
@@ -228,6 +247,9 @@ impl Engine {
             guard: self.guard.clone(),
             work_root: self.work_root.clone(),
             assigning: self.assigning.clone(),
+            at_work: self.at_work.clone(),
+            placing: self.placing.clone(),
+            placed: self.placed.clone(),
         }
     }
 
@@ -262,6 +284,9 @@ impl Engine {
             guard: self.guard.clone(),
             work_root: self.work_root.clone(),
             assigning: self.assigning.clone(),
+            at_work: self.at_work.clone(),
+            placing: self.placing.clone(),
+            placed: self.placed.clone(),
         }
     }
 
@@ -790,12 +815,89 @@ impl Engine {
         )))
     }
 
-    /// The on-disk workspace directory for a project's tools: the project's configured
+    /// The folder `project`'s work is in: its own copy while it has one (ADR 0190), else
+    /// [`home_dir`](Engine::home_dir).
+    pub fn workspace_dir(&self, project: &ProjectId) -> Result<std::path::PathBuf, AgentError> {
+        if let Some((_, folder)) = self.placed.as_ref().filter(|(of, _)| of == project) {
+            return Ok(folder.clone());
+        }
+        let home = self.home_dir(project)?;
+        let own = crate::own_copy::find(&self.copies_dir(), project.as_str(), &home);
+        Ok(own.map_or(home, |copy| copy.folder()))
+    }
+
+    /// The copy `project` works in, when it has one.
+    pub fn own_copy(
+        &self,
+        project: &ProjectId,
+    ) -> Result<Option<crate::own_copy::OwnCopy>, AgentError> {
+        let home = self.home_dir(project)?;
+        Ok(crate::own_copy::find(
+            &self.copies_dir(),
+            project.as_str(),
+            &home,
+        ))
+    }
+
+    /// Where own copies are: beside the store, or inside the work root when there is one.
+    pub fn copies_dir(&self) -> std::path::PathBuf {
+        match self.work_root.get() {
+            // Inside a repository they would be files of it.
+            Some(root) if crate::own_copy::checkout(root).is_none() => root.join(".copies"),
+            _ => self.store.root().join("copies"),
+        }
+    }
+
+    /// This engine for one run in `folder`: what `project` calls its folder stays that one
+    /// until the run ends, also when a copy is made for other work of it meanwhile.
+    pub fn working_in(mut self, project: &ProjectId, folder: std::path::PathBuf) -> Engine {
+        self.placed = Some((project.clone(), folder));
+        self
+    }
+
+    /// Choosing a folder for work, and changing an own copy, happen one at a time.
+    pub async fn placing(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.placing.lock().await
+    }
+
+    /// `work` is in its folder from now until [`free_folder`](Engine::free_folder).
+    pub fn hold_folder(&self, work: AtWork) {
+        let mut held = self.at_work.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|w| w.work != work.work);
+        held.push(work);
+    }
+
+    pub fn free_folder(&self, work: &str) {
+        let mut held = self.at_work.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|w| w.work != work);
+    }
+
+    /// The work under way in the same checkout as `folder`. Nothing outside a repository.
+    pub fn at_work(&self, folder: &std::path::Path) -> Vec<AtWork> {
+        let Some(top) = crate::own_copy::checkout(folder) else {
+            return Vec::new();
+        };
+        let held = self.at_work.lock().unwrap_or_else(|e| e.into_inner());
+        held.iter()
+            .filter(|w| crate::own_copy::checkout(&w.folder) == Some(top))
+            .cloned()
+            .collect()
+    }
+
+    /// The folder `work` holds.
+    pub fn folder_of(&self, work: &str) -> Option<std::path::PathBuf> {
+        let held = self.at_work.lock().unwrap_or_else(|e| e.into_inner());
+        held.iter()
+            .find(|w| w.work == work)
+            .map(|w| w.folder.clone())
+    }
+
+    /// The person's folder for a project's tools: the project's configured
     /// `workspace` if set, else a per-project scratch dir under the store root. Created if
     /// absent. A child project (an orchestrated agent's) works in its own folder when it has
     /// one, else in the nearest one up its parents, so changing the top folder moves every
     /// agent without a folder of its own.
-    pub fn workspace_dir(&self, project: &ProjectId) -> Result<std::path::PathBuf, AgentError> {
+    pub fn home_dir(&self, project: &ProjectId) -> Result<std::path::PathBuf, AgentError> {
         let mut id = project.clone();
         let mut p = self.store.get_project(&id)?;
         // Bounded: a parent chain is one or two levels deep.

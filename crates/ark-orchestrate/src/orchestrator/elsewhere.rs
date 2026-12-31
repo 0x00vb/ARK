@@ -111,7 +111,7 @@ impl Inner {
             return Ok(());
         }
         // A folder that cannot be found fails the run itself.
-        let Ok(folder) = self.engine.workspace_dir(&scope) else {
+        let Ok(folder) = self.task_folder(id, &scope) else {
             return Ok(());
         };
         let lock = {
@@ -145,7 +145,7 @@ impl Inner {
         allow_mutate: bool,
         spec: &str,
     ) -> Attempt {
-        let folder = match self.engine.workspace_dir(scope) {
+        let folder = match self.task_folder(id, scope) {
             Ok(d) => d,
             Err(e) => return Attempt::Failed(e.to_string()),
         };
@@ -238,7 +238,7 @@ impl Inner {
             w.stop_left(&k);
         }
         if let Some(scope) = scope {
-            if let Ok(folder) = self.engine.workspace_dir(&scope) {
+            if let Ok(folder) = self.task_folder(id, &scope) {
                 let me = self.clone();
                 let (tid, aname) = (id.to_string(), owner.clone());
                 let on_event = move |ev: HarnessEvent| me.on_agent_event(&tid, &aname, ev);

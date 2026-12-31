@@ -230,3 +230,4 @@ Local integration decisions:
 - [0183-what-was-done-stays-until-it-is-cleared](0183-what-was-done-stays-until-it-is-cleared.md)
 - [0186-an-agent-splits-its-task-over-its-own-chats](0186-an-agent-splits-its-task-over-its-own-chats.md)
 - [0188-a-question-nobody-answers-closes](0188-a-question-nobody-answers-closes.md)
+- [0190-an-agent-has-its-own-copy-while-another-works](0190-an-agent-has-its-own-copy-while-another-works.md)

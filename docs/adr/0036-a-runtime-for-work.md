@@ -2,6 +2,7 @@
 
 Status: Accepted
 Date: 2026-10-05
+Amended by: ADR 0190 (an agent has its own copy of the folder while another works there)
 
 ## Context
 The owner's direction (2026-10-05): ARK is a runtime people give work and outcomes to. ARK

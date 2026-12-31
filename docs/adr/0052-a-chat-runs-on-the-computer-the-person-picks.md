@@ -3,6 +3,7 @@
 Status: Accepted (plan gate passed after two reviews; the owner accepted 2026-10-07;
 resource-location amendment accepted by the owner 2026-10-08)
 Date: 2026-10-07
+Amended by: ADR 0190 (an agent has its own copy of the folder while another works there)
 Amends: 0029 (the window switch for a person's own server), 0043 (a location is per chat, not
 per project)
 

@@ -1904,7 +1904,7 @@ for (const theme of ["light", "dark"]) {
       .filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className));
     assert.deepEqual(over, []);
     const cut = await panel(page).locator("textarea").evaluateAll((all) => all.map((e) => e.scrollHeight <= e.clientHeight + 1));
-    assert.deepEqual(cut, [true, true], "title and description are whole, with no box of their own that scrolls");
+    assert.deepEqual(cut, [true, true, true], "title, description and comment are whole, with no box of their own that scrolls");
     assert.equal(await aboutBox(page).inputValue(), LONG.note);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     for (const box of [titleBox(page), aboutBox(page)]) assert.ok(await box.evaluate((e) => parseFloat(getComputedStyle(e).fontSize) >= 16));

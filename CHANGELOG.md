@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
+
 ### Changed
 
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).

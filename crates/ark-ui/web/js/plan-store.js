@@ -264,6 +264,13 @@ export class PlanStore {
     return this.over("items", item, change, () => this.op(item, "change", { item: item.id, change }), failed);
   }
 
+  /// A comment on a task, on the computer that has it. Throws when it did not go.
+  async say(item, words) {
+    const said = await this.op(item, "change", { item: item.id, change: { comment: words } });
+    this.changes++;
+    this.put(item, "items", said);
+  }
+
   changeNote(note, change) {
     return this.over("boards", note, change, () => this.op(note, "board_change", { board: note.id, change }));
   }

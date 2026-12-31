@@ -2867,8 +2867,8 @@ async function windows(page) {
 }
 scenarios.windows = windows;
 
-// A ticket given to an agent, followed from Now while it runs and after it ends.
-async function nowTicket(page) {
+// A ticket given to an agent and at work, its panel open from Now.
+async function ticketAtWork(page) {
   await page.evaluate(async () => {
     const { ark } = window;
     ark.view({ id: "agents", title: "Agents", nav: false, agentConversation: true, render() {} });
@@ -2881,6 +2881,12 @@ async function nowTicket(page) {
   await row.click();
   const panel = page.locator("#pane .task-panel");
   await panel.getByText("Reading the price list, then I update the page.").waitFor();
+  return panel;
+}
+
+// A ticket followed from Now while it runs and after it ends.
+async function nowTicket(page) {
+  const panel = await ticketAtWork(page);
   assert.equal(await panel.locator(".task-panel-title").inputValue(), "Put the new prices on the site");
   const ticket = async () => (await page.evaluate(() => window.ark.call("board"))).items.find((w) => w.title === "Put the new prices on the site");
   assert.deepEqual([(await ticket()).state, (await ticket()).owner], ["doing", "writer"], "at work on the board too");
@@ -2891,6 +2897,37 @@ async function nowTicket(page) {
   await shot(page, "now-ticket-done");
 }
 scenarios["now-ticket"] = nowTicket;
+
+// A comment on the ticket is said in the chat of the run at work on it.
+async function nowTicketSay(page) {
+  const panel = await ticketAtWork(page);
+  const box = panel.getByRole("textbox", { name: "Comment" });
+  await box.fill("Use the winter prices.");
+  const send = panel.getByRole("button", { name: "Send comment" });
+  // A computer that does not answer: the words stay in the box, and it says so.
+  await page.route("**/rpc", (route) => (route.request().postData()?.includes("winter prices") ? route.abort() : route.fallback()));
+  await send.click();
+  await panel.getByRole("status").getByText("Not sent. Try again.").waitFor();
+  assert.equal(await box.inputValue(), "Use the winter prices.");
+  await shot(page, "now-ticket-unsent");
+  await page.unroute("**/rpc");
+  await send.click();
+  await panel.locator(".work-comment", { hasText: "Use the winter prices." }).waitFor();
+  assert.equal(await box.inputValue(), "");
+  for (const width of [1180, 390]) for (const colorScheme of ["light", "dark"]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ colorScheme });
+    await shot(page, `talk-${width}-${colorScheme}`);
+  }
+  await page.setViewportSize({ width: 1180, height: 800 });
+  // The chat of the run holds what was written, and the agent answers it there.
+  await page.waitForFunction(async () => {
+    const agent = (await window.ark.call("agents")).find((a) => a.name === "writer");
+    const chat = JSON.stringify(await window.ark.call("transcript", { session: agent.session }));
+    return chat.indexOf("Done with the winter prices.") > chat.indexOf("Use the winter prices.") && chat.includes("Use the winter prices.");
+  }, null, { polling: 500 });
+}
+scenarios["now-ticket-say"] = nowTicketSay;
 
 const NARRATION = "Reading the notes slowly, one line at a time, so that a window can reload in between. ".repeat(3).trim();
 

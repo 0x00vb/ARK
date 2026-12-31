@@ -509,3 +509,55 @@ async fn an_agent_comments_on_its_own_ticket_and_no_other() {
     assert_eq!(after.state(), WorkState::Done);
     assert_eq!(after.owner, card.owner);
 }
+
+#[tokio::test]
+async fn a_comment_of_the_person_reaches_the_run_at_work_on_the_ticket() {
+    let w = world().await;
+    let card =
+        w.o.add_work(board::PERSON, "The price list", WorkChange::default())
+            .unwrap();
+    let task =
+        w.o.submit("h1", TaskSpec::new("Do part slow").item(&card.id))
+            .unwrap();
+    for _ in 0..500 {
+        if !w.m.requests.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let comment = WorkChange::default().comment("Use the winter prices.");
+    w.o.change_work(board::PERSON, &card.id, comment).unwrap();
+    while !w.o.tasks().iter().all(|t| t.state.is_final()) {
+        w.m.gate.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    w.o.wait(&task).await.unwrap();
+    let requests = w.m.requests.lock().unwrap().clone();
+    assert!(
+        !requests[0].contains("winter prices")
+            && requests.last().unwrap().contains("winter prices"),
+        "{requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_comment_with_nobody_at_work_is_read_by_the_next_run() {
+    let w = world().await;
+    let card =
+        w.o.add_work(board::PERSON, "The price list", WorkChange::default())
+            .unwrap();
+    let comment = WorkChange::default().comment("Use the winter prices.");
+    w.o.change_work(board::PERSON, &card.id, comment).unwrap();
+    for day in 1..=4 {
+        let due = WorkChange::default().due(format!("2031-01-0{day}"));
+        w.o.change_work(board::PERSON, &card.id, due).unwrap();
+    }
+    w.o.submit("h1", TaskSpec::new("Update the prices").item(&card.id))
+        .unwrap();
+    settled(&w.o).await;
+    let requests = w.m.requests.lock().unwrap().clone();
+    assert!(
+        requests[0].contains("- user: Use the winter prices."),
+        "{requests:?}"
+    );
+}

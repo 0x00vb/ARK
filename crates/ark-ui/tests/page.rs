@@ -1672,6 +1672,27 @@ async fn an_agent_at_work_is_followed_from_now_on_its_ticket() {
     .await;
 }
 
+/// What the person writes on the ticket of an agent at work reaches it in the chat of that run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_on_a_ticket_reaches_the_agent_at_work() {
+    let words = "The new prices are on the page. ".repeat(8);
+    drive_app(
+        "now-ticket-say",
+        vec![
+            call(
+                "board.update",
+                json!({ "comment": "Reading the price list, then I update the page." }),
+            ),
+            say(&words, false),
+            say("Done with the winter prices.", false),
+            say("Done with the winter prices.", false),
+        ],
+        Duration::from_millis(250),
+        true,
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_keeps_working_in_the_background_while_another_runs() {
     let save = Completion {

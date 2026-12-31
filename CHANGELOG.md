@@ -30,6 +30,7 @@
 
 ### Fixed
 
+- A message from a phone to a chat whose answer was just ending is always answered. Before, it could say Sent and never run.
 - While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".

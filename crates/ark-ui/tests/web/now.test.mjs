@@ -450,7 +450,7 @@ test("comments and activity read oldest first, and new ones arrive on their own"
   assert.match(await panel(page).locator(".work-step").nth(1).textContent(), /^Mia gave it to you/);
   assert.equal(await panel(page).locator(".work-comment .work-by").textContent(), "Mia");
   assert.equal(await panel(page).locator(".work-comment a").getAttribute("href"), "https://example.com/forms");
-  assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to mia30m$/);
+  assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to Mia(now|.*\d:\d\d.*)$/);
   await shoot(page, "now-ticket");
   // At the end, it follows.
   const pane = page.locator("#pane .pane-body");
@@ -488,6 +488,23 @@ for (const dark of [false, true]) for (const width of [1280, 390]) {
     const [title, why] = await row.evaluate((el) => [".task-title", ".task-why"].map((part) => el.querySelector(part).getBoundingClientRect().toJSON()));
     assert.ok(why.y >= title.y + title.height - 1 && Math.abs(why.x - title.x) < 1, "under its title");
     await picture(page, "tasks");
+  }));
+
+  test(`${look}: a ticket's history reads names, says a repeated step once and tells the time`, () => working(async (page, { data, changed }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    const ago = (ms, by, text) => ({ at_ms: Date.now() - ms, by, text });
+    data.items[0].log = [ago(600_000, "user", "gave it to mia"), ago(300_000, "mia", "took it"), ago(56_000, "mia", "took it")];
+    changed();
+    await workRow(page, "Fix the pay button").click();
+    const steps = panel(page).locator(".work-step");
+    await page.waitForFunction(() => document.querySelectorAll(".work-step").length === 2);
+    assert.match(await steps.first().locator("span").textContent(), /^You gave it to Mia$/);
+    assert.match(await steps.first().locator("time").textContent(), /\d:\d\d/);
+    assert.equal(await steps.last().locator("time").textContent(), "now");
+    // Nothing else changes: the minute passing is enough.
+    await page.waitForFunction(() => /\d:\d\d/.test([...document.querySelectorAll(".work-step time")].at(-1).textContent), null, { timeout: 15_000 });
+    await picture(page, "history");
   }));
 }
 

@@ -41,6 +41,8 @@
 
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
+- A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.
+- A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.
 - A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
 - Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).
 - What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).
@@ -78,7 +80,6 @@
 - Restoring a deleted script brings it back runnable (Mac and Linux). A restored deleted file is readable by you alone; versions kept by an older ARK restore as before.
 - A ticket open on the board stays as you are using it while agents work: an open menu, a press, the focused control, what you typed and the scroll place are no longer lost when it is read again.
 - A task just opened no longer takes the focus to its title after you already clicked into its description, so what you type stays where you put it.
-- A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.
 
 ## [0.89.1] - 2026-12-30
 

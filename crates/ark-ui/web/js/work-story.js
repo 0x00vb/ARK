@@ -1,7 +1,7 @@
 // What is known of one piece of work, under its properties: what the agent does now, while it
 // works, then its comments and activity, oldest first. Nothing to show is nothing drawn.
 
-import { h, icon, agentFace, ago, waitingWords } from "./dom.js";
+import { h, icon, agentFace, waitingWords } from "./dom.js";
 import { linked } from "./links.js";
 import { liveLine, waitOf } from "./sidebar.js";
 import { PERSON } from "./plan-store.js";
@@ -10,7 +10,31 @@ import { PERSON } from "./plan-store.js";
 const END = 32;
 
 /// A step of a ticket's history as the person reads it. It is stored as agents read it too.
-export const stepWords = ({ text, kind }) => kind !== "comment" && text === "gave it to the person" ? "gave it to you" : text;
+export const stepWords = ({ text, kind }, nameOf = (name) => name) => kind === "comment" ? text
+  : text === "gave it to the person" ? "gave it to you" : text.replace(/^gave it to (.+)$/, (_, name) => `gave it to ${nameOf(name)}`);
+
+/// The same step twice in a row is said once, with the last time.
+export const onceEach = (log) => log.filter((step, i) => {
+  const next = log[i + 1];
+  return step.kind === "comment" || !next || next.kind !== step.kind || next.by !== step.by || next.text !== step.text;
+});
+
+/// "now" for a minute, then the time it happened, with its day when that is not today.
+function when(ms) {
+  if (Date.now() - ms < 60_000) return "now";
+  const at = new Date(ms), today = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString(undefined, { ...(today ? {} : { day: "numeric", month: "short" }), hour: "numeric", minute: "2-digit" });
+}
+
+// One clock for every step on screen: a "now" gives way to its time with nothing else changing.
+let clock;
+export function stepTime(ms) {
+  clock ||= setInterval(() => document.querySelectorAll("time[data-step-at]").forEach((el) => {
+    const words = when(Number(el.dataset.stepAt));
+    if (el.textContent !== words) el.textContent = words;
+  }), 5000);
+  return h("time", { datetime: new Date(ms).toISOString(), "data-step-at": ms }, when(ms));
+}
 
 export function workStory() {
   const doing = h("p.work-now", { hidden: true });
@@ -21,13 +45,13 @@ export function workStory() {
 
   function entry(step, find) {
     const { at_ms, by, kind } = step;
-    const text = stepWords(step);
+    const text = stepWords(step, (name) => find(name)?.title || name);
     const agent = by !== PERSON && by !== "chat" ? find(by) : null;
     const name = by === PERSON ? "You" : by === "chat" ? "ARK" : agent?.title || by;
-    const when = h("time", { datetime: new Date(at_ms).toISOString() });
-    if (kind !== "comment") return h("li.work-step", { title: `${name} ${text}` }, h("span", `${name} ${text}`), when);
+    const time = stepTime(at_ms);
+    if (kind !== "comment") return h("li.work-step", { title: `${name} ${text}` }, h("span", `${name} ${text}`), time);
     return h("li.work-comment", by === PERSON ? h("span.work-face", icon("person")) : agentFace(agent?.name || name, 24, agent?.look || ""),
-      h("div.work-said", h("p.work-head", h("span.work-by", name), when), h("p.work-text", linked(text))));
+      h("div.work-said", h("p.work-head", h("span.work-by", name), time), h("p.work-text", linked(text))));
   }
 
   function drawNow(agent, title) {
@@ -45,7 +69,7 @@ export function workStory() {
   function draw({ agent = null, title = "", log = [], find = () => null }) {
     drawNow(agent, title);
     const seen = new Map();
-    const rows = log.map((step) => {
+    const rows = onceEach(log).map((step) => {
       const same = `${step.at_ms}\n${step.by}\n${step.kind || ""}\n${step.text}`;
       const nth = seen.get(same) || 0;
       seen.set(same, nth + 1);
@@ -59,7 +83,6 @@ export function workStory() {
     rows.forEach(([id, step], i) => {
       let row = drawn.get(id);
       if (!row) { row = entry(step, find); drawn.set(id, row); added = true; }
-      row.querySelector("time").textContent = ago(step.at_ms);
       // A row that stays is not moved: a link in it keeps the focus.
       if (list.children[i] !== row) list.insertBefore(row, list.children[i] || null);
     });

@@ -64,6 +64,10 @@ run env CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/rust-1.90" cargo +1.90.0 c
 step "clippy (warnings are errors)"
 run cargo clippy --workspace --all-targets --locked -- -D warnings
 
+step "a headless consumer builds"
+# The workspace turns ark-ui's desktop feature on for every crate: only alone does this one lack it.
+run cargo check -p writing-agent --locked
+
 page_tests=${ARK_UI_PAGE_TESTS:-}
 unset ARK_UI_PAGE_TESTS
 # Each page test opens its own WebKit against its own port, so they run side by side.

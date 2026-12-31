@@ -27,10 +27,8 @@ use crate::orchestration::{PERSON_EVERY_MINUTES, PERSON_SCHEDULES};
 pub const TEAM_AGENTS: usize = 8;
 /// Live agents a project may hold before a program can add more.
 pub const PROJECT_AGENTS: usize = 32;
-/// Tasks and schedules one call may name.
+/// Tasks and schedules one call may name, and unfinished tasks from outside a project may have.
 pub const TEAM_TASKS: usize = 50;
-/// Unfinished tasks from outside a project may have.
-pub const OPEN_OUTSIDE_TASKS: usize = 20;
 /// The longest a [`result`] call waits.
 pub const RESULT_WAIT_SECS: u64 = 50;
 const ROLE_CHARS: usize = 200;
@@ -644,8 +642,8 @@ pub async fn check(
         .filter(|t| !person(&t.agent) && !board.iter().any(|w| same_title(&w.title, &t.title)))
         .count();
     ensure!(
-        new_tasks == 0 || open + new_tasks <= OPEN_OUTSIDE_TASKS,
-        "at most {OPEN_OUTSIDE_TASKS} unfinished tasks from outside; {open} are open"
+        new_tasks == 0 || open + new_tasks <= TEAM_TASKS,
+        "at most {TEAM_TASKS} unfinished tasks from outside; {open} are open"
     );
 
     ensure!(
@@ -954,8 +952,8 @@ pub fn send(
         own_task(o, program, id)?;
     }
     ensure!(
-        open_outside(o) < OPEN_OUTSIDE_TASKS,
-        "at most {OPEN_OUTSIDE_TASKS} unfinished tasks from outside"
+        open_outside(o) < TEAM_TASKS,
+        "at most {TEAM_TASKS} unfinished tasks from outside: get_result says when one ended"
     );
     let mut task = o
         .outside_task(program, agent, text.to_string())

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
+
 ### Fixed
 
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.

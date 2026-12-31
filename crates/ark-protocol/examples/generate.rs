@@ -58,6 +58,16 @@ fn swift(schema: &Value) -> anyhow::Result<String> {
     names.sort();
     for name in names {
         let definition = &defs[name];
+        if let Some(cases) = definition["enum"].as_array() {
+            out.push_str(&format!(
+                "public enum {name}: String, Codable, Sendable {{\n"
+            ));
+            for case in cases.iter().filter_map(Value::as_str) {
+                out.push_str(&format!("    case {}\n", swift_name(case)));
+            }
+            out.push_str("}\n\n");
+            continue;
+        }
         let Some(properties) = definition["properties"].as_object() else {
             continue;
         };
@@ -229,6 +239,18 @@ mod tests {
         assert!(out.contains("        `default`: Bool,\n"), "{out}");
         assert!(out.contains("        self.default = `default`\n"), "{out}");
         assert!(out.contains("    public let name: String?\n"), "{out}");
+    }
+
+    #[test]
+    fn a_string_enum_is_written_as_a_swift_enum() {
+        let schema = json!({"$defs": {"Flow": {"type": "string", "enum": ["none", "default"]}}});
+        let out = swift(&schema).unwrap();
+        assert!(
+            out.contains(
+                "public enum Flow: String, Codable, Sendable {\n    case none\n    case `default`\n}\n"
+            ),
+            "{out}"
+        );
     }
 
     #[test]

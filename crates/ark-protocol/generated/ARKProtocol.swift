@@ -149,6 +149,12 @@ public struct AgentCreateInput: Codable, Equatable, Sendable {
     }
 }
 
+public enum AgentFlow: String, Codable, Sendable {
+    case none
+    case past
+    case live
+}
+
 public struct AgentLink: Codable, Equatable, Sendable {
     public let flow: AgentFlow
     public let from: String

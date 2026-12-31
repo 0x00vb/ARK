@@ -38,7 +38,7 @@ impl Host {
     ) -> Result<(&'static str, &'static str, Option<String>), ClientMutationError> {
         if request.operation == "task.create" {
             return self
-                .client_create_task(&request.target, &request.input)
+                .client_create_task(&request.target, &request.input, key)
                 .await;
         }
         let name = request.input["name"]

@@ -622,18 +622,23 @@ fn deliverable(path: &str, new: bool) -> bool {
 /// changes view reads. `None` when there is no such chat.
 pub(crate) async fn changes(host: &Arc<Host>, id: &str) -> anyhow::Result<Option<Value>> {
     let engine = host.engine_for_client();
-    // Each turn's number and the calls it made.
+    // Each turn's number, the id of its message in the conversation, and the calls it made.
     let mut turns_calls = Vec::new();
     if let Some(entry) = host.client_agent(id)? {
         // A teammate's turns are its tasks, as its conversation reads them.
         let tasks = host.client_agent_tasks(&entry, thread_of_chat(&entry, id))?;
         for (at, task) in tasks.into_iter().enumerate().rev().take(CHANGED_TURNS) {
+            let ended = task.state.is_final() || task.state == TaskState::Suspended;
+            let message = match ended || task.continues.is_some() {
+                true => format!("{}-answer", task.id),
+                false => format!("{}-input", task.id),
+            };
             let project = ProjectId(task.execution_scope.unwrap_or(entry.agent.scope.clone()));
             let mut calls = Vec::new();
             for call in &task.tool_calls {
                 calls.extend(engine.store.get_invocation(&project, &call.invocation)?);
             }
-            turns_calls.push((at as u64, project, calls));
+            turns_calls.push((at as u64, message, project, calls));
         }
     } else {
         let sessions = host.call("sessions", json!({ "all": true })).await?;
@@ -645,14 +650,15 @@ pub(crate) async fn changes(host: &Arc<Host>, id: &str) -> anyhow::Result<Option
             let project = opened.execution_project(engine)?;
             for index in (0..opened.turn_count()).rev().take(CHANGED_TURNS) {
                 let calls = engine.work_calls(&project, &opened.work_of(index))?;
-                turns_calls.push((u64::from(index), project.clone(), calls));
+                let message = format!("{id}-{index}-teammate");
+                turns_calls.push((u64::from(index), message, project.clone(), calls));
             }
         }
     }
     let mut left = CHANGES_BYTES;
     let mut turns = Vec::new();
     // Newest first, so the latest changes are the ones that keep their text.
-    for (index, project, calls) in turns_calls {
+    for (index, message, project, calls) in turns_calls {
         let (mut wrote, mut held) = (Vec::new(), Vec::new());
         let (mut before, mut after) = (HashMap::new(), HashMap::new());
         for call in calls {
@@ -689,8 +695,7 @@ pub(crate) async fn changes(host: &Arc<Host>, id: &str) -> anyhow::Result<Option
         let mut files = Vec::new();
         for path in wrote.into_iter().chain(held) {
             let (old, new) = (before.get(&path), after.get(&path));
-            let name = path.rsplit('/').next().unwrap_or(&path);
-            if crate::copy::holds_keys(name) || deliverable(&path, old.is_none()) {
+            if crate::copy::names_keys(&path) || deliverable(&path, old.is_none()) {
                 continue;
             }
             let status = match (old, new) {
@@ -716,7 +721,7 @@ pub(crate) async fn changes(host: &Arc<Host>, id: &str) -> anyhow::Result<Option
             files.push(file);
         }
         if !files.is_empty() {
-            turns.push(json!({ "index": index, "files": files }));
+            turns.push(json!({ "index": index, "messageId": message, "files": files }));
         }
     }
     turns.reverse();
@@ -1137,6 +1142,22 @@ fn turn_messages(id: &str, at: &str, transcript: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same cases turn-changes.test.mjs asks the window: one answer to "is this a file to
+    /// open, or a change to read".
+    #[test]
+    fn a_file_to_open_is_told_as_the_window_tells_it() {
+        let shared: Value =
+            serde_json::from_str(include_str!("../tests/web/deliverable.json")).unwrap();
+        for (extension, kind) in shared["kinds"].as_object().unwrap() {
+            let ours = ark_sdk::prelude::ark_files::kind_of(&format!("a.{extension}"));
+            assert_eq!(ours.as_str(), kind.as_str().unwrap(), "{extension}");
+        }
+        for case in shared["cases"].as_array().unwrap() {
+            let (path, new) = (case[0].as_str().unwrap(), case[1].as_bool().unwrap());
+            assert_eq!(deliverable(path, new), case[2] == true, "{path} new={new}");
+        }
+    }
 
     #[test]
     fn a_hand_off_that_did_not_happen_reads_before_the_answer() {

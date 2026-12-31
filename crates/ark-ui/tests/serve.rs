@@ -564,6 +564,8 @@ impl Adapter for Writer {
             wrote(".env", "TOKEN=after"),
             was(".env", "TOKEN=before"),
             wrote("report.pdf", "made to open"),
+            wrote("big.txt", &"x".repeat(600 * 1024)),
+            was("big.txt", "small\n"),
         ] {
             out = out.with_artifact(file);
         }
@@ -6207,6 +6209,9 @@ async fn the_phone_reads_what_a_chat_changed() {
         json!([
             { "path": "app.rs", "status": "changed", "before": "one\n", "after": "two\n" },
             { "path": "new.rs", "status": "new", "after": "fresh\n" },
+            // Over 512 KB: told, without its text.
+            { "path": "big.txt", "status": "changed", "before": "small\n",
+              "note": "Too large or not text to compare." },
             { "path": "gone.txt", "status": "removed", "before": "bye\n" },
         ]),
         "{read}"

@@ -56,7 +56,8 @@ const MAX_HEAD: u64 = 64 * 1024 * 1024;
 pub fn holds_keys(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     match name.as_str() {
-        ".env" | "id_rsa" | "id_ecdsa" | "id_ed25519" | ".netrc" | ".npmrc" | ".pypirc" => true,
+        ".env" | "id_rsa" | "id_ecdsa" | "id_ed25519" | ".netrc" | ".npmrc" | ".pypirc"
+        | "credentials.json" | ".git-credentials" => true,
         ".env.example" | ".env.sample" | ".env.template" => false,
         _ => {
             name.starts_with(".env.")
@@ -67,8 +68,12 @@ pub fn holds_keys(name: &str) -> bool {
     }
 }
 
-fn names_keys(rel: &str) -> bool {
-    holds_keys(rel.rsplit('/').next().unwrap_or(rel))
+/// [`holds_keys`] for a path: also a file that only its folder gives away.
+pub(crate) fn names_keys(rel: &str) -> bool {
+    let rel_low = rel.to_ascii_lowercase();
+    rel_low == ".aws/credentials"
+        || rel_low.ends_with("/.aws/credentials")
+        || holds_keys(rel.rsplit('/').next().unwrap_or(rel))
 }
 
 /// Which side of a copy a folder is on. Only the origin, where the project lives, keeps key
@@ -1133,10 +1138,18 @@ pub(crate) fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::holds_keys;
+    use super::{holds_keys, names_keys};
 
     #[test]
     fn a_name_says_whether_a_file_holds_keys() {
+        for path in [
+            "a/.aws/credentials",
+            ".git-credentials",
+            "b/credentials.json",
+        ] {
+            assert!(names_keys(path), "{path}");
+        }
+        assert!(!names_keys("docs/credentials"));
         for name in [
             ".env",
             ".env.local",

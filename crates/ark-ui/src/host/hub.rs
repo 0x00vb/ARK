@@ -1322,7 +1322,7 @@ impl Host {
 
     /// Whether `session` is a chat this runtime made to anchor its own project for a computer
     /// that joined (`hub_anchor`).
-    fn is_anchor(&self, session: &str) -> bool {
+    pub(crate) fn is_anchor(&self, session: &str) -> bool {
         self.engine
             .store
             .list_records(HUB_ANCHOR, None)

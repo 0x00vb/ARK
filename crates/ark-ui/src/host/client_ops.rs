@@ -268,6 +268,7 @@ impl Host {
         self: &Arc<Self>,
         project: &str,
         input: &Value,
+        request: &str,
     ) -> Result<(&'static str, &'static str, Option<String>), ClientMutationError> {
         let mut task = new_task(input).ok_or(ClientMutationError::Unsupported)?;
         let projects = self.client_projects().map_err(ClientMutationError::Store)?;
@@ -291,11 +292,17 @@ impl Host {
                 .clone(),
         };
         task["board"] = list;
-        match board("add", task).await {
-            Ok(made) => {
-                let id = made["id"].as_str().map(String::from);
-                Ok(("completed", "Task added", id))
-            }
+        // Once per mutation: one sent again because its receipt was not written adds nothing.
+        let orchestrator = self
+            .siblings
+            .project_orchestrator(&ProjectId(project.to_string()))
+            .map_err(ClientMutationError::Store)?;
+        let title = task["title"].as_str().unwrap_or_default().to_string();
+        let added = serde_json::from_value(task)
+            .map_err(anyhow::Error::from)
+            .and_then(|change| Ok(orchestrator.add_work_once(&title, change, request)?));
+        match added {
+            Ok(made) => Ok(("completed", "Task added", Some(made.id))),
             Err(error) => {
                 tracing::info!(%error, "a client's task was not added");
                 Ok(("refused", "That task could not be added", None))

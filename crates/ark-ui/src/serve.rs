@@ -1867,7 +1867,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             .await
         }
         ("GET", path) if is_client_read(path) => {
-            client_read(&mut sock, &host, client_authed, path).await
+            client_read(&mut sock, &host, client_authed, hub_read, path).await
         }
         ("GET", "/client/v1/chats") => {
             if !client_authed {
@@ -3430,6 +3430,7 @@ async fn client_read<S: AsyncWrite + Unpin>(
     sock: &mut S,
     host: &Arc<Host>,
     authed: bool,
+    hub: bool,
     path: &str,
 ) -> anyhow::Result<()> {
     if !authed {
@@ -3442,6 +3443,17 @@ async fn client_read<S: AsyncWrite + Unpin>(
         .await;
     }
     if let Some(id) = client_changes_path(path) {
+        // The runtime this computer joined reads the changes, which carry file text, only of
+        // a chat this computer made for it (ADR 0138): never of the person's own.
+        if hub && !host.is_anchor(id) {
+            return client_error(
+                sock,
+                "chat_missing",
+                "The changes of this chat are read on its computer.",
+                "404 Not Found",
+            )
+            .await;
+        }
         return client_changes(sock, host, id).await;
     }
     let body = match path {

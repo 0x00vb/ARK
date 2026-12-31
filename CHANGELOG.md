@@ -12,6 +12,7 @@
 
 ### Added
 
+- An agent's chat is read in one call: `task` takes `tasks` and `agent` and answers their work and what the person sent the agent (`Orchestrator::histories`, `Store::list_person_events`). A chat view can offer `Show earlier turns` (`render(turns, { earlier })`).
 - A phone can read what an agent says between its actions, with the steps under each, and the words it is writing (protocol 1.18: `turns` in a chat read, `words=1` on the events stream). `Orchestrator::tasks_trace` and `writing`, and `Store::list_task_events`, are new.
 - A phone is told who works with whom (protocol 1.18: `links` beside `agents` in `GET /client/v1/agents`), by the same rule the window draws, for this computer and the linked ones.
 - A question an agent leaves you as a ticket reads "Needs you", not "To do", and is listed in Now with its first line and the face of who asked. "Open chat" opens that agent's chat.

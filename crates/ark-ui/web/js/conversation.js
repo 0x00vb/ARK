@@ -219,7 +219,7 @@ export class Thread {
     this.dropWelcome();
     const frag = document.createDocumentFragment();
     for (const t of turns) frag.append(this.storedTurn(t));
-    this.root.querySelector(".load-earlier")?.remove();
+    this.offerEarlier(null);
     if (prepend) {
       const before = this.scroller.scrollHeight;
       this.root.prepend(frag);
@@ -228,9 +228,16 @@ export class Thread {
       this.root.append(frag);
     }
     if (turns.length) this.firstIndex = Math.min(this.firstIndex ?? Infinity, turns[0].index);
-    if (hasMore && this.firstIndex > 0) {
-      this.root.prepend(h("button.load-earlier", { onclick: () => this.api.loadEarlier(this.firstIndex) }, "Show earlier turns"));
-    }
+    if (hasMore && this.firstIndex > 0) this.offerEarlier(() => this.api.loadEarlier(this.firstIndex));
+  }
+
+  /// The button above the first turn shown that reads the ones before it; none without `load`.
+  offerEarlier(load) {
+    let button = this.root.querySelector(":scope > .load-earlier");
+    if (!load) return button?.remove();
+    button ||= h("button.load-earlier", "Show earlier turns");
+    button.onclick = load;
+    if (this.root.firstChild !== button) this.root.prepend(button);
   }
 
   storedTurn(t) {

@@ -3877,6 +3877,9 @@ async fn the_chat_of_a_team_agent_works_from_the_window_as_a_local_one() {
         )
         .await;
         done("task", json!({ "task": sent["task"] })).await;
+        // A linked computer answers a chat's history in one call too.
+        let history = done("task", json!({ "tasks": [sent["task"]], "agent": name })).await;
+        assert_eq!(history["tasks"][0]["task"], sent["task"], "{history}");
         if let Err(e) = op("task_call", json!({ "task": sent["task"], "call": "none" })).await {
             assert!(!e.to_string().contains("not open"), "{name} task_call: {e}");
         }

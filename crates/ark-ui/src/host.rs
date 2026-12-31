@@ -636,6 +636,49 @@ fn orch_event(
     json!({ "kind": "orch", "event": ev, "line": line, "tone": tone, "activity": activity })
 }
 
+/// The `task` call with `tasks`: the work of those tasks and, with `agent`, what the person sent
+/// that agent. One read of the log.
+fn chat_history(
+    o: &ark_interact::ark_orchestrate::Orchestrator,
+    labels: &Labels,
+    input: &Value,
+) -> anyhow::Result<Value> {
+    let found: Vec<_> = input["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| o.task(id.as_str()?))
+        .collect();
+    let ids: Vec<&str> = found.iter().map(|task| task.id.as_str()).collect();
+    let (traces, messages) = o.histories(&ids, input["agent"].as_str())?;
+    let tasks: Vec<Value> = found
+        .iter()
+        .zip(traces)
+        .map(|(task, trace)| {
+            json!({ "task": task.id, "result": task.result, "feed": task_feed(labels, trace) })
+        })
+        .collect();
+    let names = HashMap::new();
+    let messages: Vec<Value> = messages
+        .into_iter()
+        .map(|event| orch_event(labels, &names, event))
+        .collect();
+    Ok(json!({ "tasks": tasks, "messages": messages }))
+}
+
+/// A task's events as windows get them live (`orch`), for an app that draws a task the live
+/// stream has passed. Bookkeeping stays out; the last ones are kept.
+fn task_feed(labels: &Labels, trace: Vec<ark_interact::ark_orchestrate::OrchEvent>) -> Vec<Value> {
+    let names = HashMap::new();
+    let mut feed: Vec<Value> = trace
+        .into_iter()
+        .map(|event| orch_event(labels, &names, event))
+        .filter(|m| !m["line"].is_null() || !m["activity"].is_null())
+        .collect();
+    feed.drain(..feed.len().saturating_sub(TASK_FEED));
+    feed
+}
+
 /// A consumer's project backend method. It is reachable only through a validated resource
 /// reference and receives that reference's explicit project.
 pub type ProjectHandler = Arc<
@@ -4415,6 +4458,11 @@ impl Host {
                 let o = self.resource_orchestrator(&r).await?;
                 Ok(serde_json::to_value(o.task_trace(&s("task"))?)?)
             }
+            // A chat's history in one call: the tasks of a page of it, and what the person sent.
+            O::Task if input["tasks"].is_array() => {
+                let o = self.resource_orchestrator(&r).await?;
+                chat_history(&o, &self.labels, &input)
+            }
             O::Task => {
                 let o = self.resource_orchestrator(&r).await?;
                 let id = s("task");
@@ -4433,15 +4481,7 @@ impl Host {
                         }))
                     })
                     .collect();
-                // The task's events as windows get them live (`orch`), for an app that draws a
-                // task the live stream has passed. Bookkeeping stays out; the last ones are kept.
-                let names = HashMap::new();
-                let mut feed: Vec<Value> = trace
-                    .into_iter()
-                    .map(|event| orch_event(&self.labels, &names, event))
-                    .filter(|m| !m["line"].is_null() || !m["activity"].is_null())
-                    .collect();
-                feed.drain(..feed.len().saturating_sub(TASK_FEED));
+                let feed = task_feed(&self.labels, trace);
                 Ok(json!({ "task": task, "end": task.end(), "timeline": timeline, "feed": feed }))
             }
             O::TaskCall => {

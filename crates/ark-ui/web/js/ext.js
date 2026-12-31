@@ -86,6 +86,8 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //   ark.chatView(el, { submit(text), stop(), call(key, id), placeholder, model, files })
 //                      a conversation the app draws from its own records with the chat's
 //                      own view, so it looks and reads and behaves as a chat (ADR 0076).
+//                      `render(turns, { earlier })` puts `Show earlier turns` above them and calls
+//                      `earlier` on a click.
 //                      Returns `{ render(turns, { empty }), reset(), input, actions, focus(),
 //                      set(text), addLine(text, { focus }), addImages(items), stashImages(),
 //                      restoreImages(kept), uploads,

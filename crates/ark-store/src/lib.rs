@@ -537,7 +537,9 @@ impl Store {
                  json_extract(json,'$.task'));
              CREATE INDEX IF NOT EXISTS events_by_from_task ON events(stream,
                  json_extract(json,'$.from_task'))
-                 WHERE json_extract(json,'$.from_task') IS NOT NULL;",
+                 WHERE json_extract(json,'$.from_task') IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS events_from_person ON events(stream,
+                 json_extract(json,'$.to')) WHERE json_extract(json,'$.from')='user';",
             )?;
             db.execute_batch(TIME_INDEXES)?;
             db.execute_batch(HANDOFF_INDEX)?;
@@ -2967,6 +2969,25 @@ impl Store {
         Ok(out)
     }
 
+    /// The events in `stream` that the person sent `to`, in order.
+    pub fn list_person_events(
+        &self,
+        stream: &str,
+        to: &str,
+    ) -> Result<Vec<(u64, serde_json::Value)>> {
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(PERSON_EVENTS)?;
+        let rows = stmt.query_map(rusqlite::params![stream, to], |r| {
+            Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
+
     /// The events in `stream` that name one of `tasks` as their `task` or `from_task`, in
     /// order.
     pub fn list_task_events(
@@ -2988,6 +3009,10 @@ impl Store {
         Ok(out)
     }
 }
+
+/// [`Store::list_person_events`].
+const PERSON_EVENTS: &str = "SELECT seq, json FROM events WHERE stream=?1 \
+     AND json_extract(json,'$.from')='user' AND json_extract(json,'$.to')=?2 ORDER BY seq";
 
 /// [`Store::list_task_events`]. One half per index: written as one `OR`, SQLite reads every
 /// event of the stream.
@@ -5747,6 +5772,28 @@ mod tests {
         assert!(plan.contains("events_by_task ("), "{plan}");
         assert!(plan.contains("events_by_from_task ("), "{plan}");
         assert!(!plan.contains("events_by_stream"), "{plan}");
+    }
+
+    #[test]
+    fn what_the_person_sent_is_found_by_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        for (from, to) in [("user", "a"), ("a", "user"), ("user", "b"), ("user", "a")] {
+            let event = serde_json::json!({ "from": from, "to": to });
+            s.append_event("run", &event).unwrap();
+            s.append_event("other", &event).unwrap();
+        }
+        assert_eq!(s.list_person_events("run", "a").unwrap().len(), 2);
+
+        let db = s.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {PERSON_EVENTS}"))
+            .unwrap()
+            .query_map(["run", "a"], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(plan.join("\n").contains("events_from_person"), "{plan:?}");
     }
 
     #[test]

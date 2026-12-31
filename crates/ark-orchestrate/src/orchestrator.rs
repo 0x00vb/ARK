@@ -1253,19 +1253,34 @@ impl Orchestrator {
 
     /// [`task_trace`](Self::task_trace) of several tasks, read once.
     pub fn tasks_trace(&self, tasks: &[&str]) -> Result<Vec<OrchEvent>, OrchError> {
-        let stored = self
-            .inner
-            .engine
-            .store
-            .list_task_events(&self.inner.stream, tasks)?;
-        let mut out = Vec::new();
-        for (seq, v) in stored {
-            let mut e: OrchEvent = serde_json::from_value(v)?;
-            e.seq = seq;
-            out.push(e);
-        }
+        let store = &self.inner.engine.store;
+        let mut out = read_events(store.list_task_events(&self.inner.stream, tasks)?)?;
         self.inner.recall_words(&mut out)?;
         Ok(out)
+    }
+
+    /// A chat's history: the traces of `tasks`, in their order, and the messages the person
+    /// sent `agent`. Both are found by index.
+    pub fn histories(
+        &self,
+        tasks: &[&str],
+        agent: Option<&str>,
+    ) -> Result<(Vec<Vec<OrchEvent>>, Vec<OrchEvent>), OrchError> {
+        let mut traces = vec![Vec::new(); tasks.len()];
+        for event in self.tasks_trace(tasks)? {
+            for (task, trace) in tasks.iter().zip(&mut traces) {
+                if event.kind.concerns_task(task) {
+                    trace.push(event.clone());
+                }
+            }
+        }
+        let mut messages = Vec::new();
+        if let Some(agent) = agent {
+            let store = &self.inner.engine.store;
+            messages = read_events(store.list_person_events(&self.inner.stream, agent)?)?;
+            messages.retain(|e| matches!(e.kind, EventKind::Message { .. }));
+        }
+        Ok((traces, messages))
     }
 
     /// What `task` has written since its last action, when it is one of this orchestrator's.
@@ -8561,6 +8576,17 @@ impl ark_runtime::AcquisitionProvider for Allowed {
     fn asks_a_person(&self, need: &str) -> bool {
         self.inner.asks_a_person(need)
     }
+}
+
+/// Stored events, each with its place in the log.
+fn read_events(stored: Vec<(u64, serde_json::Value)>) -> Result<Vec<OrchEvent>, OrchError> {
+    let mut out = Vec::with_capacity(stored.len());
+    for (seq, v) in stored {
+        let mut e: OrchEvent = serde_json::from_value(v)?;
+        e.seq = seq;
+        out.push(e);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

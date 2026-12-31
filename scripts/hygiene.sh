@@ -61,7 +61,7 @@ crates/ark-runtime/src/harness.rs|handle_meta|237
 crates/ark-store/src/lib.rs|compare_put_records_impl|393
 crates/ark-ui/src/desktop.rs|run|211
 crates/ark-ui/src/host.rs|apply_client_mutation|321
-crates/ark-ui/src/host.rs|resource_basics|590
+crates/ark-ui/src/host.rs|resource_basics|587
 crates/ark-ui/src/host.rs|resource_work|385
 crates/ark-ui/src/host.rs|resource_more|515
 crates/ark-ui/src/host.rs|own_call|1167

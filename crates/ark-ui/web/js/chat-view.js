@@ -256,7 +256,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     return seen;
   }
 
-  function render(turns, { greet = "" } = {}) {
+  function render(turns, { greet = "", earlier = null } = {}) {
     const stick = thread.stick;
     const reads = stick ? [] : reading();
     if (!turns.length) {
@@ -295,13 +295,14 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       const node = entry.view.el;
       // A command's report stays after the turn it followed.
       let at = before ? before.nextSibling : root.firstChild;
-      while (at?.classList.contains("sysmsg")) at = at.nextSibling;
+      while (at?.matches(".sysmsg, .load-earlier")) at = at.nextSibling;
       if (at !== node) root.insertBefore(node, at);
       before = node;
       next.set(key, entry);
     }
     views = next;
     drawn = true;
+    thread.offerEarlier(earlier);
     decorate();
     settleKeys();
     tellTray();

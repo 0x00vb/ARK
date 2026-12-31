@@ -353,7 +353,23 @@ async fn a_window_creates_agents_and_tasks_and_answers_their_questions() {
         "an agent's tool call reads as the conversation shows it"
     );
 
+    // A chat's history in one call: each task's work.
+    let history = host
+        .call(
+            "task",
+            json!({ "tasks": [task, "t-none"], "agent": "scribe" }),
+        )
+        .await
+        .unwrap();
+    let tasks = history["tasks"].as_array().unwrap();
+    assert_eq!(
+        tasks.len(),
+        1,
+        "a task that is not there is left out: {tasks:?}"
+    );
+    assert_eq!(tasks[0]["result"], "Saved.");
     let detail = host.call("task", json!({ "task": task })).await.unwrap();
+    assert_eq!(tasks[0]["feed"], detail["feed"]);
     assert_eq!(detail["task"]["result"], "Saved.");
     let lines: Vec<&str> = detail["timeline"]
         .as_array()
@@ -375,6 +391,15 @@ async fn a_window_creates_agents_and_tasks_and_answers_their_questions() {
     assert_eq!(m["delivered"], false);
     let g = host.call("graph", json!({})).await.unwrap();
     assert_eq!(g["agents"][0]["inbox"], 1);
+    // And the history carries what the person sent.
+    let history = host
+        .call("task", json!({ "tasks": [], "agent": "scribe" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        history["messages"][0]["event"]["text"],
+        "use bullet points next time"
+    );
 
     host.call("suspend_agent", json!({ "agent": "scribe" }))
         .await

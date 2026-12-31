@@ -538,6 +538,15 @@ pub fn project_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, 
     Ok(tasks)
 }
 
+/// The tasks that say who handed work to whom in `project`: one for each asker, owner and state,
+/// which is all a line between two agents reads. The rest are not read.
+pub fn project_handoffs(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
+    Ok(engine.store.one_task_per_handoff(project, |value| {
+        let task = TaskRecord::listed(value).ok()?;
+        matches!(task.origin, Origin::Agent { .. }).then_some(task)
+    })?)
+}
+
 /// The person's own of `project`'s tasks (not Work's or another agent's), and the parts agents
 /// handed to themselves.
 pub fn persons_own(project: &str, mut tasks: Vec<TaskRecord>) -> Vec<TaskRecord> {

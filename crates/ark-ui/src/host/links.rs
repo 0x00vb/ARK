@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ark_interact::ark_orchestrate::{
-    project_tasks, AgentRecord, EdgeKind, Graph, MessageEdge, Origin, TaskState,
+    project_handoffs, AgentRecord, EdgeKind, Graph, MessageEdge, Origin, TaskState,
 };
 use ark_interact::links::State;
 use ark_interact::state_view;
@@ -98,7 +98,7 @@ impl Host {
             .into_iter()
             .filter_map(|v| serde_json::from_value(v).ok())
             .collect();
-        let tasks = project_tasks(&self.engine, project)?;
+        let tasks = project_handoffs(&self.engine, project)?;
         Ok(agent_links(
             project,
             agents
@@ -153,6 +153,61 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ark_interact::ark_orchestrate::{project_tasks, TaskRecord};
+    use ark_sdk::prelude::{Engine, Registry};
+    use ark_store::Store;
+    use serde_json::json;
+
+    #[test]
+    fn one_task_per_hand_off_draws_the_lines_every_task_draws() {
+        let root = tempfile::tempdir().unwrap();
+        let engine = Engine::new(Store::open(root.path()).unwrap(), Registry::new());
+        let names = ["lead", "dev", "qa", "writer", "gone"];
+        let states = [
+            "pending",
+            "queued",
+            "running",
+            "waiting",
+            "suspended",
+            "done",
+            "failed",
+            "cancelled",
+        ];
+        for n in 0..2_000 {
+            // Mostly finished work, as a used store has, with a few of every state.
+            let state = if n % 97 == 0 {
+                states[n / 97 % 8]
+            } else {
+                "done"
+            };
+            let origin = match n % 11 {
+                0 => json!({ "by": "external" }),
+                _ => json!({ "by": "agent", "agent": names[n % 4], "task": "t" }),
+            };
+            let mut task = json!({ "id": format!("t{n}"), "project": "p", "owner": names[n / 3 % 5],
+                "objective": "work", "origin": origin, "state": state, "created_ms": n });
+            // Records that do not read, first of their kind, and a kind that has only those.
+            if n < 30 || (n % 97 == 0 && n / 97 % 8 == 2) {
+                task.as_object_mut().unwrap().remove("objective");
+            }
+            engine
+                .store
+                .put_record("orch_task", &format!("t{n}"), "p", &task)
+                .unwrap();
+        }
+        let lines = |tasks: &[TaskRecord]| {
+            let none: &[String] = &[];
+            let agents = names[..4].iter().map(|name| (*name, none));
+            let handed = tasks.iter().map(|t| (&t.origin, t.owner.as_str(), t.state));
+            let links = agent_links("p", agents, handed, [("qa", "lead")]);
+            serde_json::to_string(&links).unwrap()
+        };
+        let every = project_tasks(&engine, "p").unwrap();
+        let one_each = project_handoffs(&engine, "p").unwrap();
+        assert_eq!(lines(&one_each), lines(&every));
+        assert!(lines(&every).contains("live") && lines(&every).contains("past"));
+        assert!(one_each.len() <= 4 * 5 * 8, "{}", one_each.len());
+    }
 
     #[test]
     fn links_say_who_may_hand_work_and_what_went_between_them() {

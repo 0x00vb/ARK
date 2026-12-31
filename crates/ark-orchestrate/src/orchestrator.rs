@@ -78,7 +78,7 @@ mod unanswered;
 pub use exchange::{known, said, Known, Said};
 pub use threads::{
     agent_chat_scope, agent_threads, agent_threads_with, latest_thread_preview, person_tasks,
-    persons_own, project_tasks, AgentThread, PartState, ThreadPart,
+    persons_own, project_handoffs, project_tasks, AgentThread, PartState, ThreadPart,
 };
 pub(crate) mod words;
 mod work;

@@ -540,6 +540,7 @@ impl Store {
                  WHERE json_extract(json,'$.from_task') IS NOT NULL;",
             )?;
             db.execute_batch(TIME_INDEXES)?;
+            db.execute_batch(HANDOFF_INDEX)?;
             migrate_research_state(&db)?;
             migrate_immutable(&db)?;
             migrate_record_watches(&db)?;
@@ -1814,6 +1815,33 @@ impl Store {
         Ok(())
     }
 
+    /// One task of `project` for each kind of hand-off between agents: who asked, who does it
+    /// and where it stands. `read` says which records count; one that does not is passed over
+    /// for the next of its kind. The rest of a kind is not read, so finished work costs nothing.
+    pub fn one_task_per_handoff<T>(
+        &self,
+        project: &str,
+        mut read: impl FnMut(serde_json::Value) -> Option<T>,
+    ) -> Result<Vec<T>> {
+        let db = self.db.lock().unwrap();
+        let mut statement = db.prepare(HANDOFFS)?;
+        let mut found = Vec::new();
+        // Every kind is a JSON array, which sorts after the empty text.
+        let mut after = String::new();
+        'kinds: loop {
+            let mut rows = statement.query(rusqlite::params![project, after])?;
+            while let Some(row) = rows.next()? {
+                let value = serde_json::from_str(&row.get::<_, String>(1)?)?;
+                if let Some(task) = read(value) {
+                    after = row.get(0)?;
+                    found.push(task);
+                    continue 'kinds;
+                }
+            }
+            return Ok(found);
+        }
+    }
+
     /// Every task not finished, and every one finished at `since_ms` or later, oldest update first.
     /// Read through `tasks_by_finish`, so older history costs nothing.
     pub fn tasks_open_or_since(&self, since_ms: u64) -> Result<Vec<serde_json::Value>> {
@@ -2970,6 +2998,32 @@ const TASK_EVENTS: &str = "SELECT seq, json FROM events WHERE seq IN (\
      AND json_extract(json,'$.from_task') IN (SELECT value FROM json_each(?2))) \
      ORDER BY seq";
 
+/// Who asked for a task, who does it and where it stands, as one value: its kind of hand-off.
+macro_rules! handoff {
+    () => {
+        "json_array(json_extract(json,'$.origin.agent'),json_extract(json,'$.owner'),\
+         json_extract(json,'$.state'))"
+    };
+}
+
+/// The index [`Store::one_task_per_handoff`] reads, of the tasks an agent asked for.
+const HANDOFF_INDEX: &str = concat!(
+    "CREATE INDEX IF NOT EXISTS tasks_by_handoff ON records(scope, ",
+    handoff!(),
+    ") WHERE kind='orch_task' AND json_extract(json,'$.origin.agent') IS NOT NULL;"
+);
+
+/// [`Store::one_task_per_handoff`]: the tasks of the kinds after `?2`, a kind at a time.
+const HANDOFFS: &str = concat!(
+    "SELECT ",
+    handoff!(),
+    ", json FROM records INDEXED BY tasks_by_handoff WHERE kind='orch_task' \
+     AND json_extract(json,'$.origin.agent') IS NOT NULL AND scope=?1 AND ",
+    handoff!(),
+    " > ?2 ORDER BY ",
+    handoff!()
+);
+
 /// The indexes that read in [`by_time`] order. They replace the ones on the written text.
 const TIME_INDEXES: &str = concat!(
     "DROP INDEX IF EXISTS cards_by_digest;
@@ -3344,6 +3398,26 @@ fn sweep_temp_blobs(objects: &Path) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_hand_off_of_each_kind_is_found_by_its_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let db = store.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {HANDOFFS}"))
+            .unwrap()
+            .query_map(["p", ""], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // One seek past the last kind, and no sort.
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(
+            plan[0].contains("tasks_by_handoff (scope=? AND <expr>>?)"),
+            "{plan:?}"
+        );
+    }
 
     #[test]
     fn times_written_with_their_zeros_cut_read_in_the_order_they_happened() {

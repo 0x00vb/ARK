@@ -46,6 +46,7 @@
 - On the first screen, the third example asks for work that repeats every week.
 - A task that has not started says why, in grey: "Next, after …", "After <agent>: …" or "Starts when a place is free", instead of "Waiting to start" in amber.
 - An agent is no longer limited to 8 background commands (40 on a computer): one starts while this computer has memory for it, and a task keeps the results of its commands until it ends.
+- A phone's list of agents works out who works with whom without reading every past task (10,000 tasks: 95 ms to 1 ms for that part). `ark_orchestrate::project_handoffs` and `Store::one_task_per_handoff` are new.
 
 ### Fixed
 

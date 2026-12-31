@@ -33,8 +33,8 @@ repository used one checkout: the second one's branch was cut on top of the firs
   person's branch, the agent's files) and is refused when any of it changed since. One Bring runs
   at a time in a repository, held by a file lock that git holds too.
 - `--ff-only` is not all or nothing: git writes file by file, and a full disk or a filter stops it
-  halfway. So the ref `refs/worktree/ark-bringing` names the target before git starts. If the branch
-  did not move, ARK puts the files back: it removes new files that git wrote and restores the others from
+  halfway. So before git starts, `refs/worktree/ark-bringing` names the target and
+  `ark-bringing-from` the commit the person is on. If the person is still on that commit, ARK puts the files back: it removes new files that git wrote and restores the others from
   the commit the person is on. Only files that were checked as clean are touched, and one the person
   wrote meanwhile stays. What cannot be put back is named. A crash leaves the ref, and before anyone
   works in the folder again only the files that are exactly the new version go back: a missing or
@@ -55,6 +55,11 @@ repository used one checkout: the second one's branch was cut on top of the firs
   run in it.
 - `agent_folder` answers `copy` when asked and takes `bring`. It is not a new operation, so an
   older computer answers without the field and the line does not show.
+
+- A branch ARK made and the person renamed is still deleted once it is merged: no commit is lost.
+- A tracked file the person deletes counts as possible work of an earlier chat there, which then
+  shares the folder instead of getting a copy.
+- Asked to run again, work that only a command wrote can get a copy without that file.
 
 ## When nothing is brought
 

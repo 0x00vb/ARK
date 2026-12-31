@@ -333,6 +333,10 @@ fn a_bring_cut_with_the_computer_is_put_back_and_what_the_person_wrote_since_sta
     let target = git(&copy.folder(), &["rev-parse", "HEAD"]);
     git(
         &home,
+        &["update-ref", "refs/worktree/ark-bringing-from", "HEAD"],
+    );
+    git(
+        &home,
         &["update-ref", "refs/worktree/ark-bringing", &target],
     );
     write(&home.join("a"), "one, by");

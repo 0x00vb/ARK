@@ -717,6 +717,8 @@ async fn a_bring_cut_before_a_restart_is_put_back_before_anyone_works() {
     git(repo.path(), &["checkout", "-q", "main"]);
     let marker = "refs/worktree/ark-bringing";
     git(repo.path(), &["update-ref", marker, &target]);
+    let from = "refs/worktree/ark-bringing-from";
+    git(repo.path(), &["update-ref", from, "HEAD"]);
     std::fs::write(repo.path().join("cart.txt"), "half").unwrap();
     std::fs::write(repo.path().join("extra.txt"), "whole\n").unwrap();
 

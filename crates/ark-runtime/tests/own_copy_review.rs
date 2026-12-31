@@ -150,6 +150,10 @@ fn after_a_cut(edit: Option<&str>) -> String {
     git(home, &["commit", "-q", "-am", "four"]);
     let target = git(home, &["rev-parse", "HEAD"]);
     git(home, &["switch", "-q", "main"]);
+    git(
+        home,
+        &["update-ref", "refs/worktree/ark-bringing-from", "HEAD"],
+    );
     git(home, &["update-ref", "refs/worktree/ark-bringing", &target]);
     match edit {
         Some(text) => put(home, "cart.txt", text),

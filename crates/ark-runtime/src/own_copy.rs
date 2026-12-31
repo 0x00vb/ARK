@@ -494,8 +494,8 @@ impl OwnCopy {
     /// Whether the agent committed on no branch and then left: only the copy knows those.
     fn left_behind(&self) -> Result<bool, Failed> {
         // Without a reflog nothing tells what was left, so the copy stays.
-        let logs = ["config", "--get", "core.logAllRefUpdates"];
-        if git::text(&self.top, &logs).is_ok_and(|on| on.eq_ignore_ascii_case("false")) {
+        let logs = ["config", "--type=bool", "--get", "core.logAllRefUpdates"];
+        if git::text(&self.top, &logs).is_ok_and(|on| on == "false") {
             return Ok(true);
         }
         let moves = git::text(&self.top, &["reflog", "--format=%gs", "HEAD"])?;

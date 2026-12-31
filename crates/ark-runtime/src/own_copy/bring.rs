@@ -17,12 +17,14 @@ use super::{
 /// The commit a Bring moves the person's checkout to, from before it starts until it is over.
 /// Git keeps `refs/worktree` for each checkout apart.
 const BRINGING: &str = "refs/worktree/ark-bringing";
+/// The commit the person was on when it started.
+const FROM: &str = "refs/worktree/ark-bringing-from";
 
 #[derive(PartialEq, Eq)]
 enum Has {
     /// The version the person had.
     Before,
-    /// The new one, also when that is no file.
+    /// The new one.
     Brought,
     /// Gone or the start of the new one: a write git did not end, or the person since.
     Part,
@@ -60,10 +62,12 @@ impl OwnCopy {
                 &format!("Merge branch '{}'", look.branch),
             )?,
         };
-        if branch_of(&self.home_top).as_deref() != Some(&look.into) {
+        if branch_of(&self.home_top).as_deref() != Some(&look.into)
+            || commit(&self.home_top, "HEAD")? != sides.home
+        {
             return Err(NotBrought::Changed);
         }
-        move_forward(&self.home_top, &target, &alone)?;
+        move_forward(&self.home_top, &sides.home, &target, &alone)?;
         // Only now: a Bring that is refused moves no branch, and the agent's may be the
         // person's own. Cut here, its files stay unsaved in the copy, the same as brought.
         if work != sides.head {
@@ -76,9 +80,12 @@ impl OwnCopy {
 
     /// The files a Bring that was cut left in the person's folder.
     pub(super) fn halfway(&self) -> Result<Vec<String>, Failed> {
+        let home = commit(&self.home_top, "HEAD")?;
         match commit(&self.home_top, BRINGING) {
-            Ok(target) => left(&self.home_top, &commit(&self.home_top, "HEAD")?, &target),
-            Err(_) => Ok(Vec::new()),
+            Ok(target) if commit(&self.home_top, FROM).is_ok_and(|from| from == home) => {
+                left(&self.home_top, &home, &target)
+            }
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -196,7 +203,8 @@ fn holding(alone: &File, top: &Path, args: &[&str]) -> Result<Vec<u8>, Failed> {
     git::output(asked)
 }
 
-fn move_forward(top: &Path, target: &str, alone: &File) -> Result<(), NotBrought> {
+fn move_forward(top: &Path, from: &str, target: &str, alone: &File) -> Result<(), NotBrought> {
+    git::run(top, &["update-ref", FROM, from])?;
     git::run(top, &["update-ref", BRINGING, target])?;
     let quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
     let merge = ["merge", "-q", "--ff-only", "--no-stat", target];
@@ -219,7 +227,8 @@ fn put_back(top: &Path, just_now: bool) -> Result<Vec<String>, Failed> {
         return Ok(Vec::new());
     };
     let home = commit(top, "HEAD")?;
-    if home != target && is_ancestor(top, &home, &target) {
+    // Only where the Bring started: once the person moved, what is in the folder is theirs.
+    if home != target && commit(top, FROM).is_ok_and(|from| from == home) {
         undo(top, &home, &target, just_now)?;
         let left = left(top, &home, &target)?;
         if !left.is_empty() {
@@ -227,6 +236,7 @@ fn put_back(top: &Path, just_now: bool) -> Result<Vec<String>, Failed> {
         }
     }
     git::run(top, &["update-ref", "-d", BRINGING])?;
+    git::run(top, &["update-ref", "-d", FROM])?;
     Ok(Vec::new())
 }
 
@@ -303,8 +313,7 @@ fn has(top: &Path, file: &Differs, home: &str, target: &str) -> Has {
         // A folder in its place is of the new files, which are looked at on their own.
         return match file.kind {
             Kind::Added => Has::Theirs,
-            Kind::Changed => Has::Part,
-            Kind::Removed => Has::Brought,
+            Kind::Changed | Kind::Removed => Has::Part,
         };
     };
     let is = |commit: &str, same: fn(&[u8], &[u8]) -> bool| {

@@ -339,6 +339,7 @@ impl Host {
         deadline: tokio::time::Instant,
     ) {
         let me = ark_interact::held::runtime_id(&self.engine);
+        let changes = self.placed_changes.load(Ordering::SeqCst);
         let asked = self
             .links
             .hub(place, "hub_agents", json!({ "origin": me, "copies": true }));
@@ -349,7 +350,7 @@ impl Host {
         let Ok(Ok(v)) = asked else {
             return;
         };
-        if let Err(error) = self.adopt(place, runtime, &v) {
+        if let Err(error) = self.adopt(place, runtime, &v, changes) {
             tracing::warn!(%error, %place, "could not keep a computer's agents");
         }
     }
@@ -388,7 +389,12 @@ impl Host {
         }
     }
 
-    fn adopt(&self, place: &str, runtime: &str, v: &Value) -> anyhow::Result<()> {
+    fn adopt(&self, place: &str, runtime: &str, v: &Value, changes: u64) -> anyhow::Result<()> {
+        let _held = placed_lock();
+        // A Delete or an Undo made while the computer answered: the next read has it.
+        if self.placed_changes.load(Ordering::SeqCst) != changes {
+            return Ok(());
+        }
         let mut seen = std::collections::HashSet::new();
         for p in v.as_array().into_iter().flatten().take(LISTED) {
             let (Some(remote), Some(session)) = (p["project"].as_str(), p["session"].as_str())
@@ -467,7 +473,6 @@ impl Host {
                 };
                 let preview = clean(p["previews"][&record.name].as_str().unwrap_or(""), 200);
                 seen.insert(key);
-                let _held = placed_lock();
                 placed_write(
                     &self.engine.store,
                     &Placed {
@@ -501,6 +506,7 @@ impl Host {
             .into_iter()
             .filter(|p| p.mirror && p.place == place)
         {
+            let _held = placed_lock();
             let _ = placed_delete(&self.engine.store, &p.project, &p.record.name);
         }
     }

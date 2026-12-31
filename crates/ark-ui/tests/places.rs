@@ -4721,6 +4721,10 @@ struct Wire {
     cut: tokio::sync::watch::Sender<bool>,
     /// Connections tried, refused ones too.
     tries: Arc<AtomicUsize>,
+    /// A call with these words is taken and its answer kept back until `release`.
+    holding: tokio::sync::watch::Sender<Option<&'static str>>,
+    /// Answers kept back so far.
+    held: Arc<AtomicUsize>,
 }
 
 impl Wire {
@@ -4741,9 +4745,16 @@ impl Wire {
                 };
                 let (client_read, client_write) = client.into_split();
                 let (server_read, server_write) = server.into_split();
-                for (mut from, mut into) in
-                    [(client_read, server_write), (server_read, client_write)]
-                {
+                let marked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                for (back, mut from, mut into) in [
+                    (false, client_read, server_write),
+                    (true, server_read, client_write),
+                ] {
+                    let marked = marked.clone();
+                    let marked_back = marked.clone();
+                    let this_held = this.held.clone();
+                    let asked = this.clone();
+                    let mut released = this.holding.subscribe();
                     let frozen = this.frozen.clone();
                     let this = this.clone();
                     let mut cut = this.cut.subscribe();
@@ -4755,6 +4766,13 @@ impl Wire {
                             while let Ok(n @ 1..) = from.read(&mut buf).await {
                                 let late = this.delay_ms.load(Ordering::SeqCst) as u64;
                                 let due = tokio::time::Instant::now() + Duration::from_millis(late);
+                                if !back
+                                    && asked.holding.borrow().is_some_and(|words| {
+                                        String::from_utf8_lossy(&buf[..n]).contains(words)
+                                    })
+                                {
+                                    marked.store(true, Ordering::SeqCst);
+                                }
                                 if tx.send((due, buf[..n].to_vec())).is_err() {
                                     break;
                                 }
@@ -4765,9 +4783,15 @@ impl Wire {
                             _ = cut.wait_for(|cut| *cut) => {}
                         }
                     });
+                    let marked = marked_back;
+                    let counted = this_held;
                     tokio::spawn(async move {
                         while let Some((due, bytes)) = rx.recv().await {
                             tokio::time::sleep_until(due).await;
+                            if back && marked.swap(false, Ordering::SeqCst) {
+                                counted.fetch_add(1, Ordering::SeqCst);
+                                let _ = released.wait_for(Option::is_none).await;
+                            }
                             while frozen.load(Ordering::SeqCst) {
                                 tokio::time::sleep(Duration::from_millis(20)).await;
                             }
@@ -4793,6 +4817,22 @@ impl Wire {
 
     fn cut(&self, cut: bool) {
         self.cut.send_replace(cut);
+    }
+
+    /// Keep back the answer to a call with `words`.
+    fn hold(&self, words: &'static str) {
+        self.holding.send_replace(Some(words));
+    }
+
+    async fn answered(&self, before: usize) {
+        until("the answer to be kept back", async || {
+            self.held.load(Ordering::SeqCst) > before
+        })
+        .await;
+    }
+
+    fn release(&self) {
+        self.holding.send_replace(None);
     }
 }
 
@@ -4955,6 +4995,59 @@ async fn undoing_a_delete_brings_an_agent_back_on_its_computer() {
             .all(|a| a["name"] != "scout" || a["state"] == "terminated"),
         "{here}"
     );
+}
+
+/// A list of a computer's agents asked for before a Delete or an Undo can answer after it. What
+/// it says is older than what the person did: a deleted agent stays deleted, a restored one stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_asked_for_before_a_delete_or_its_undo_changes_neither() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let (through, wire) = Wire::to(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    moved_scout(&a, json!({"name":"scout"})).await;
+    let list = async || a.call("agents", json!({"all":true})).await.unwrap();
+    // The computer is asked again only after two seconds; the answer to that call is kept back.
+    let ask_and_keep_back = async || {
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let before = wire.held.load(Ordering::SeqCst);
+        wire.hold("hub_agents");
+        list().await;
+        wire.answered(before).await;
+    };
+    let arrives = async || {
+        wire.release();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    for name in ["scout", "keeper"] {
+        tokio::time::sleep(Duration::from_millis(2100)).await;
+        let all = list().await;
+        let row = row_of(&all, name).unwrap_or_else(|| panic!("{name} listed: {all}"));
+        let agent = json!({"project": row["project"], "agent": name});
+
+        ask_and_keep_back().await;
+        a.call("agent_end", agent.clone()).await.unwrap();
+        arrives().await;
+        let all = list().await;
+        assert!(row_of(&all, name).is_none(), "{name} stays deleted: {all}");
+
+        ask_and_keep_back().await;
+        a.call("agent_restore", agent.clone()).await.unwrap();
+        arrives().await;
+        let all = list().await;
+        assert!(row_of(&all, name).is_some(), "{name} stays restored: {all}");
+        let on_b = b.call("agents", json!({"all":true})).await.unwrap();
+        assert!(row_of(&on_b, name).is_some(), "{name} runs on B: {on_b}");
+    }
 }
 
 /// The Schedules view lists the schedules of an agent that lives on the linked computer, read

@@ -42,6 +42,7 @@
 - An agent that waits for a long command goes on the moment it ends: it can wait 15 minutes on the command itself, not 5.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
+- A deleted agent of another computer no longer comes back when that computer answers a question asked before the delete.
 - Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
 - An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
 - The phone's chat list no longer shows an empty chat for each project of another computer.

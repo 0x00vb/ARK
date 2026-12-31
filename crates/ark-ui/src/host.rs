@@ -993,6 +993,9 @@ pub struct Host {
     read_places: Mutex<std::collections::HashSet<String>>,
     /// One listing at a time decides which computers to read; none waits for them under it.
     planning: tokio::sync::Mutex<()>,
+    /// Counts what the person did to placed agents (kept or forgotten): a computer asked
+    /// before the latest of them answers with something older.
+    placed_changes: std::sync::atomic::AtomicU64,
     /// One at a time per agent for its moves.
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A move was left waiting: it is tried again soon.
@@ -1651,6 +1654,7 @@ impl Host {
             reading: Mutex::new(Default::default()),
             read_places: Mutex::new(Default::default()),
             planning: tokio::sync::Mutex::new(()),
+            placed_changes: Default::default(),
             moving: Mutex::new(Default::default()),
             move_waits: Arc::default(),
             home_waits: Arc::default(),

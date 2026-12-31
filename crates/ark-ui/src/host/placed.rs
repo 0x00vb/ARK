@@ -111,12 +111,15 @@ impl Host {
 
     pub(super) fn placed_keep(&self, placed: &Placed) -> anyhow::Result<()> {
         self.placed_reads_drop(&Placed::key(&placed.project, &placed.record.name));
+        self.placed_changes.fetch_add(1, Ordering::SeqCst);
         let _held = placed_lock();
         placed_write(&self.engine.store, placed)
     }
 
     fn placed_forget(&self, project: &str, agent: &str) -> anyhow::Result<()> {
         self.placed_reads_drop(&Placed::key(project, agent));
+        self.placed_changes.fetch_add(1, Ordering::SeqCst);
+        let _held = placed_lock();
         placed_delete(&self.engine.store, project, agent)
     }
 
@@ -1191,12 +1194,12 @@ fn ended_delete(store: &ark_store::Store, project: &str, agent: &str) -> anyhow:
     Ok(())
 }
 
+/// Callers hold [`placed_lock`].
 pub(super) fn placed_delete(
     store: &ark_store::Store,
     project: &str,
     agent: &str,
 ) -> anyhow::Result<()> {
-    let _held = placed_lock();
     store.delete_record(PLACED_CHATS, &Placed::key(project, agent))?;
     store.delete_record(PLACED, &Placed::key(project, agent))?;
     Ok(())

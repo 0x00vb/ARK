@@ -216,7 +216,7 @@ const scenarios = {
     await page.getByRole('button', { name: 'Close part.stl', exact: true }).click();
     assert.equal(await page.evaluate(() => sessionStorage.getItem('ark-file-recovery')), null);
     await page.reload();
-    await page.locator('#input').waitFor();
+    await page.locator('#app.ready').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Retry', exact: true }).count(), 0);
     assert.equal(await page.evaluate(async () => {
       const { fileRecovery } = await import('/js/file.js');

@@ -34,12 +34,14 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
     buttons[next]?.focus();
   });
 
+  const failure = ({ reason }) => h("div.recent-error", h("span.recent-error-text", h("span", "Could not load"), reason ? h("span.recent-reason", reason) : null),
+    h("button.menu-item.recent-retry", { type: "button", role: "menuitem", onclick: () => void refresh() }, "Try again"));
+
   const draw = (state) => {
     const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     list.setAttribute("aria-busy", String(state.loading));
-    if (state.error) {
-      list.replaceChildren(h("div.recent-error", h("span.recent-error-text", h("span", "Could not load"), state.reason ? h("span.recent-reason", state.reason) : null),
-        h("button.menu-item.recent-retry", { type: "button", role: "menuitem", onclick: () => void refresh() }, "Try again")));
+    if (state.error && !state.rows) {
+      list.replaceChildren(failure(state));
       return;
     }
     if (!state.rows) {
@@ -61,6 +63,8 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
       }, h("span.recent-check", mine ? icon("check") : null), h("span.recent-text", h("span.recent-title", row.title || "Untitled chat"), row.folder ? h("span.recent-folder", row.folder) : null), end);
     });
     if (state.rows.length > SHOWN && more) rows.push(h("button.menu-item.recent-all", { type: "button", role: "menuitem", disabled: !online, onclick: choose(more) }, h("span", "All chats")));
+    // The chats of the last time stay: they open as before.
+    if (state.error) rows.push(failure(state));
     list.replaceChildren(...rows);
     const back = placed ? list.querySelector('[aria-checked="true"]:not(:disabled)') : focused && list.querySelector(`[data-id="${CSS.escape(focused)}"]`);
     if (back && menu.contains(document.activeElement)) back.focus({ preventScroll: true });
@@ -76,7 +80,7 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
       // The reason shows as the host worded it (a computer that does not answer is named); a raw failure is worded plainly.
       const raw = String(error?.message || "").trim();
       const reason = raw.length > 120 ? "" : (plainComputerFailure(raw) || plainFailure(raw))?.text || raw;
-      if (mine === generation && menu.isConnected) draw({ error: true, reason });
+      if (mine === generation && menu.isConnected) draw({ rows: lists.get(key)?.length ? lists.get(key) : null, error: true, reason });
       return;
     }
     lists.set(key, rows);

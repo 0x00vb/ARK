@@ -14,6 +14,10 @@
 
 - `ark_interact` `Activity` has a new field, `working`.
 
+### Fixed
+
+- The menu of an agent's recent chats keeps the last list when it cannot load, with Try again under it.
+
 ### Changed
 
 - While an agent works, its chat shows what it says and one line, "Working" with the time, or what a long step is for or waits for. The steps open from that line, as they do from "Worked for" after (ADR 0131, amendment).

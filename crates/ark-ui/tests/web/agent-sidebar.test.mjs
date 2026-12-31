@@ -572,6 +572,7 @@ test("the chats button opens Recent chats: placeholders, list, current checked, 
   await page.locator(".recent-menu .recent-row").first().waitFor();
   assert.equal(await page.locator('.recent-menu [aria-checked="true"]').evaluate((node) => document.activeElement === node), true, "opens on the current chat");
   await page.keyboard.press("Escape");
+  await page.locator(".recent-menu").waitFor({ state: "detached" });
   control.failConversations = true;
   await page.locator(".identity-chats-btn").click();
   await page.getByText("Could not load", { exact: true }).waitFor();

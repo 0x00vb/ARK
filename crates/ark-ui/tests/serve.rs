@@ -5025,13 +5025,13 @@ impl PhoneRuntime {
             .unwrap()
             .to_string();
         let sent = self.chat_send(&session, "Hello.").await;
-        assert!(sent["status"] != "refused", "{sent}");
+        self.completed(&sent).await;
         self.idle(&session).await;
         session
     }
 
-    /// The kept receipt of `sent` once its message ran. One that met a turn on its way out is
-    /// `accepted` until then.
+    /// The kept receipt of `sent` once its message ran. A phone is answered `accepted` when the
+    /// turn is not stored within a second.
     async fn completed(&self, sent: &Value) -> Value {
         let mut last = sent.clone();
         for _ in 0..500 {

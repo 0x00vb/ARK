@@ -53,10 +53,26 @@ fn app(dir: &Path) -> App {
     let ark = Ark::builder()
         .store_root(dir)
         .provider(Arc::new(Fails(
-            MockProvider::new("m", vec![]).with_fallback(|_| {
+            MockProvider::new("m", vec![]).with_fallback(|req| {
+                let look = req.messages.iter().all(|m| m.tool_call_id.is_none())
+                    && req
+                        .messages
+                        .iter()
+                        .any(|m| m.content.contains("Look around."));
+                let (content, tool_calls) = match look {
+                    true => (
+                        "Looking first.",
+                        vec![ark_sdk::prelude::ark_model::ToolCall {
+                            id: "c".into(),
+                            name: "search_evidence".into(),
+                            arguments: json!({ "query": "logs" }),
+                        }],
+                    ),
+                    false => ("Answered on the laptop.", vec![]),
+                };
                 ark_sdk::prelude::ark_model::Completion {
-                    content: "Answered on the laptop.".into(),
-                    tool_calls: vec![],
+                    content: content.into(),
+                    tool_calls,
                     usage: ark_sdk::prelude::ark_model::Usage::default(),
                 }
             }),
@@ -568,10 +584,32 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     assert_eq!(people, 1, "the message ran once: {read}");
     assert_eq!(read["canContinue"], false, "{read}");
 
+    // What it says between its actions there reads through the hub.
+    let input = json!({ "body": "Look around.", "attachmentIds": [] });
+    let looking = json!({
+        "epoch": hello["mutationEpoch"], "counter": "2", "operation": "chat.send", "target": id,
+        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+        "input": input,
+    });
+    let sent = http
+        .post(format!("{}/client/v1/mutations", hub.url))
+        .bearer_auth(&phone)
+        .json(&looking)
+        .send();
+    let sent: Value = sent.await.unwrap().json().await.unwrap();
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let said = until(30, async || {
+        read = get(format!("/client/v1/chats/{id}")).await;
+        read["turns"].as_array().into_iter().flatten().any(|turn| {
+            turn["parts"][0]["said"] == "Looking first." && turn["parts"][0]["stepCount"] == 1
+        })
+    })
+    .await;
+    assert!(said, "{read}");
     // A turn that fails there can go on, and the hub says what that computer says.
     let input = json!({ "body": "Fail this turn.", "attachmentIds": [] });
     let failing = json!({
-        "epoch": hello["mutationEpoch"], "counter": "2", "operation": "chat.send", "target": id,
+        "epoch": hello["mutationEpoch"], "counter": "3", "operation": "chat.send", "target": id,
         "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
         "input": input,
     });
@@ -588,6 +626,7 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     })
     .await;
     assert!(goes_on, "{read}");
+
     let there = laptop.call("agents", json!({ "all": true })).await.unwrap();
     assert!(
         there
@@ -1644,7 +1683,7 @@ fn team_runtime(dir: &Path, did: &Did) -> App {
                 vec![ToolCall {
                     id: "c".into(),
                     name: "notes.save".into(),
-                    arguments: json!({}),
+                    arguments: json!({ "query": "logs" }),
                 }],
             ),
             (true, true) => ("Saved.".to_string(), vec![]),

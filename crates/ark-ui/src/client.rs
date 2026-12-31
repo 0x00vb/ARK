@@ -323,11 +323,18 @@ async fn agent_conversation(
             .is_ok_and(|read| can_continue(&read)),
         _ => false,
     };
-    Ok(
-        json!({ "chat": chat, "model": model, "messages": messages, "approvals": approvals,
+    // Words that cannot be read leave the chat readable without them.
+    let turns = host.client_turns(&entry, &tasks).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read the turns of an agent's chat");
+        Vec::new()
+    });
+    let mut body = json!({ "chat": chat, "model": model, "messages": messages, "approvals": approvals,
         "results": host.client_results(&entry.id()).map_err(|error| anyhow::anyhow!("could not read results: {error:?}"))?,
-        "activeTurnId": active.map(|task| &task.id), "canContinue": goes_on }),
-    )
+        "activeTurnId": active.map(|task| &task.id), "canContinue": goes_on });
+    if !turns.is_empty() {
+        body["turns"] = json!(turns);
+    }
+    Ok(body)
 }
 
 /// No chat or agent here has the id that was asked for.

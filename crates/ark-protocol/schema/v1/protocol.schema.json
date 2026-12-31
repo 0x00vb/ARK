@@ -674,6 +674,13 @@
             "$ref": "#/$defs/ResultSummary"
           },
           "type": "array"
+        },
+        "turns": {
+          "description": "What each turn said and did. Absent from an older runtime.",
+          "items": {
+            "$ref": "#/$defs/ConversationTurn"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -681,6 +688,42 @@
         "messages",
         "approvals",
         "results"
+      ],
+      "type": "object"
+    },
+    "ConversationTurn": {
+      "properties": {
+        "after": {
+          "description": "The message the turn is drawn after; absent: it comes first.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/TurnPart"
+          },
+          "type": "array"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "writing": {
+          "description": "The words no action has ended yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "parts",
+        "running"
       ],
       "type": "object"
     },
@@ -820,6 +863,17 @@
         },
         "type": {
           "type": "string"
+        },
+        "words": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveWords"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only on a stream opened with `words=1`."
         }
       },
       "required": [
@@ -965,6 +1019,26 @@
         "uploadBytes",
         "terminalWriteBytes",
         "terminalReplayBytes"
+      ],
+      "type": "object"
+    },
+    "LiveWords": {
+      "description": "All the words a turn has written since its last action.",
+      "properties": {
+        "chat": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "turn",
+        "text"
       ],
       "type": "object"
     },
@@ -1906,6 +1980,34 @@
       },
       "required": [
         "title"
+      ],
+      "type": "object"
+    },
+    "TurnPart": {
+      "description": "What an agent said since its last action, and the actions that followed.",
+      "properties": {
+        "said": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stepCount": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "The last labels of the steps; `step_count` counts them all.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps",
+        "stepCount"
       ],
       "type": "object"
     },

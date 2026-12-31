@@ -2896,60 +2896,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 places.waiting();
                 return busy(&mut sock).await;
             }
-            let mut receiver = host.subscribe();
-            sock.write_all(
-                format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: keep-alive\r\n\r\n: ready\n\n")
-                    .as_bytes(),
-            )
-            .await?;
-            match host.client_event_replay(after) {
-                Some(events) => {
-                    for event in events {
-                        if credential.0.check(&credential.1).is_none() {
-                            return Ok(());
-                        }
-                        write_client_event(&mut sock, &host, &owner, &event).await?;
-                    }
-                }
-                None => {
-                    if credential.0.check(&credential.1).is_none() {
-                        return Ok(());
-                    }
-                    write_resync_event(&mut sock, after).await?
-                }
-            }
-            let (mut peer, mut output) = tokio::io::split(sock);
-            let mut unexpected = [0u8; 1];
-            let mut credential_check = tokio::time::interval(std::time::Duration::from_millis(250));
-            let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
-            loop {
-                tokio::select! {
-                    closed = peer.read(&mut unexpected) => { closed?; return Ok(()); }
-                    event = receiver.recv() => match event {
-                        Ok(event) => {
-                            if credential.0.check(&credential.1).is_none() {
-                                return Ok(());
-                            }
-                            write_client_event(&mut output, &host, &owner, &event).await?
-                        },
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            if credential.0.check(&credential.1).is_none() {
-                                return Ok(());
-                            }
-                            write_resync_event(&mut output, after).await?
-                        }
-                        Err(_) => return Ok(()),
-                    },
-                    _ = credential_check.tick() => {
-                        if credential.0.check(&credential.1).is_none() {
-                            return Ok(());
-                        }
-                    }
-                    _ = ping.tick() => {
-                        output.write_all(b": ping\n\n").await?;
-                    }
-                }
-            }
+            let words = req.query("words") == Some("1");
+            stream_client_events(sock, &host, owner, credential, after, words).await
         }
         ("GET", "/session") => {
             // `pairing`: a device without a link signs in here with a code (ADR 0047).
@@ -3765,7 +3713,96 @@ fn client_event(
         event_type,
         affects,
         terminal,
+        words: None,
     }))
+}
+
+/// A native client's event stream: what it missed since `after`, then each change until it leaves
+/// or its credential ends. With `words`, also the words an agent is writing.
+async fn stream_client_events<S: AsyncRead + AsyncWrite + Unpin>(
+    mut sock: S,
+    host: &Host,
+    owner: String,
+    credential: (Tokens, String),
+    after: u64,
+    words: bool,
+) -> anyhow::Result<()> {
+    let mut receiver = host.subscribe();
+    sock.write_all(
+        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: keep-alive\r\n\r\n: ready\n\n")
+            .as_bytes(),
+    )
+    .await?;
+    match host.client_event_replay(after) {
+        Some(events) => {
+            for event in events {
+                if credential.0.check(&credential.1).is_none() {
+                    return Ok(());
+                }
+                write_client_event(&mut sock, host, &owner, &event).await?;
+            }
+        }
+        None => {
+            if credential.0.check(&credential.1).is_none() {
+                return Ok(());
+            }
+            write_resync_event(&mut sock, after).await?
+        }
+    }
+    let (mut peer, mut output) = tokio::io::split(sock);
+    let mut unexpected = [0u8; 1];
+    let mut credential_check = tokio::time::interval(std::time::Duration::from_millis(250));
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+    // Asked with `words=1`: the turns that wrote since the last flush. A model streams
+    // many pieces a second and a phone gets all the words each time, so they are
+    // gathered and sent a few times a second.
+    let mut writing = std::collections::HashMap::new();
+    let mut flush = tokio::time::interval(WORDS_EVERY);
+    flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut sequence = after;
+    loop {
+        tokio::select! {
+            closed = peer.read(&mut unexpected) => { closed?; return Ok(()); }
+            event = receiver.recv() => match event {
+                Ok(event) => {
+                    if credential.0.check(&credential.1).is_none() {
+                        return Ok(());
+                    }
+                    sequence = event["seq"].as_u64().unwrap_or(sequence);
+                    if words && event["kind"] == "orch_text" {
+                        let of = |key: &str| event[key].as_str().unwrap_or("").to_string();
+                        writing.insert(of("task"), (of("project"), of("agent")));
+                    }
+                    write_client_event(&mut output, host, &owner, &event).await?
+                },
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    if credential.0.check(&credential.1).is_none() {
+                        return Ok(());
+                    }
+                    write_resync_event(&mut output, after).await?
+                }
+                Err(_) => return Ok(()),
+            },
+            _ = credential_check.tick() => {
+                if credential.0.check(&credential.1).is_none() {
+                    return Ok(());
+                }
+            }
+            _ = ping.tick() => {
+                output.write_all(b": ping\n\n").await?;
+            }
+            _ = flush.tick(), if !writing.is_empty() => {
+                if credential.0.check(&credential.1).is_none() {
+                    return Ok(());
+                }
+                for (task, (project, agent)) in writing.drain() {
+                    if let Some(words) = host.client_live_words(&project, &agent, &task) {
+                        write_words_event(&mut output, sequence, words).await?;
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn write_client_event<S: AsyncWrite + Unpin>(
@@ -3783,6 +3820,30 @@ async fn write_client_event<S: AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// How often a stream that asked for live words sends them.
+const WORDS_EVERY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Live words are no change to read again: no `id:` line, and the last change's sequence.
+async fn write_words_event<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    sequence: u64,
+    words: ark_protocol::LiveWords,
+) -> anyhow::Result<()> {
+    let event = ark_protocol::EventEnvelope {
+        id: format!("words-{}", words.turn),
+        sequence: ark_protocol::DecimalString::new(sequence.to_string())
+            .map_err(anyhow::Error::msg)?,
+        event_type: "orch_text".into(),
+        affects: Vec::new(),
+        terminal: None,
+        words: Some(words),
+    };
+    let body = serde_json::to_string(&event)?;
+    sock.write_all(format!("data: {body}\n\n").as_bytes())
+        .await?;
+    Ok(())
+}
+
 async fn write_resync_event<S: AsyncWrite + Unpin>(sock: &mut S, after: u64) -> anyhow::Result<()> {
     let event = ark_protocol::EventEnvelope {
         id: format!("resync-{after}"),
@@ -3791,6 +3852,7 @@ async fn write_resync_event<S: AsyncWrite + Unpin>(sock: &mut S, after: u64) -> 
         event_type: "resync".into(),
         affects: vec!["home".into(), "chats".into(), "openChat".into()],
         terminal: None,
+        words: None,
     };
     let body = serde_json::to_string(&event)?;
     sock.write_all(format!("id: {}\ndata: {body}\n\n", event.id).as_bytes())

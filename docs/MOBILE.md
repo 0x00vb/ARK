@@ -430,6 +430,18 @@ function. A mutation's receipt says `completed`, `refused` (with words to show) 
 | `schedules.control` | `schedule.pause`, `schedule.resume`, `schedule.run`, `schedule.delete` | the agent's chat id, `{schedule}` |
 | `tasks.change` | `task.change` | the task's id, `{state: "done" or "open"}` or `{agent}` |
 
+Protocol 1.18 adds `turns` to a chat read: what each turn said between its actions, kept after it ends
+and after a restart. Each turn has `id`, `after` (the message to draw it under; absent, it comes
+first), `running`, `writing` (the words no action has ended yet) and `parts` in order. A part has
+`said` (never cut), `steps` (its last 5 labels, the window's words; a read carries the newest 200)
+and `stepCount` (all of them). The answer stays only in `messages`. `turns` is absent from an older
+runtime, and when nothing was said or done.
+
+For the words as they are written, open `GET /client/v1/events?words=1`. Events with `words`
+(`{chat, turn, text}`) then arrive a few times a second. `text` is all the words so far: replace,
+do not append. They change nothing to read again. A linked computer's chat sends none: its words
+come with each read.
+
 Protocol 1.17 adds `canContinue` to a chat read. True when the chat's last turn stopped halfway or was stopped, with
 nothing running: offer Continue and send "Continue" with `chat.send`, as the window does. Re-read the
 chat on `turn_finished`; a linked computer's chat carries that computer's answer.

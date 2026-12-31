@@ -4081,7 +4081,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 17);
+    assert_eq!(phone.hello["protocolMinor"], 18);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));

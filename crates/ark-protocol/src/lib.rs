@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 17;
+pub const CURRENT_MINOR: u16 = 18;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -594,6 +594,37 @@ wire!(
     }
 );
 wire!(
+    /// What an agent said since its last action, and the actions that followed.
+    pub struct TurnPart {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        /// The last labels of the steps; `step_count` counts them all.
+        steps: Vec<String>,
+        step_count: u32,
+    }
+);
+wire!(
+    pub struct ConversationTurn {
+        id: String,
+        /// The message the turn is drawn after; absent: it comes first.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        parts: Vec<TurnPart>,
+        /// The words no action has ended yet.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        writing: Option<String>,
+        running: bool,
+    }
+);
+wire!(
+    /// All the words a turn has written since its last action.
+    pub struct LiveWords {
+        chat: String,
+        turn: String,
+        text: String,
+    }
+);
+wire!(
     pub struct ConversationSnapshot {
         chat: ChatSummary,
         messages: Vec<ChatMessage>,
@@ -605,6 +636,9 @@ wire!(
         /// The last turn stopped halfway and can go on: send "Continue", as the window does.
         #[serde(skip_serializing_if = "Option::is_none")]
         can_continue: Option<bool>,
+        /// What each turn said and did. Absent from an older runtime.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        turns: Vec<ConversationTurn>,
     }
 );
 wire!(
@@ -775,6 +809,9 @@ wire!(
         affects: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         terminal: Option<TerminalEvent>,
+        /// Only on a stream opened with `words=1`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<LiveWords>,
     }
 );
 

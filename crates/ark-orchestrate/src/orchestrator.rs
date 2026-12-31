@@ -1241,16 +1241,30 @@ impl Orchestrator {
     /// Every stored event of one task: its lifecycle, its agent's runtime events, the
     /// delegations it made.
     pub fn task_trace(&self, task: &str) -> Result<Vec<OrchEvent>, OrchError> {
+        self.tasks_trace(&[task])
+    }
+
+    /// [`task_trace`](Self::task_trace) of several tasks, read once.
+    pub fn tasks_trace(&self, tasks: &[&str]) -> Result<Vec<OrchEvent>, OrchError> {
+        let stored = self
+            .inner
+            .engine
+            .store
+            .list_task_events(&self.inner.stream, tasks)?;
         let mut out = Vec::new();
-        let mut after = 0;
-        loop {
-            let batch = self.inner.events_after(after, 1000)?;
-            let Some(last) = batch.last() else { break };
-            after = last.seq;
-            out.extend(batch.into_iter().filter(|e| e.kind.concerns_task(task)));
+        for (seq, v) in stored {
+            let mut e: OrchEvent = serde_json::from_value(v)?;
+            e.seq = seq;
+            out.push(e);
         }
         self.inner.recall_words(&mut out)?;
         Ok(out)
+    }
+
+    /// What `task` has written since its last action, when it is one of this orchestrator's.
+    pub fn writing(&self, task: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap();
+        st.tasks.get(task).map(|t| t.writing.text().to_string())
     }
 
     /// The rule sets in the store; bind them to the project, an agent or a task.

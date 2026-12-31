@@ -939,6 +939,18 @@ for (const theme of [null, "dark"]) test(`a board item shows its status and owne
   await shot(page, `board-item${theme ? `-${theme}` : ""}`);
 }, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Analize marketing and content creation guidelines", state: "todo", owner: "censu-cmo", tasks: [], log: [{ by: "chat", text: "Added", at_ms: now - HOUR }] }], tasks: {}, agents: [{ name: "censu-cmo", title: "Censu CMO", look: "pearl", role: "marketing" }] }, theme }));
 
+for (const width of [1180, 390]) for (const theme of [null, "dark"]) test(`a ticket whose task has not started says why, not "Queued" (${width}${theme ? ", dark" : ""})`, () => fixture(async (page) => {
+  const words = 'Next, after "Draft the January plan"';
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Write the menu" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open task" }).click();
+  const line = page.locator(".bd-detail .bd-p-busy");
+  await line.waitFor();
+  assert.equal(await line.innerText(), words);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no sideways scroll");
+  await shot(page, `ticket-next-${width}${theme ? "-dark" : "-light"}`);
+}, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Write the menu", state: "todo", owner: "leo", tasks: ["t-2"], log: [] }], tasks: { "t-2": { owner: "leo", state: "queued", objective: "Write the menu", waits: 'Next, after "Draft the January plan"', view: { word: 'Next, after "Draft the January plan"', tone: "muted", live: true }, outputs: [] } }, agents: [{ name: "leo", title: "Leo", look: "pearl", role: "menus" }] }, theme, width }));
+
 test("ark.rail and ark.projectSection are gone with a named error", () => fixture(async (page) => {
   const result = await page.evaluate(() => ["rail", "projectSection"].map((name) => {
     try { window.ark[name]({ id: "x", label: "x", render() {} }); return null; } catch (error) { return [error.name, error.message]; }

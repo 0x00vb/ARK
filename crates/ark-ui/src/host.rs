@@ -2596,6 +2596,20 @@ impl Host {
         !matches!(self.is_any_queued(session), Ok(true))
     }
 
+    /// A phone's change in progress, and `record`, the one that waits behind it.
+    #[cfg(test)]
+    pub(crate) async fn long_client_mutation(
+        &self,
+        record: &Value,
+    ) -> tokio::sync::MutexGuard<'_, ()> {
+        let long = self.client_mutations.lock().await;
+        let store = &self.engine.store;
+        store
+            .put_record("client_mutation", "waiting", "owner", record)
+            .unwrap();
+        long
+    }
+
     pub(crate) async fn resume_client_mutations(self: &Arc<Self>) -> anyhow::Result<()> {
         for record in self.engine.store.list_records("client_mutation", None)? {
             if record["receipt"]["status"].as_str() != Some("accepted") {

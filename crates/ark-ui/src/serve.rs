@@ -322,6 +322,14 @@ impl Drop for ProviderAuthorizationGuard {
     }
 }
 
+async fn resume_mutations(host: Arc<Host>) {
+    let mut again = tokio::time::interval(std::time::Duration::from_millis(250));
+    loop {
+        again.tick().await;
+        let _ = host.resume_client_mutations().await;
+    }
+}
+
 pub(crate) async fn serve(
     host: Arc<Host>,
     assets: Arc<Assets>,
@@ -469,8 +477,10 @@ async fn serve_with(
                 authorization: Arc::clone(authorization),
                 listener_id: listener_id.clone(),
             });
-        let mut mutations = tokio::time::interval(std::time::Duration::from_millis(250));
+        let mut revoked = tokio::time::interval(std::time::Duration::from_millis(250));
         let mut connections = tokio::task::JoinSet::new();
+        // Beside the listener: a change that takes long must not keep anyone else at the door.
+        connections.spawn(resume_mutations(host));
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
@@ -520,8 +530,7 @@ async fn serve_with(
                     });
                 }
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
-                _ = mutations.tick() => {
-                    let _ = host.resume_client_mutations().await;
+                _ = revoked.tick() => {
                     if let (Some(authorization), Check::Tokens(tokens)) =
                         (provider_authorization.as_ref(), check.as_ref())
                     {
@@ -3846,6 +3855,57 @@ mod tests {
         let event = client_event(&host, "owner", &kept).unwrap().unwrap();
         assert_eq!(event.id, "event-7");
         assert_eq!(event.event_type, "orch");
+    }
+
+    /// A phone's change that takes long holds the changes after it, never the listener.
+    #[tokio::test]
+    async fn a_long_change_from_a_phone_keeps_nobody_at_the_door() {
+        let dir = tempfile::tempdir().unwrap();
+        let ark = ark_sdk::prelude::Ark::builder()
+            .store_root(dir.path())
+            .build()
+            .unwrap();
+        let (host, _) = crate::ArkUi::new(ark_interact::App::new("Test").ark(ark))
+            .open()
+            .await
+            .unwrap();
+        let (served, task) = serve_with(
+            host.clone(),
+            "127.0.0.1:0",
+            ServeConfig {
+                assets: None,
+                access: Access::OneTime,
+                entry: None,
+                surface: ListenerSurface::ClientOnly,
+                account_pairing: None,
+                route_id: None,
+            },
+        )
+        .await
+        .unwrap();
+        let pending = json!({
+            "device": "owner", "epoch": "e", "counter": "1", "operation": "attention.answer",
+            "target": "t", "inputDigest": "d", "input": { "choiceId": "once" },
+            "receipt": { "status": "accepted" },
+        });
+        let long = host.long_client_mutation(&pending).await;
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", served.port))
+                .await
+                .unwrap();
+            sock.write_all(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+                .await
+                .unwrap();
+            let mut first = [0u8; 8];
+            sock.read_exact(&mut first).await.unwrap();
+            first
+        })
+        .await
+        .expect("answered while the change goes on");
+        assert_eq!(&answer, b"HTTP/1.1");
+        drop(long);
+        task.abort();
     }
 }
 

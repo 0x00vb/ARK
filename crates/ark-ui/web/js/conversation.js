@@ -971,9 +971,14 @@ class TurnView {
 
   notice(text, tone) {
     const plain = tone === "error" ? plainFailure(text) : null;
-    const pick = plain && plain.action === "model" && h("button.link.notice-action", { type: "button", onclick: () => (this.api.openModels ? this.api.openModels() : document.querySelector("#model-chip")?.click()) }, "Choose model");
+    const pick = plain && plain.action === "model" && this.modelButton("Choose model");
     this.agent.append(h(`div.notice.tone-${plain?.calm ? "muted" : tone || "muted"}`, plain ? plain.text : text, pick ? [" ", pick] : null));
     this.keepWorkingLast();
+  }
+
+  modelButton(label) {
+    const open = () => (this.api.openModels ? this.api.openModels() : document.querySelector("#model-chip")?.click());
+    return h("button.link.notice-action", { type: "button", onclick: open }, label);
   }
 
   /// What the turn made for the person, each a card that opens it beside the conversation, then
@@ -1094,14 +1099,15 @@ class TurnView {
     this.el.dataset.held = input;
   }
 
-  /// A usage limit: the chat goes on by itself at the reset. Stop is the way not to.
+  /// A usage limit: the chat goes on by itself at the reset. Another model goes on now, and
+  /// Stop is the way not to go on.
   waitsFor(line) {
     for (const n of this.thread.root.querySelectorAll(".notice.limit-wait")) n.remove();
     const stop = () => {
       this.api.cancel();
       note.replaceWith(h("div.notice.tone-muted", "Stopped."));
     };
-    const note = h("div.notice.tone-muted.limit-wait", line, " ", h("button.link.notice-action", { type: "button", onclick: stop }, "Stop"));
+    const note = h("div.notice.tone-muted.limit-wait", line, " ", this.modelButton("Use another model"), " ", h("button.link.notice-action", { type: "button", onclick: stop }, "Stop"));
     this.agent.append(note);
     this.keepWorkingLast();
   }

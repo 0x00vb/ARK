@@ -81,7 +81,10 @@ test("a turn that ends at a limit says it waits, with Stop, and no error or Cont
   emit({ kind: "turn_finished", ok: false, waiting: LINE, error: null, resume: false });
   const note = page.locator(".notice.limit-wait");
   await note.waitFor();
-  assert.equal(await note.textContent(), `${LINE} Stop`);
+  assert.equal(await note.textContent(), `${LINE} Use another model Stop`);
+  await note.getByRole("button", { name: "Use another model" }).click();
+  await page.locator(".models-pop.open").waitFor();
+  await page.keyboard.press("Escape");
   assert.equal(await page.locator(".notice.tone-error, .resume").count(), 0);
   await note.getByRole("button", { name: "Stop" }).click();
   await said(page, "Stopped.").waitFor();

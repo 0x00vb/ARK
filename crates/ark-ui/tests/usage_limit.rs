@@ -153,6 +153,19 @@ async fn choosing_another_model_with_a_message_goes_on_at_once() {
     assert_eq!(started.await.expect("it kept waiting")["input"], "Continue");
 }
 
+#[tokio::test]
+async fn choosing_another_model_alone_goes_on_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), 1).await;
+    let mut rx = host.subscribe();
+    limited(&host, &mut rx).await;
+    host.call("model", json!({ "spec": "ollama:other" }))
+        .await
+        .unwrap();
+    let started = tokio::time::timeout(Duration::from_secs(10), next(&mut rx, "turn_started"));
+    assert_eq!(started.await.expect("it kept waiting")["input"], "Continue");
+}
+
 #[test]
 fn a_chats_wait_goes_on_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();

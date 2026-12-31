@@ -256,7 +256,7 @@ export class Thread {
     const acts = t.activity || [];
     if (!acts.some((a) => a.kind === "steered")) for (const s of t.steered || []) turn.userLine(s, true);
     turn.play(acts);
-    // Work still going keeps its block open, as a live turn does.
+    // Work still going keeps its live line, as a live turn does.
     if (t.working) {
       turn.since(t.working);
       turn.under(t.after);
@@ -413,8 +413,6 @@ function samePiece(was, now) {
   return !was.matches(".worked, .turn-files, .turn-changes, .working-line, .approval, .vault-card") && was.isEqualNode(now);
 }
 
-/// While a turn runs, its last steps stay in sight; a step this far back is folded.
-const SHOWN_STEPS = 4;
 /// A step says its own time from here on.
 const STEP_TIMED_MS = 3000;
 
@@ -440,6 +438,8 @@ class TurnView {
     this.before = new Map();
     this.changes = [];
     this.state = turnStart();
+    /// Whether the person opened the turn's steps: while it runs or after.
+    this.stepsOpen = false;
     this.started = performance.now();
     // A picture sent alone has its file name for text: the pictures say it already.
     const said = input === images.map((i) => baseName(i.path)).join(", ") ? null : input;
@@ -469,22 +469,38 @@ class TurnView {
     this.paintLive();
   }
 
-  /// The live line and the running steps, from the state: "Thinking" and "Writing" say the
-  /// turn's time; a running step says its own, in its row; a question says itself.
+  /// The live line: the work goes on, for how long, and the way into its steps. A question says
+  /// itself.
   paintLive() {
     if (!this.live) return;
     if (!this.workEl) {
-      this.workEl = h("div.working-line", h("span.shimmer"), h("span.elapsed"));
+      this.workEl = h("button.working-line", { type: "button", onclick: () => this.openSteps(!this.stepsOpen) },
+        h("span.shimmer"), h("span.elapsed"), icon("chevron-right", "chev"));
       this.agent.append(this.workEl);
       this.timer = setInterval(() => this.tick(), 500);
     }
-    const phase = turnPhase(this.state);
-    this.workEl.hidden = phase !== "thinking" && phase !== "writing";
-    // An app's own words ("Signing in…") stand until the turn takes its first step.
-    const words = phase === "writing" ? "Writing" : ((this.waits || !this.calls) && this.note) || "Thinking";
+    this.workEl.hidden = turnPhase(this.state) === "waiting";
+    const steps = !!this.agent.querySelector(".act");
+    this.workEl.disabled = !steps;
+    if (steps) this.workEl.setAttribute("aria-expanded", String(this.stepsOpen));
+    // An app's own words ("Signing in…") stand until the turn takes its first step or writes.
+    const words = ((this.waits || !(this.calls || this.textEl)) && this.note) || "Working";
     const line = this.workEl.querySelector(".shimmer");
     if (line.textContent !== words) line.textContent = words;
     this.tick();
+  }
+
+  /// Opens or closes the steps of the whole turn. One the person reviews stays open.
+  openSteps(open) {
+    this.stepsOpen = open;
+    for (const block of this.agent.querySelectorAll(".work")) block.dataset.open = String(open || !!block.querySelector(".act[data-review]"));
+    for (const line of this.agent.querySelectorAll(":scope > .worked, :scope > .working-line:not(:disabled)")) line.setAttribute("aria-expanded", String(open));
+  }
+
+  /// The line of each block whose step went wrong. The agent goes on after a failure, so while
+  /// it works, as after an answer, that is only one of the steps.
+  problemLines() {
+    for (const block of this.agent.querySelectorAll(".work")) problemLine(block, this.live || this.state.ended === "answered");
   }
 
   tick() {
@@ -507,8 +523,7 @@ class TurnView {
     this.note = label;
     this.waits = waits;
     if (Number.isFinite(since)) this.started = performance.now() - Math.max(0, Date.now() - since);
-    for (const block of this.agent.querySelectorAll(".work")) block.dataset.live = "";
-    this.foldSteps();
+    this.problemLines();
     this.paintLive();
   }
 
@@ -588,9 +603,6 @@ class TurnView {
       else if (was.matches(".work")) {
         keepNodes(was.querySelector(".work-rows"), now.querySelector(".work-rows"), { same: sameStep, kept });
         if (this.block?.el === now) this.block = { el: was, rows: was.querySelector(".work-rows") };
-        problemLine(was, this.state.ended === "answered");
-        if (this.live) was.dataset.live = "";
-        else delete was.dataset.live;
       }
     };
     for (const row of old.agent.querySelectorAll('.act[data-expanded="true"]')) {
@@ -599,7 +611,6 @@ class TurnView {
       now.append(row.querySelector(":scope > .act-more"));
       now.dataset.expanded = "true";
     }
-    const open = agent.querySelector('.worked[aria-expanded="true"]');
     const stays = (node) => node.matches(".approval, .vault-card");
     keepNodes(agent, this.agent, { same: samePiece, kept, stays });
     const drawn = this.agent;
@@ -607,9 +618,9 @@ class TurnView {
     this.agent = agent;
     this.el = el;
     for (const card of agent.querySelectorAll(":scope > .approval")) this.apply({ type: "ask", id: card.dataset.id });
-    if (this.live) return this.foldSteps();
-    this.worked(this.workedMs);
-    if (open) agent.querySelector(".worked")?.click();
+    this.problemLines();
+    if (!this.live) this.worked(this.workedMs);
+    if (old.stepsOpen) this.openSteps(true);
   }
 
   stop() {
@@ -624,41 +635,6 @@ class TurnView {
     this.workEl = null;
   }
 
-  /// While a turn runs, its messages are the story and its steps the detail (ADR 0131): the
-  /// steps before a message fold into one line under the one that started them, and the latest
-  /// stay in sight.
-  foldSteps() {
-    let shown = SHOWN_STEPS;
-    for (const el of [...this.agent.children].reverse()) {
-      if (el.matches(".prose")) shown = 0;
-      else if (el.matches(".work")) shown = Math.max(0, shown - this.foldBlock(el, shown));
-    }
-  }
-
-  /// One block's steps before its last `shown` fold into one line that opens them. A step that
-  /// went wrong or waits for a review stays. Answers how many steps the block has.
-  foldBlock(block, shown) {
-    const rows = [...block.querySelectorAll(".act")];
-    const old = this.live && rows.length > shown + 1
-      ? rows.slice(0, rows.length - shown).filter((row) => !/^(running|failed|denied|refused|cut)$/.test(row.dataset.status) && row.dataset.review == null)
-      : [];
-    const unfolded = block.dataset.unfolded != null;
-    for (const row of rows) row.hidden = !unfolded && old.length > 1 && old.includes(row);
-    let line = block.querySelector(".work-earlier");
-    if (old.length < 2) line?.remove();
-    else {
-      line ||= h("button.work-earlier", { type: "button", onclick: () => {
-        block.toggleAttribute("data-unfolded");
-        this.foldSteps();
-      } }, h("span"), icon("chevron-right", "chev"));
-      const words = `${old.length} ${shown ? "earlier steps" : "steps"}`;
-      if (line.firstChild.textContent !== words) line.firstChild.textContent = words;
-      line.setAttribute("aria-expanded", String(unfolded));
-      if (line.nextSibling !== old[0]) old[0].before(line);
-    }
-    return rows.length;
-  }
-
   keepWorkingLast() {
     if (this.workEl && this.agent.lastChild !== this.workEl) this.agent.append(this.workEl);
   }
@@ -669,7 +645,7 @@ class TurnView {
     if (this.block) return this.block;
     const rows = h("div.work-rows");
     const head = h("button.work-head", { type: "button" }, icon("chevron-right", "chev"), h("span.work-summary"));
-    const b = h("div.work", { "data-open": "false", "data-live": this.live ? "" : null }, head, h("div.disclose", h("div.disclose-inner", rows)));
+    const b = h("div.work", { "data-open": String(this.stepsOpen) }, head, h("div.disclose", h("div.disclose-inner", rows)));
     head.addEventListener("click", () => (b.dataset.open = b.dataset.open === "true" ? "false" : "true"));
     this.block = { el: b, rows };
     this.agent.append(b);
@@ -687,12 +663,7 @@ class TurnView {
     const blocks = [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
     if (!blocks.length) return;
     const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${duration(ms)}` : "Steps";
-    const line = h("button.worked", { type: "button", "aria-expanded": "false" }, h("span", words), icon("chevron-right", "chev"));
-    line.addEventListener("click", () => {
-      const open = line.getAttribute("aria-expanded") !== "true";
-      line.setAttribute("aria-expanded", String(open));
-      for (const b of blocks) b.dataset.open = String(open);
-    });
+    const line = h("button.worked", { type: "button", "aria-expanded": String(this.stepsOpen), onclick: () => this.openSteps(!this.stepsOpen) }, h("span", words), icon("chevron-right", "chev"));
     blocks[0].before(line);
   }
 
@@ -707,14 +678,7 @@ class TurnView {
       row.remove();
       if (!block.querySelector(".act")) block.remove();
     }
-    for (const line of this.agent.querySelectorAll(".work-earlier")) line.remove();
-    for (const row of this.agent.querySelectorAll(".work .act[hidden]")) row.hidden = false;
-    for (const b of this.agent.querySelectorAll(".work")) {
-      delete b.dataset.live;
-      problemLine(b, answered);
-      // A step the person reviews stays open: its review is there to act on.
-      b.dataset.open = b.querySelector(".act[data-review]") ? "true" : "false";
-    }
+    this.problemLines();
     this.block = null;
   }
 
@@ -767,9 +731,8 @@ class TurnView {
       if (since > 0) row.dataset.since = since;
     }
     blk.rows.append(row);
-    if (kind === "tool") this.apply({ type: "step", call: a.call });
-    this.foldSteps();
-    if (row.dataset.review != null) problemLine(blk.el);
+    this.paintLive();
+    if (row.dataset.review != null) this.problemLines();
   }
 
   /// Put an outcome (approval, reuse, refusal) on the most recent running row for that action.
@@ -779,7 +742,7 @@ class TurnView {
     if (!row) return;
     mark(row);
     this.detail(row, text || a.label, a.tone);
-    problemLine(row.closest(".work"));
+    this.problemLines();
   }
 
   detail(row, text, tone) {
@@ -808,10 +771,8 @@ class TurnView {
     // Replayed from records: "warning" is a call cut short by the stop, or never run.
     if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : a.tone === "error" ? "failed" : ok ? "ok" : "tried";
     if (a.label) this.detail(row, a.label, a.tone);
-    problemLine(row.closest(".work"));
+    this.problemLines();
     row.querySelector(".act-meta").textContent = ev?.duration_ms != null ? duration(ev.duration_ms) : "";
-    this.apply({ type: "end", call: a.call });
-    this.foldSteps();
     const opened = row.querySelector(".act-more");
     if (opened) void this.loadCall(row, opened);
     const renderer = ok && registry.toolRenderers.find(renderer => typeof renderer.renderInline === "function" && renderer.match(row.dataset.action, a));
@@ -893,10 +854,9 @@ class TurnView {
       this.agent.append(this.textEl);
       this.textBuf = "";
       this.keepWorkingLast();
-      this.foldSteps();
+      this.paintLive();
     }
     this.textBuf += text;
-    this.apply({ type: "write" });
     // Draw on the next frame, into the element this text belongs to: a tool row may close
     // the element before the frame, and its last chunk must still land.
     const el = (this.lastStream = this.textEl);
@@ -951,8 +911,6 @@ class TurnView {
     el.remove();
     this.textEl = null;
     if (this.lastStream === el) this.lastStream = null;
-    // Its message is gone: the steps it had folded come back into sight.
-    this.foldSteps();
   }
 
   /// The streamed text was the answer. A row (a failed self-check, say) may have closed the

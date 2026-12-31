@@ -80,3 +80,18 @@ line when something changes. It replaces the single fold of the whole turn above
 
 A reworded `purpose` makes a repeated command look new to the loop guard, as it already does
 for `code.run`.
+
+## Amendment 2026-12-31: a running turn hides its steps too
+
+The owner still saw "33 earlier steps", "Running a command", "Waiting for a command" and asked
+for Grok's way: the agent's messages say what it does. Agents now talk while they work, so this
+replaces what the two amendments above show of the steps of a running turn.
+
+| While it runs | What the chat shows |
+|---|---|
+| What the agent says | Its messages, as they come |
+| The work | One line at the end, "Working" and the turn's time. A click opens every step, and again closes them, as "Worked for" does after |
+| A step failed | Nothing: the agent goes on, and it is one of the steps. A denied or refused one keeps its line |
+| A step to review, a picture the Computer took, a question | As before |
+
+The turn's state is `working`, `waiting` or `ended`. The folds per message are gone.

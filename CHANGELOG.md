@@ -10,6 +10,11 @@
 
 - Long work uses less of a subscription: an agent's provider session is renewed at 100k tokens at most (was 200k), and each request into it is sized for a 64k window. What you added while it worked, your answers and refusals, and the files it wrote stay in full.
 
+### Changed
+
+- While an agent works, its chat shows what it says and one line, "Working" with the time. The steps open from that line, as they do from "Worked for" after (ADR 0131, amendment).
+- A message sent while an agent works: the agent is told to act at once on one that changes the work under way, to do anything else after that work, and to say which.
+
 ## [0.90.0] - 2026-12-31
 
 ### Breaking

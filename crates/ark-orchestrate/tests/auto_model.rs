@@ -49,11 +49,24 @@ fn reply(content: &str, creates: Vec<Value>) -> Completion {
             .enumerate()
             .map(|(i, arguments)| ToolCall {
                 id: format!("c{i}"),
-                name: "agents.create".into(),
+                name: match arguments.get("name") {
+                    Some(_) => "agents.create".into(),
+                    None => "agents.prefer".into(),
+                },
                 arguments,
             })
             .collect(),
         usage: Usage::measured(100, 20),
+    }
+}
+
+/// The person, saying yes.
+struct Yes;
+
+#[async_trait::async_trait]
+impl Approver for Yes {
+    async fn decide(&self, _: &ApprovalRequest) -> ApprovalDecision {
+        ApprovalDecision::AllowOnce
     }
 }
 
@@ -111,6 +124,18 @@ async fn a_chat_makes_agents_whose_model_ark_chooses() {
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     std::env::set_var("ARK_CLAUDE_BIN", &claude);
     let auto = |name: &str, work: &str| json!({"name": name, "role": "works", "model": "auto", "work": work});
+    // The person says which models they want, and ARK keeps it.
+    chat.replies.lock().unwrap().push_back(reply(
+        "",
+        vec![json!({"plan": ["claude:opus"], "build": ["claude:sonnet"]})],
+    ));
+    let asked = TurnOptions {
+        approvals: Some(Arc::new(ApprovalGate::new(Arc::new(Yes)))),
+        ..opts()
+    };
+    ark.ask_session(&mut session, "plan on opus", asked, |_| {})
+        .await
+        .unwrap();
     chat.replies.lock().unwrap().push_back(reply(
         "",
         vec![auto("planner", "plan"), auto("builder", "build")],

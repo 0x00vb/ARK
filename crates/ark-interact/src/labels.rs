@@ -269,6 +269,9 @@ impl Labels {
 /// "Put 5 agents in Auto" or "Move redagro-cmo to /work/redagro", from the rows the call lists.
 /// A row that cannot change is not counted.
 fn agents_approval(request: &ApprovalRequest) -> Option<String> {
+    if request.action == "agents.prefer" {
+        return Some("Change which models ARK chooses".into());
+    }
     if !matches!(
         request.action.as_str(),
         "agents.permissions" | "agents.move"

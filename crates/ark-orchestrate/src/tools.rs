@@ -40,6 +40,8 @@ pub const DELEGATE: &str = "agents.delegate";
 pub const WAIT: &str = "agents.wait";
 pub const MESSAGE: &str = "agents.message";
 pub const CREATE: &str = "agents.create";
+/// Set the person's rules for "ARK chooses".
+pub const PREFER: &str = "agents.prefer";
 pub const ROLE_SET: &str = "role.set";
 pub const GROUPS_SET: &str = "groups.set";
 pub const WORK_LATER: &str = "work.later";
@@ -379,6 +381,25 @@ impl Adapter for LaterTools {
     }
 }
 
+fn prefer_action() -> ActionDescriptor {
+    let models = json!({ "type": "array", "items": { "type": "string" } });
+    ActionDescriptor::new(
+        PREFER,
+        "keep the person's rule for which models \"ARK chooses\" uses; only when they ask",
+        RiskTier::Mutate,
+    )
+    .with_input_schema(json!({
+        "type": "object",
+        "properties": {
+            "plan": models, "build": models, "review": models, "simple": models,
+            "never": models,
+            "paid": { "type": "array", "items": { "type": "string" }, "description": "providers it may pay per use" },
+            "undo": { "type": "boolean", "description": "put back the rules before the last change" }
+        },
+        "additionalProperties": false
+    }))
+}
+
 pub(crate) struct AgentTools {
     pub orch: Weak<Inner>,
     pub agent: String,
@@ -696,7 +717,7 @@ impl Adapter for AgentTools {
                     "role": { "type": "string" },
                     "model": { "type": "string", "description": "provider:model (account allowed), or auto if the person wants ARK to choose; omitted inherits this turn" },
                     "reasoning": { "type": "string", "description": "supported effort; omitted inherits unless model changes" },
-                    "work": { "type": "string", "enum": ["plan", "build", "simple", "audit"], "description": "what it mostly does (audit: tests a system for weak points); used when model is auto" },
+                    "work": { "type": "string", "enum": ["plan", "build", "review", "simple", "audit"], "description": "what it mostly does (audit: tests a system for weak points); used when model is auto" },
                     "instructions": { "type": "string", "description": "role instructions only; no conversation transcript" }
                 }
             });
@@ -709,6 +730,7 @@ impl Adapter for AgentTools {
                 "create a persistent colleague with inherited permissions; use agents.start for its first brief",
                 RiskTier::Observe,
             ).volatile().with_input_schema(schema));
+            v.push(prefer_action());
         }
         if self.can_create || !self.contacts.is_empty() {
             let start = ActionDescriptor::new(
@@ -928,6 +950,12 @@ impl Adapter for AgentTools {
             .ok_or_else(|| AdapterError::Tool("the orchestrator is gone".into()))?;
         let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").trim();
         match action {
+            PREFER if self.can_create => {
+                let rules = orch
+                    .prefer(&input)
+                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                Ok(ActionOutput::json(json!({ "rules": rules })))
+            }
             SCHEDULE | UNSCHEDULE => {
                 let offer = self.schedule.filter(|o| {
                     if action == SCHEDULE {
@@ -1828,7 +1856,7 @@ impl Adapter for ChatTools {
                     "instructions": { "type": "string", "description": "how it works, as a system prompt" },
                     "model": { "type": "string", "description": "provider:model (account allowed), or auto if the person wants ARK to choose; omitted uses default" },
                     "reasoning": { "type": "string", "description": "supported effort for the selected or default model" },
-                    "work": { "type": "string", "enum": ["plan", "build", "simple", "audit"], "description": "what it mostly does (audit: tests a system for weak points); used when model is auto" },
+                    "work": { "type": "string", "enum": ["plan", "build", "review", "simple", "audit"], "description": "what it mostly does (audit: tests a system for weak points); used when model is auto" },
                     "contacts": { "type": "array", "items": { "type": "string" }, "description": "permitted names, including future agents; connect both directions for discussion" },
                     "skills": { "type": "array", "items": { "type": "string" }, "description": "allowed skill names from SKILLS" },
                     "capabilities": {
@@ -1838,6 +1866,7 @@ impl Adapter for ChatTools {
                 }
             })),
         ];
+        v.push(prefer_action());
         v.extend(self.scheduling().actions(true, true));
         v
     }
@@ -2034,6 +2063,10 @@ impl Adapter for ChatTools {
                 Ok(ActionOutput::json(
                     json!({ "agent": a.name, "role": a.spec.role, "tools": a.spec.tools }),
                 ))
+            }
+            PREFER => {
+                let rules = self.orch.inner.prefer(&input).map_err(fail)?;
+                Ok(ActionOutput::json(json!({ "rules": rules })))
             }
             SCHEDULE | UNSCHEDULE => self.scheduling().run(action, input).await,
             other => Err(AdapterError::UnknownAction(other.to_string())),
@@ -3083,6 +3116,45 @@ mod tests {
             matches!(old.want, Want::ActsAlone { to } if to.alone()),
             "a call written with the old word still reads"
         );
+    }
+
+    #[tokio::test]
+    async fn a_rule_for_the_models_is_kept_and_undone() {
+        let (_dir, o) = world().await;
+        o.spawn(AgentSpec::new("alfred").model("m")).await.unwrap();
+        let own = turn(&o, "own").await;
+        let tools = AgentTools {
+            orch: Arc::downgrade(&o.inner),
+            agent: "alfred".into(),
+            task: own.id.clone(),
+            delegates: Vec::new(),
+            contacts: Vec::new(),
+            can_create: true,
+            schedule: None,
+            comes_back: false,
+            opens_chat: false,
+            lists_agents: None,
+            manages_agents: None,
+            moves_agents: None,
+            reaches_agents: None,
+        };
+        let ctx = || ark_tools::RunCtx::new(&NoBlobs);
+        for change in [
+            json!({ "plan": ["claude:opus"] }),
+            json!({ "build": ["claude:sonnet"] }),
+        ] {
+            tools.run(PREFER, change, &ctx()).await.unwrap();
+        }
+        let kept = o.inner.preferences().unwrap();
+        assert_eq!(kept.plan, ["claude:opus"]);
+        assert_eq!(kept.build, ["claude:sonnet"]);
+        tools
+            .run(PREFER, json!({ "undo": true }), &ctx())
+            .await
+            .unwrap();
+        let kept = o.inner.preferences().unwrap();
+        assert_eq!(kept.plan, ["claude:opus"]);
+        assert!(kept.build.is_empty());
     }
 
     #[tokio::test]

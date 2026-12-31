@@ -1,6 +1,6 @@
 //! What ARK chooses (ADR 0187).
 
-use ark_model::pick::{chain, pick, Wanted, Work};
+use ark_model::pick::{chain, pick, Preferences, Wanted, Work};
 use ark_model::{Backend, BackendKind};
 
 fn backend(provider: &str, kind: BackendKind, ready: bool, models: &[&str]) -> Backend {
@@ -41,45 +41,59 @@ fn wanted(work: Option<Work>, never: &[&str], only: &[&str]) -> Wanted {
         work,
         never: words(never),
         only: words(only),
+        ..Default::default()
+    }
+    .under(&owners())
+}
+
+/// The owner's rules, as ARK keeps them.
+fn owners() -> Preferences {
+    let one = |spec: &str| vec![spec.to_string()];
+    Preferences {
+        plan: one("claude:opus"),
+        build: one("claude:sonnet"),
+        review: one("claude:haiku"),
+        simple: one("opencode:opencode-go/deepseek-v4.1-flash"),
+        ..Default::default()
     }
 }
 
 #[test]
 fn each_kind_of_work_has_its_chain() {
     use Work::*;
-    // After the preferred models comes one of every other provider, local last.
-    const SONNET: &[&str] = &[
+    // Preferred, then the usual one, then the simple one, then one of every other provider.
+    const DEEP: &str = "opencode:opencode-go/deepseek-v4.1-flash";
+    const SONNET: &[&str] = &["claude:sonnet", DEEP, "codex:gpt-5", "ollama:qwen3:4b"];
+    const SIMPLE: &[&str] = &[DEEP, "claude:sonnet", "codex:gpt-5", "ollama:qwen3:4b"];
+    const PLAN: &[&str] = &[
+        "claude:opus",
+        "claude:sonnet",
+        DEEP,
+        "codex:gpt-5",
+        "ollama:qwen3:4b",
+    ];
+    const NO_DEEP: &[&str] = &[
         "claude:sonnet",
         "codex:gpt-5",
         "opencode:opencode-go/glm-5.3",
         "ollama:qwen3:4b",
     ];
-    const SIMPLE: &[&str] = &[
-        "opencode:opencode-go/deepseek-v4.1-flash",
-        "claude:sonnet",
-        "codex:gpt-5",
-        "ollama:qwen3:4b",
-    ];
     for (work, never, only, expected) in [
-        (
-            Some(Plan),
-            &[][..],
-            &[][..],
-            &[
-                "claude:opus",
-                "claude:sonnet",
-                "codex:gpt-5",
-                "opencode:opencode-go/glm-5.3",
-                "ollama:qwen3:4b",
-            ][..],
-        ),
+        (Some(Plan), &[][..], &[][..], PLAN),
         (Some(Build), &[], &[], SONNET),
+        // Haiku is not listed by this Claude: the work goes on to the usual model.
+        (Some(Review), &[], &[], SONNET),
         (Some(Simple), &[], &[], SIMPLE),
         (Some(Audit), &[], &[], SIMPLE),
-        (Some(Audit), &["deepseek"], &[], SONNET),
+        (Some(Audit), &["deepseek"], &[], NO_DEEP),
         (None, &[], &[], SONNET),
         (Some(Plan), &["opus"], &[], SONNET),
-        (Some(Plan), &["claude"], &[], &SONNET[1..]),
+        (
+            Some(Plan),
+            &["claude"],
+            &[],
+            &["codex:gpt-5", DEEP, "ollama:qwen3:4b"],
+        ),
         (Some(Build), &[], &["ollama"], &["ollama:qwen3:4b"]),
         (Some(Plan), &[], &["anthropic"], &[]),
     ] {
@@ -89,6 +103,38 @@ fn each_kind_of_work_has_its_chain() {
             "{work:?} never {never:?} only {only:?}"
         );
     }
+}
+
+#[test]
+fn with_no_rules_no_model_is_named_by_ark() {
+    let plain = Wanted {
+        work: Some(Work::Plan),
+        ..Default::default()
+    }
+    .under(&Preferences::default());
+    assert_eq!(pick(&plain, &connected(), &[])[0], "claude:sonnet");
+}
+
+#[test]
+fn pay_per_use_is_picked_only_where_the_person_allowed_it() {
+    let mut keyed = backend("claude", BackendKind::Subscription, true, &["sonnet"]);
+    keyed.detail = "api_key".into();
+    let billed = [
+        keyed,
+        backend(
+            "opencode",
+            BackendKind::Subscription,
+            true,
+            &["openai/gpt-5"],
+        ),
+        backend("anthropic", BackendKind::Api, true, &["claude-opus-5"]),
+        backend("router", BackendKind::Endpoint, true, &["gpt-5"]),
+        backend("lent", BackendKind::Lent, true, &["claude:sonnet"]),
+    ];
+    let mut who = wanted(Some(Work::Build), &[], &[]);
+    assert!(pick(&who, &billed, &[]).is_empty());
+    who.paid = vec!["anthropic".into()];
+    assert_eq!(pick(&who, &billed, &[]), ["anthropic:claude-opus-5"]);
 }
 
 #[test]
@@ -115,7 +161,7 @@ fn the_env_fallback_is_held_to_never_and_only() {
             "claude:sonnet",
             "codex:gpt-5",
             "ollama:qwen3:4b",
-            "opencode:opencode-go/glm-5.3"
+            "opencode:opencode-go/deepseek-v4.1-flash"
         ]
     );
     assert_eq!(
@@ -123,7 +169,7 @@ fn the_env_fallback_is_held_to_never_and_only() {
         [
             "claude:sonnet",
             "ollama:qwen3:4b",
-            "opencode:opencode-go/glm-5.3"
+            "opencode:opencode-go/deepseek-v4.1-flash"
         ]
     );
     assert_eq!(

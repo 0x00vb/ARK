@@ -2272,6 +2272,10 @@ fn failed_attempt(e: ark_runtime::AgentError) -> Attempt {
     }
 }
 
+/// The stored record of the person's model rules.
+const PREFERENCES: &str = "model_preferences";
+const PERSON_RULES: &str = "person";
+
 /// How often a usage limit that names no reset time is asked about again before the task
 /// fails: after 5, 10, 20 and 40 minutes, then every hour, about nine hours in all.
 const LIMIT_ASKS: u32 = 12;
@@ -3699,6 +3703,39 @@ impl Inner {
         Ok(())
     }
 
+    /// The person's rules for "ARK chooses": theirs, not one project's.
+    pub(crate) fn preferences(&self) -> Result<ark_model::pick::Preferences, OrchError> {
+        let kept = self.engine.store.get_record(PREFERENCES, PERSON_RULES)?;
+        Ok(match kept {
+            Some(kept) => serde_json::from_value(kept["now"].clone())?,
+            None => Default::default(),
+        })
+    }
+
+    /// Change the rules `change` names and keep the ones before; `undo` puts those back.
+    pub(crate) fn prefer(
+        &self,
+        change: &serde_json::Value,
+    ) -> Result<ark_model::pick::Preferences, OrchError> {
+        let store = &self.engine.store;
+        let kept = store.get_record(PREFERENCES, PERSON_RULES)?;
+        let now = serde_json::to_value(self.preferences()?)?;
+        let next = if change["undo"] == true {
+            kept.map(|k| k["before"].clone())
+                .ok_or_else(|| OrchError::NotAllowed("no rule to undo".into()))?
+        } else {
+            let mut next = now.clone();
+            for (rule, value) in change.as_object().into_iter().flatten() {
+                next[rule] = value.clone();
+            }
+            next
+        };
+        let rules: ark_model::pick::Preferences = serde_json::from_value(next.clone())?;
+        let record = serde_json::json!({ "now": next, "before": now });
+        store.put_record(PREFERENCES, PERSON_RULES, "", &record)?;
+        Ok(rules)
+    }
+
     /// The models for `model`; when ARK chooses, `agent` says what for and within what.
     pub(crate) async fn models_of(
         &self,
@@ -3713,8 +3750,10 @@ impl Inner {
             work: a.work,
             never: a.never.clone(),
             only: a.only.clone(),
+            ..Default::default()
         });
-        self.models.choose(lane, &wanted.unwrap_or_default()).await
+        let wanted = wanted.unwrap_or_default().under(&self.preferences()?);
+        self.models.choose(lane, &wanted).await
     }
 
     /// The spec of the model that work for `model` will run on, found without calling it.

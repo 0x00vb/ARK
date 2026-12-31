@@ -114,7 +114,7 @@ impl Cli {
     /// Models to offer in a picker. Claude takes aliases; Codex's own default is the safe pick.
     pub fn suggested_models(self) -> &'static [&'static str] {
         match self {
-            Cli::Claude => &["sonnet", "opus", "fable"],
+            Cli::Claude => &["sonnet", "opus", "haiku", "fable"],
             Cli::Codex | Cli::Opencode => &["default"],
         }
     }
@@ -132,6 +132,7 @@ impl Cli {
         match (self, model) {
             (Cli::Claude, "sonnet") => "Sonnet".into(),
             (Cli::Claude, "opus") => "Opus".into(),
+            (Cli::Claude, "haiku") => "Haiku".into(),
             (Cli::Claude, "fable") => "Fable".into(),
             (_, "default") => "Default".into(),
             (Cli::Opencode, id) => id.into(),

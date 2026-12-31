@@ -1,4 +1,4 @@
-//! Dictation uses the captured computer, not whichever chat a window now shows.
+//! The ARK that serves the page reads the recording, wherever the chat is held.
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -59,7 +59,7 @@ async fn rpc(url: &str, token: &str, method: &str, params: Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn recordings_keep_their_computer_and_authenticated_owner_after_chat_switches() {
+async fn a_recording_is_read_here_whatever_computer_holds_the_chat() {
     let a_dir = tempfile::tempdir().unwrap();
     let b_dir = tempfile::tempdir().unwrap();
     let tokens_b = Tokens::in_store(b_dir.path());
@@ -67,7 +67,7 @@ async fn recordings_keep_their_computer_and_authenticated_owner_after_chat_switc
     let remote = Arc::new(Speech {
         name: "remote speech",
         calls: AtomicUsize::new(0),
-        delay: Duration::from_secs(9),
+        delay: Duration::ZERO,
     });
     let (_, b_server) = ArkUi::new(app(b_dir.path()))
         .transcription_provider(remote.clone())
@@ -95,121 +95,61 @@ async fn recordings_keep_their_computer_and_authenticated_owner_after_chat_switc
         .await
         .unwrap();
     let url = format!("http://127.0.0.1:{}", a_server.port);
-    let summary = a.call("summary", json!({})).await.unwrap();
-    let local_chat = summary["session"]["id"].as_str().unwrap();
-    let status = rpc(&url, &token, "dictation_status", json!({"place":"vps"})).await;
-    assert_eq!(status["result"]["status"], "ready", "{status}");
-
-    // Before any remote chat exists, the pending computer already owns Begin.
-    let begin = rpc(&url, &token, "dictation_begin", json!({"place":"vps"})).await;
-    let remote_id = begin["result"]["id"].as_str();
-    let remote_id = remote_id.unwrap_or_else(|| panic!("no remote upload: {begin}"));
-    let remote_runtime = begin["result"]["runtime"].as_str().unwrap();
-    let here = rpc(&url, &token, "dictation_begin", json!({"place":""})).await;
-    let local_id = here["result"]["id"]
-        .as_str()
-        .expect("separate local upload");
-    let placed = a.call("new_session", json!({"place":"vps"})).await.unwrap();
-    let held_chat = placed["session"]["id"].as_str().unwrap();
-    let bytes: Vec<u8> = vec![123i16; 1600]
-        .into_iter()
-        .flat_map(i16::to_le_bytes)
-        .collect();
-    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let chunk = rpc(
-        &url,
-        &token,
-        "dictation_chunk",
-        json!({"place":"", "id":local_id, "index":0,"data":data}),
-    )
-    .await;
-    assert_eq!(
-        chunk["ok"], true,
-        "local audio stays here while a held chat is shown: {chunk}"
+    // The link answers a moment after the server starts.
+    let mut placed = a.call("new_session", json!({"place":"vps"})).await;
+    for _ in 0..100 {
+        if placed.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        placed = a.call("new_session", json!({"place":"vps"})).await;
+    }
+    placed.expect("a chat held on the other computer");
+    let data = base64::engine::general_purpose::STANDARD.encode(
+        vec![123i16; 1600]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect::<Vec<u8>>(),
     );
-    let stolen = rpc(
-        &url,
-        &other,
-        "dictation_cancel",
-        json!({"place":"", "id":local_id,"_dictation_owner":"forged"}),
-    )
-    .await;
-    assert_eq!(stolen["ok"], false, "ownership is transport-authenticated");
-    let finished = rpc(
-        &url,
-        &token,
-        "dictation_finish",
-        json!({"place":"", "id":local_id}),
-    )
-    .await;
-    assert_eq!(finished["result"]["text"], "local speech", "{finished}");
-    a.call("open_session", json!({"id":local_chat}))
-        .await
-        .unwrap();
-    let chunk = rpc(
-        &url,
-        &token,
-        "dictation_chunk",
-        json!({"place":"vps", "runtime":remote_runtime, "id":remote_id,"index":0,"data":data}),
-    )
-    .await;
-    assert_eq!(chunk["ok"], true, "{chunk}");
-    let finished = rpc(
-        &url,
-        &token,
-        "dictation_finish",
-        json!({"place":"vps","runtime":remote_runtime,"id":remote_id}),
-    )
-    .await;
-    assert_eq!(
-        finished["result"]["text"], "remote speech",
-        "finish takes longer than the normal eight-second link timeout: {finished}"
-    );
-    assert_eq!(local.calls.load(Ordering::SeqCst), 1);
-    assert_eq!(remote.calls.load(Ordering::SeqCst), 1);
+    // The chat's computer answering, then gone.
+    for server in [Some(b_server), None] {
+        let status = rpc(&url, &token, "dictation_status", json!({})).await;
+        assert_eq!(status["result"]["status"], "ready", "{status}");
+        let begin = rpc(&url, &token, "dictation_begin", json!({})).await;
+        let id = begin["result"]["id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no upload here: {begin}"));
+        let stolen = rpc(
+            &url,
+            &other,
+            "dictation_cancel",
+            json!({"id":id,"_dictation_owner":"forged"}),
+        )
+        .await;
+        assert_eq!(stolen["ok"], false, "ownership is transport-authenticated");
+        let chunk = rpc(
+            &url,
+            &token,
+            "dictation_chunk",
+            json!({"id":id,"index":0,"data":data}),
+        )
+        .await;
+        assert_eq!(chunk["ok"], true, "{chunk}");
+        let finished = rpc(&url, &token, "dictation_finish", json!({"id":id})).await;
+        assert_eq!(finished["result"]["text"], "local speech", "{finished}");
+        drop(server);
+    }
+    assert_eq!(remote.calls.load(Ordering::SeqCst), 0, "no audio left");
 
-    let begin = rpc(&url, &token, "dictation_begin", json!({"place":"vps"})).await;
-    a.call("open_session", json!({"id":held_chat}))
-        .await
-        .unwrap();
-    let cancelled = rpc(
-        &url,
-        &token,
-        "dictation_cancel",
-        json!({"place":"vps","id":begin["result"]["id"]}),
-    )
-    .await;
-    assert_eq!(cancelled["result"]["cancelled"], true, "{cancelled}");
-    let unknown = rpc(
+    // ARK 0.90 and older send a chat's recording to the computer that holds it, with these.
+    let status = rpc(&url, &token, "dictation_status", json!({"place":""})).await;
+    let runtime = status["result"]["runtime"].clone();
+    let begin = rpc(
         &url,
         &token,
         "dictation_begin",
-        json!({"place":"missing-server"}),
+        json!({"place":"","runtime":runtime}),
     )
     .await;
-    assert_eq!(
-        unknown["ok"], false,
-        "an unknown computer never falls back here"
-    );
-    let missing = rpc(&url, &token, "dictation_begin", json!({})).await;
-    assert_eq!(missing["ok"], false, "every request must name its computer");
-    assert_eq!(local.calls.load(Ordering::SeqCst), 1);
-    // Reusing a configured name for another server must fail before forwarding audio.
-    a.links()
-        .set(vec![ark_interact::links::Link::new("vps", &url, &token)]);
-    let changed = rpc(
-        &url,
-        &token,
-        "dictation_chunk",
-        json!({"place":"vps", "runtime":remote_runtime,"id":remote_id,"index":0,"data":data}),
-    )
-    .await;
-    assert_eq!(changed["ok"], false);
-    assert!(
-        changed["error"]
-            .as_str()
-            .unwrap()
-            .contains("computer changed"),
-        "{changed}"
-    );
+    assert_eq!(begin["result"]["runtime"], runtime, "{begin}");
 }

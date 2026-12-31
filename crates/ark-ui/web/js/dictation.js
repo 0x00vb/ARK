@@ -1,4 +1,6 @@
-// Capture belongs to one composer. Every recording keeps the computer chosen at its start.
+// The ARK that serves this page reads every recording (`api.dictate`), wherever the chat is held.
+// A recording belongs to the draft it started in: leaving that draft stops the microphone, and
+// its words still go there.
 import { icon } from "./dom.js";
 import { holder } from "./hold.js";
 
@@ -17,7 +19,7 @@ function reason(error) {
   if (name === "NotReadableError" || name === "AbortError") return "The microphone stopped. Try again.";
   const message = error?.message || String(error || "");
   if (/not included|unavailable/i.test(message)) return message;
-  if (/network|reach|fetch|answering|connection|linked/i.test(message)) return "Audio could not reach this chat's computer. Try again.";
+  if (/network|reach|fetch|answering|connection|linked/i.test(message)) return "Audio could not reach ARK. Try again.";
   if (/prepare|model|download|checksum/i.test(message)) return "Speech recognition could not be prepared. Try again.";
   return "That recording could not be transcribed. Try again.";
 }
@@ -29,11 +31,11 @@ function b64(bytes) {
 }
 
 export class DictationController {
-  constructor({ api, button, status, insert, live, beginLive, endLive }) {
+  constructor({ api, button, status, insert, live, beginLive, endLive, origin }) {
     Object.assign(this, { api, button, status });
-    this.options = { insert, live, beginLive, endLive };
+    this.options = { insert, live, beginLive, endLive, origin };
     this.holding = holder();
-    this.token = 0;
+    this.recording = null; // The one of the draft on screen.
     this.checkToken = 0;
     this.onClick = () => void this.toggle();
     this.onPageHidden = () => this.cancel();
@@ -41,39 +43,15 @@ export class DictationController {
     button.addEventListener("click", this.onClick);
     addEventListener("pagehide", this.onPageHidden);
     document.addEventListener("visibilitychange", this.onVisibility);
-    this.routeChanged();
-  }
-
-  target() { return this.api.dictationRoute(); }
-
-  bind(route) {
-    const place = route.place;
-    let runtime = route.runtime;
-    return async (method, params = {}) => {
-      const result = await this.api.windowCall(method, { ...params, place, ...(runtime ? { runtime } : {}) });
-      // Pending places have no chat yet. Begin returns their actual runtime identity.
-      if (method === "dictation_begin" || method === "dictation_status") runtime = result.runtime || runtime;
-      return result;
-    };
-  }
-
-  routeChanged() {
-    const route = this.target();
-    const key = JSON.stringify(route);
-    if (this.routeKey === key || this.disposed) return;
-    this.cancel();
-    this.routeKey = key;
-    this.unavailable = null;
     this.paint("checking");
     void this.check();
   }
 
   async check() {
     const check = ++this.checkToken;
-    // Construction precedes hello. Wait for the restored chat's computer.
+    // Construction precedes hello.
     await this.api.ready?.();
     if (this.disposed || check !== this.checkToken) return false;
-    const call = this.bind(this.target());
     let unavailable = null;
     if (!globalThis.isSecureContext && !["localhost", "127.0.0.1", "::1", "[::1]"].includes(location.hostname)) {
       unavailable = "Dictation needs a secure HTTPS page.";
@@ -81,7 +59,7 @@ export class DictationController {
       unavailable = "Dictation is not available in this browser.";
     } else {
       try {
-        const state = await call("dictation_status");
+        const state = await this.api.dictate("dictation_status");
         if (state.status === "unavailable") unavailable = "Dictation is not included in this app.";
       } catch (error) { unavailable = reason(error); }
     }
@@ -113,124 +91,110 @@ export class DictationController {
     if (this.phase === "recording") return this.stop();
     if (["requesting", "finishing"].includes(this.phase)) return this.cancel();
     if (this.unavailable) {
-      const token = this.token;
       this.paint("checking");
       const available = await this.check();
-      if (token !== this.token || this.disposed) return;
+      if (this.disposed) return;
       if (!available) return this.paint("unavailable", this.unavailable);
     }
     if (!this.disposed) await this.start();
   }
 
   async start() {
-    if (lease && lease !== this) return this.paint("error", "Another chat is listening.");
-    lease = this; // Reserve before the permission prompt, not after it resolves.
-    const token = ++this.token;
-    const call = this.bind(this.target());
-    this.recordingCall = call;
-    this.parts = [];
-    this.samples = 0;
-    this.sent = 0;
-    this.index = 0;
-    this.limit = false;
-    this.downloading = false;
-    this.preview = true;
-    this.flushing = Promise.resolve();
-    clearTimeout(this.completeTimer);
+    if (lease) return this.paint("error", "Another chat is listening.");
+    const rec = { parts: [], samples: 0, sent: 0, index: 0, preview: true, flushing: Promise.resolve(), deliver: this.options.origin?.() };
+    lease = this.recording = rec; // Reserve before the permission prompt, not after it resolves.
     this.paint("requesting");
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true }, video: false });
-      if (token !== this.token) return stream.getTracks().forEach((track) => track.stop());
-      this.stream = stream;
+      if (rec.dead) return stream.getTracks().forEach((track) => track.stop());
+      rec.stream = stream;
       const Audio = globalThis.AudioContext || globalThis.webkitAudioContext;
-      this.context = new Audio({ sampleRate: OUT_RATE });
-      this.source = this.context.createMediaStreamSource(stream);
-      this.node = this.context.createScriptProcessor(4096, 1, 1);
-      this.node.onaudioprocess = (event) => this.capture(event.inputBuffer.getChannelData(0));
-      this.source.connect(this.node);
-      this.node.connect(this.context.destination);
-      await this.context.resume?.();
-      if (token !== this.token) return;
-      this.uploadPromise = call("dictation_begin").then(async (upload) => {
-        if (token !== this.token) {
-          await call("dictation_cancel", { id: upload.id }).catch(() => {});
+      rec.context = new Audio({ sampleRate: OUT_RATE });
+      rec.source = rec.context.createMediaStreamSource(stream);
+      rec.node = rec.context.createScriptProcessor(4096, 1, 1);
+      rec.node.onaudioprocess = (event) => this.capture(rec, event.inputBuffer.getChannelData(0));
+      rec.source.connect(rec.node);
+      rec.node.connect(rec.context.destination);
+      await rec.context.resume?.();
+      if (rec.dead) return;
+      rec.begin = this.api.dictate("dictation_begin").then(async (upload) => {
+        if (rec.dead) {
+          await this.api.dictate("dictation_cancel", { id: upload.id }).catch(() => {});
           return null;
         }
-        this.upload = upload.id;
+        rec.upload = upload.id;
         return upload;
       }).catch((error) => {
-        if (token === this.token) this.fail(error);
+        this.fail(rec, error);
         return null; // Begin failure must release capture even without Stop.
       });
-      this.statusTimer = setInterval(() => void this.providerLine(token, call), 700);
-      this.flushTimer = setInterval(() => void this.flush(token, call), FLUSH_MS);
+      rec.statusTimer = setInterval(() => void this.providerLine(rec), 700);
+      rec.flushTimer = setInterval(() => void this.flush(rec), FLUSH_MS);
       this.options.beginLive?.();
       this.paint("recording");
-      void this.preview_loop(token, call);
-    } catch (error) { if (token === this.token) this.fail(error); }
+      void this.preview_loop(rec);
+    } catch (error) { this.fail(rec, error); }
   }
 
-  async providerLine(token, call) {
+  async providerLine(rec) {
     try {
-      const state = await call("dictation_status");
-      if (token !== this.token) return;
+      const state = await this.api.dictate("dictation_status");
+      if (rec.dead) return;
       const downloading = state.status === "downloading";
-      if (downloading === this.downloading) return;
-      this.downloading = downloading;
-      if (["recording", "finishing"].includes(this.phase)) this.paint(this.phase, downloading ? "Downloading speech model" : "");
+      if (downloading === !!rec.downloading) return;
+      rec.downloading = downloading;
+      if (rec === this.recording && ["recording", "finishing"].includes(this.phase)) this.paint(this.phase, downloading ? "Downloading speech model" : "");
     } catch {}
   }
 
   /// Send what was heard since the last call. Calls queue, so chunks arrive in order.
-  flush(token, call) {
-    const run = this.flushing.then(async () => {
-      if (token !== this.token || !this.parts.length) return;
-      const upload = await this.uploadPromise;
-      if (!upload || token !== this.token) return;
-      const parts = this.parts;
-      this.parts = [];
+  flush(rec) {
+    const run = rec.flushing.then(async () => {
+      if (rec.dead || !rec.parts.length) return;
+      const upload = await rec.begin;
+      if (!upload || rec.dead) return;
+      const parts = rec.parts;
+      rec.parts = [];
       const pcm = new Int16Array(parts.reduce((all, part) => all + part.length, 0));
       let offset = 0;
       for (const part of parts) { pcm.set(part, offset); offset += part.length; }
       const bytes = new Uint8Array(pcm.buffer);
       for (let at = 0; at < bytes.length; at += CHUNK) {
-        if (token !== this.token) return;
-        await call("dictation_chunk", { id: upload.id, index: this.index++, data: b64(bytes.subarray(at, at + CHUNK)) });
+        if (rec.dead) return;
+        await this.api.dictate("dictation_chunk", { id: upload.id, index: rec.index++, data: b64(bytes.subarray(at, at + CHUNK)) });
       }
-      this.sent += pcm.length;
+      rec.sent += pcm.length;
     });
-    this.flushing = run.catch((error) => { if (token === this.token) this.fail(error); });
-    return this.flushing;
+    rec.flushing = run.catch((error) => this.fail(rec, error));
+    return rec.flushing;
   }
 
   /// While recording, ask for the words so far and show them where the transcript will land.
-  /// A computer that cannot preview (an older ARK there) leaves the words to Stop.
-  async preview_loop(token, call) {
+  async preview_loop(rec) {
     let failures = 0;
-    while (token === this.token && ["requesting", "recording"].includes(this.phase)) {
+    const listening = () => !rec.dead && rec === this.recording && this.phase === "recording";
+    while (listening()) {
       await new Promise((resolve) => setTimeout(resolve, PREVIEW_MS));
-      const upload = await this.uploadPromise;
-      if (!upload || token !== this.token || this.phase !== "recording" || !this.preview) continue;
-      if (this.sent < MIN_PREVIEW) continue;
+      const upload = await rec.begin;
+      if (!upload || !listening() || !rec.preview || rec.sent < MIN_PREVIEW) continue;
       try {
-        const result = await call("dictation_preview", { id: upload.id });
+        const result = await this.api.dictate("dictation_preview", { id: upload.id });
         failures = 0;
-        if (token === this.token && this.phase === "recording" && typeof result?.text === "string") this.options.live?.(result.text);
-      } catch (error) {
-        // An older computer refuses the call; a slow link may fail once. Either way the words
-        // come at Stop, and the draft is editable again.
-        if (token === this.token && (++failures >= 3 || /does not cross|unknown|not supported/i.test(error?.message || ""))) {
-          this.preview = false;
+        if (listening() && typeof result?.text === "string") this.options.live?.(result.text);
+      } catch {
+        // The words come at Stop, and the draft is editable again.
+        if (listening() && ++failures >= 3) {
+          rec.preview = false;
           this.options.endLive?.();
         }
       }
     }
   }
 
-  capture(input) {
-    if (this.phase !== "recording" || !this.context) return;
-    const ratio = this.context.sampleRate / OUT_RATE;
-    const count = Math.min(Math.floor(input.length / ratio), MAX_SAMPLES - this.samples);
+  capture(rec, input) {
+    if (rec !== this.recording || this.phase !== "recording" || !rec.context) return;
+    const ratio = rec.context.sampleRate / OUT_RATE;
+    const count = Math.min(Math.floor(input.length / ratio), MAX_SAMPLES - rec.samples);
     const part = new Int16Array(count);
     for (let i = 0; i < count; i++) {
       const from = Math.floor(i * ratio);
@@ -240,61 +204,88 @@ export class DictationController {
       const value = Math.max(-1, Math.min(1, sum / Math.max(1, to - from)));
       part[i] = value < 0 ? value * 32768 : value * 32767;
     }
-    this.parts.push(part);
-    this.samples += part.length;
-    if (this.samples >= MAX_SAMPLES) { this.limit = true; void this.stop(); }
+    rec.parts.push(part);
+    rec.samples += part.length;
+    if (rec.samples >= MAX_SAMPLES) void this.stop();
   }
 
-  releaseCapture() {
-    clearInterval(this.flushTimer);
-    clearInterval(this.statusTimer);
-    this.node?.disconnect();
-    this.source?.disconnect();
-    this.stream?.getTracks().forEach((track) => track.stop());
-    void this.context?.close().catch(() => {});
-    this.node = this.source = this.stream = this.context = null;
+  releaseCapture(rec) {
+    clearInterval(rec.flushTimer);
+    clearInterval(rec.statusTimer);
+    rec.node?.disconnect();
+    rec.source?.disconnect();
+    rec.stream?.getTracks().forEach((track) => track.stop());
+    void rec.context?.close().catch(() => {});
+    rec.node = rec.source = rec.stream = rec.context = null;
+  }
+
+  /// The recording is over, whatever became of it: an upload still there is removed.
+  drop(rec) {
+    rec.dead = true;
+    this.releaseCapture(rec);
+    // Begin still in flight removes its late upload itself.
+    if (rec.upload) void this.api.dictate("dictation_cancel", { id: rec.upload }).catch(() => {});
+    rec.upload = null;
+    rec.parts = [];
+    rec.holding?.(false);
+    if (lease === rec) lease = null;
   }
 
   async stop() {
-    if (this.phase !== "recording") return;
-    const token = this.token;
-    const call = this.recordingCall;
-    const pending = this.uploadPromise;
-    this.releaseCapture();
-    this.paint("finishing", this.downloading ? "Downloading speech model" : "");
-    this.statusTimer = setInterval(() => void this.providerLine(token, call), 700);
+    const rec = this.recording;
+    if (this.phase !== "recording" || !rec) return;
+    this.releaseCapture(rec);
+    this.paint("finishing", rec.downloading ? "Downloading speech model" : "");
+    rec.statusTimer = setInterval(() => void this.providerLine(rec), 700);
     try {
-      await this.flush(token, call);
-      if (token !== this.token) return;
-      const upload = await pending;
-      if (!upload || token !== this.token) return;
-      if (this.sent < 3200 / 2) throw new Error("No speech was detected");
-      const result = await call("dictation_finish", { id: upload.id });
-      if (token !== this.token) return;
-      clearInterval(this.statusTimer);
-      this.upload = null;
-      this.uploadPromise = null;
-      this.recordingCall = null;
-      if (lease === this) lease = null;
+      await this.flush(rec);
+      if (rec.dead) return;
+      const upload = await rec.begin;
+      if (!upload || rec.dead) return;
+      if (rec.sent < 3200 / 2) throw new Error("No speech was detected");
+      const result = await this.api.dictate("dictation_finish", { id: upload.id });
+      if (rec.dead) return;
+      rec.upload = null; // Finishing removed it.
       if (!result.text?.trim()) throw new Error("No speech was detected");
+      this.drop(rec);
+      if (rec !== this.recording) return rec.deliver(result.text.trim());
+      this.recording = null;
       this.options.insert(result.text);
       this.paint("ready");
-    } catch (error) { if (token === this.token) this.fail(error); }
+    } catch (error) { this.fail(rec, error); }
   }
 
-  fail(error) { this.cancel(); this.paint("error", reason(error)); }
+  /// A recording that was left behind says so too, unless another one is under way.
+  fail(rec, error) {
+    if (rec.dead) return;
+    this.drop(rec);
+    if (rec === this.recording) {
+      this.recording = null;
+      this.options.endLive?.();
+    } else if (this.recording) return;
+    this.paint("error", reason(error));
+  }
 
   cancel() {
-    ++this.token;
-    this.releaseCapture();
-    clearTimeout(this.completeTimer);
-    if (this.upload && this.recordingCall) void this.recordingCall("dictation_cancel", { id: this.upload }).catch(() => {});
-    // Begin still in flight handles its late upload id against its captured route.
-    this.upload = this.uploadPromise = this.recordingCall = null;
-    this.parts = [];
-    this.downloading = false;
-    if (lease === this) lease = null;
+    const rec = this.recording;
+    this.recording = null;
+    if (rec) this.drop(rec);
     this.options.endLive?.();
+    if (this.phase !== "checking") this.paint("ready");
+  }
+
+  /// The draft on screen is about to be saved or changed: take the heard words out of it, stop
+  /// the microphone and let the transcript find that draft by itself.
+  leave() {
+    const rec = this.recording;
+    if (!rec) return;
+    // Nothing heard yet, or no way back to the draft: there is nothing to keep.
+    if (this.phase === "requesting" || !rec.samples || !rec.deliver) return this.cancel();
+    if (this.phase === "recording") void this.stop();
+    this.options.endLive?.();
+    rec.holding = holder();
+    rec.holding(true); // Still in course: no restart until its words are delivered.
+    this.recording = null;
     this.paint("ready");
   }
 
@@ -304,7 +295,7 @@ export class DictationController {
   }
 
   dispose() {
-    this.cancel();
+    this.leave();
     this.disposed = true;
     ++this.checkToken;
     this.button.removeEventListener("click", this.onClick);

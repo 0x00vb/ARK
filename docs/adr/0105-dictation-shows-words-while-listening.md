@@ -3,7 +3,7 @@
 Status: Accepted
 Date: 2026-11-06
 
-Amends [0070](0070-dictation-is-client-capture-and-an-injected-transcriber.md).
+Amends [0070](0070-dictation-is-client-capture-and-an-injected-transcriber.md). Amended by [0192](0192-dictation-is-read-where-the-person-speaks.md): no dictation call crosses to another computer.
 
 ## Context
 

@@ -128,7 +128,7 @@ test("a dictation in course holds the restart until it ends", async () => {
     const status = document.createElement("span");
     document.body.append(button, status);
     window.dictation = new DictationController({
-      api: { dictationRoute: () => ({ place: "here" }), ready: async () => {}, windowCall: async () => ({ status: "unavailable" }) },
+      api: { ready: async () => {}, dictate: async () => ({ status: "unavailable" }) },
       button, status, insert() {},
     });
     window.button = button;

@@ -22,6 +22,9 @@
 
 - While an agent works, its chat shows what it says and one line, "Working" with the time, or what a long step is for or waits for. The steps open from that line, as they do from "Worked for" after (ADR 0131, amendment).
 - A message sent while an agent works: the agent is told to act at once on one that changes the work under way, to do anything else after that work, and to say which.
+### Changed
+
+- Dictation is written by the computer you speak at, also in a chat that runs on another one. Words said in a chat stay in its draft if you open another. `chatView` takes `draft` and returns `leaveDraft()`.
 
 ## [0.90.0] - 2026-12-31
 

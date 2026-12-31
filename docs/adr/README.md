@@ -232,3 +232,4 @@ Local integration decisions:
 - [0188-a-question-nobody-answers-closes](0188-a-question-nobody-answers-closes.md)
 - [0189-the-persons-agents-reach-each-other](0189-the-persons-agents-reach-each-other.md)
 - [0190-an-agent-has-its-own-copy-while-another-works](0190-an-agent-has-its-own-copy-while-another-works.md)
+- [0192-dictation-is-read-where-the-person-speaks](0192-dictation-is-read-where-the-person-speaks.md)

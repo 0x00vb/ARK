@@ -3117,58 +3117,78 @@ scenarios.dictation = async (page) => {
   dictationFixture.finishWait = null;
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "ready");
 
-  // Cancel while Begin is delayed, switch chats, then release the late upload. Cleanup must
-  // still name the original computer and its result must not reach the new draft.
-  dictationFixture.localUnavailable = true;
+  // A chat on another computer: the ARK that serves this page still reads the recording.
   await chooseServer();
-  dictationFixture.beginWait = new Promise((resolve) => { dictationFixture.releaseBegin = resolve; });
+  await input.fill("");
+  let from = dictationFixture.seen.length;
   await mic.click();
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
-  const beforeCancel = dictationFixture.seen.filter((r) => r.method === "dictation_cancel").length;
-  await fixtureWait(() => dictationFixture.seen.at(-1)?.method === "dictation_begin");
-  const firstSession = await page.evaluate(() => window.ark.summary().session.id);
-  await page.evaluate(() => window.ark.newSession());
-  await page.waitForFunction((id) => window.ark.summary()?.session?.id !== id, firstSession);
-  const switchedDraft = await input.inputValue();
+  await sample();
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#input").value === "Texto dictado.");
+  const sent = dictationFixture.seen.slice(from);
+  assert.ok(sent.some((r) => r.method === "dictation_finish"), "the recording was read");
+  assert.ok(sent.every((r) => r.place === undefined && r.runtime === undefined), "no call names another computer");
+  await input.fill("");
+
+  // Leaving a chat while it records or transcribes keeps the words in that chat's draft, once
+  // and without the preview. The next chat is free at once.
+  const session = () => page.evaluate(() => window.ark.summary().session.id);
+  const draftOf = (id) => page.evaluate((id) => Object.keys(localStorage).filter((k) => k.startsWith("ark-draft:") && k.endsWith(`:${id}`)).map((k) => localStorage.getItem(k)).join(""), id);
+  const newChat = async () => {
+    const before = await session();
+    await page.evaluate(() => window.ark.newSession());
+    await page.waitForFunction((id) => window.ark.summary()?.session?.id !== id, before);
+  };
+  for (const stopFirst of [false, true]) {
+    await input.fill("Antes");
+    const first = await session();
+    dictationFixture.previewText = "hola";
+    dictationFixture.finishWait = new Promise((resolve) => { dictationFixture.releaseFinish = resolve; });
+    await mic.click();
+    await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
+    for (let i = 0; i < 3; i++) await sample();
+    await page.waitForFunction(() => document.querySelector("#input").value.includes("hola"));
+    if (stopFirst) await mic.click();
+    await newChat();
+    assert.equal(await page.evaluate(() => window.__trackStopped), true, "leaving the chat releases the microphone");
+    assert.equal(await mic.getAttribute("data-state"), "ready", "the next chat does not wait");
+    assert.equal(await input.evaluate((el) => el.readOnly), false, "and takes typing");
+    assert.equal(await input.inputValue(), "");
+    assert.equal(await draftOf(first), "Antes", "no preview is saved");
+    await input.fill("Otro");
+    const second = await session();
+    dictationFixture.releaseFinish();
+    dictationFixture.finishWait = null;
+    await fixtureWait(() => dictationFixture.active.size === 0);
+    await page.waitForFunction((id) => Object.keys(localStorage).some((k) => k.endsWith(`:${id}`) && localStorage.getItem(k).includes("Texto")), first);
+    assert.equal(await draftOf(first), "Antes\nTexto dictado.", "the words are in the chat they were said in");
+    assert.equal(await input.inputValue(), "Otro", "the other chat is untouched");
+    assert.equal(await draftOf(second), "Otro");
+    await input.fill("");
+  }
+  dictationFixture.previewText = "";
+
+  // Text another screen puts in the box does not end a recording.
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
+  await sample();
+  await page.evaluate(() => window.ark.compose("Puesto"));
+  assert.equal(await mic.getAttribute("data-state"), "recording");
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#input").value === "Puesto Texto dictado.");
+
+  // Begin still on its way when the person leaves: nothing was heard, so nothing is kept.
+  dictationFixture.beginWait = new Promise((resolve) => { dictationFixture.releaseBegin = resolve; });
+  await input.fill("");
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
+  await newChat();
   dictationFixture.releaseBegin();
   dictationFixture.beginWait = null;
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "unavailable");
-  await fixtureWait(() => dictationFixture.seen.filter((r) => r.method === "dictation_cancel").length > beforeCancel && dictationFixture.active.size === 0);
-  assert.equal(await input.inputValue(), switchedDraft, "a late upload cannot alter the next chat's draft");
-  assert.equal(dictationFixture.active.size, 0, "late Begin is cancelled");
-  assert.equal(dictationFixture.seen.filter((r) => r.method === "dictation_cancel").at(-1).place, "vps", "late cleanup stays on the original computer");
-  const begins = () => dictationFixture.seen.filter((r) => r.method === "dictation_begin").length;
-  const begun = begins();
-  await mic.click();
-  // A click checks the provider again: read the state once that check is over.
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state !== "checking");
-  assert.equal(await mic.getAttribute("data-state"), "unavailable", "a missing local provider never uses the remote provider implicitly");
-  assert.equal(begins(), begun, "nothing starts on the other computer");
-  await chooseServer();
-  await mic.click();
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
-  await sample();
-  await mic.click();
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "ready");
-  assert.equal(dictationFixture.seen.filter((r) => r.method === "dictation_finish").at(-1).place, "vps", "pending-place dictation runs there before the first message");
+  await fixtureWait(() => dictationFixture.active.size === 0);
+  assert.equal(await input.inputValue(), "", "a late upload cannot alter the next chat's draft");
 
-  // A result arriving after a chat change is discarded, even when inference cannot be stopped.
-  dictationFixture.finishWait = new Promise((resolve) => { dictationFixture.releaseFinish = resolve; });
-  await mic.click();
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
-  await sample();
-  await mic.click();
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "finishing");
-  await fixtureWait(() => dictationFixture.seen.filter((r) => r.method === "dictation_finish").length >= 3 && dictationFixture.active.size === 0);
-  const secondSession = await page.evaluate(() => window.ark.summary().session.id);
-  await page.evaluate(() => window.ark.newSession());
-  await page.waitForFunction((id) => window.ark.summary()?.session?.id !== id, secondSession);
-  const laterDraft = await input.inputValue();
-  dictationFixture.releaseFinish();
-  dictationFixture.finishWait = null;
-  await page.waitForTimeout(50);
-  assert.equal(await input.inputValue(), laterDraft, "late inference never inserts into the next chat");
-  dictationFixture.localUnavailable = false;
   await mic.click();
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
   await page.evaluate(() => dispatchEvent(new Event("pagehide")));
@@ -5755,17 +5775,15 @@ try {
         firstStatus = false;
         await fixture.statusGate;
       }
-      if (body.method === "dictation_status") return answer({ status: !params.place && fixture.localUnavailable ? "unavailable" : fixture.downloading ? "downloading" : "ready", runtime: params.runtime || params.place || "local" });
+      if (body.method === "dictation_status") return answer({ status: fixture.downloading ? "downloading" : "ready", runtime: "local" });
       if (body.method === "dictation_begin") {
         if (fixture.failBegin) { fixture.failBegin = false; return error("network failed"); }
         await fixture.beginWait;
-        if ([...fixture.active.values()].includes(params.place)) return error("already active");
-        const id = `test-upload-${++nextUpload}`;
-        fixture.active.set(id, params.place);
-        return answer({ id, runtime: params.runtime || params.place || "local", chunk_bytes: 262144, max_bytes: 16777216 });
+                const id = `test-upload-${++nextUpload}`;
+        fixture.active.set(id, true);
+        return answer({ id, runtime: "local", chunk_bytes: 262144, max_bytes: 16777216 });
       }
       const owner = fixture.active.get(params.id);
-      if (owner !== undefined && owner !== params.place) return error("audio reached the wrong computer");
       if (body.method === "dictation_cancel") {
         fixture.active.delete(params.id);
         return answer({ cancelled: true });

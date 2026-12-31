@@ -56,7 +56,7 @@ function reserveDocks() {
 }
 addEventListener("resize", reserveDocks);
 
-export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null, chat = null, agent = null } = {}) {
+export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null, chat = null, agent = null, draft = null } = {}) {
   if (typeof submit !== "function") throw new Error("ark.chatView needs `submit`");
   const api = Object.create(base);
   // A location of this chat's own: same computer and project as the window, its own session.
@@ -157,7 +157,9 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   const inspect = typeof call === "function" ? (turn, row) => call(turn.key, row.dataset.call, Number(row.dataset.n)) : false;
   const thread = new Thread(root, scroller, api, { inspect });
-  const composer = new Composer(api, { ...elements, modelOpen: model?.open, captureOrigin: files?.captureOrigin, chat, runsPicked: true });
+  const composer = new Composer(api, { ...elements, modelOpen: model?.open, captureOrigin: files?.captureOrigin, chat, runsPicked: true,
+    // Where dictated words go if the person leaves this conversation before they arrive.
+    draftOrigin: draft || (files?.captureOrigin && (() => files.captureOrigin()?.appendDraft)) });
   Object.defineProperty(composer, "commands", { get: commands });
   composer.placeholder = placeholder;
   let views = new Map();
@@ -507,6 +509,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     refreshExchanges,
     focus: () => composer.focus(),
     set: (text) => composer.set(text),
+    /// Call before saving or replacing this chat's draft: a recording stops and keeps its draft.
+    leaveDraft: () => composer.leaveDraft(),
     /// What the composer says while empty, whether it takes a message now, and whether the
     /// run goes on (with `stop`, the send button is Stop while nothing is typed).
     setComposer({ placeholder: words, disabled, running: on, modelLabel, modelDisabled, modelMissing, submitDisabled: blocked } = {}) {

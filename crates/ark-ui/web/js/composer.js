@@ -90,6 +90,7 @@ export class Composer {
       beginLive: () => this.beginLive(),
       live: (text) => this.showLive(text),
       endLive: () => this.endLive(),
+      origin: elements.draftOrigin,
     });
     this.changed();
   }
@@ -136,19 +137,22 @@ export class Composer {
   endLive() {
     if (!this.live) return;
     this.writeLive("");
+    this.unlock();
+  }
+
+  /// Typing works again, unless the chat reads only while its computer is away.
+  unlock() {
     this.live = null;
-    this.input.readOnly = false;
+    this.input.readOnly = this.form.dataset.away === "true";
   }
 
   insertDictation(text) {
     const returnToInput = document.activeElement === this.mic || document.activeElement === document.body;
     const words = String(text).trim();
     if (this.live && this.writeLive(words)) {
-      this.live = null;
-      this.input.readOnly = false;
+      this.unlock();
     } else {
-      this.live = null;
-      this.input.readOnly = false;
+      this.unlock();
       const at = Math.max(0, Math.min(this.caret ?? this.input.value.length, this.input.value.length));
       const before = this.input.value.slice(0, at);
       const after = this.input.value.slice(at);
@@ -169,13 +173,20 @@ export class Composer {
     this.dictation.dispose();
   }
 
+  /// Call before saving or changing the draft on screen (another chat, another view).
+  leaveDraft() {
+    this.dictation.leave();
+  }
+
   focus() {
     this.input.focus();
   }
 
   set(text) {
-    this.dictation.cancel();
+    // A recording under way goes on: its words land after what is written here.
     this.input.value = text;
+    this.caret = text.length;
+    if (this.live) this.live = { at: text.length, text: "" };
     // Saved as a draft, as typing would be: text put back after a failed send survives a reload.
     this.input.dispatchEvent(new Event("input"));
     this.focus();
@@ -187,7 +198,7 @@ export class Composer {
   addLine(text, { focus = true } = {}) {
     const selection = [this.input.selectionStart, this.input.selectionEnd, this.input.selectionDirection];
     const v = this.input.value.replace(/\s+$/, "");
-    this.input.value = `${v}\n${text}`;
+    this.input.value = v ? `${v}\n${text}` : text;
     this.changed();
     if (focus) {
       this.focus();
@@ -323,7 +334,6 @@ export class Composer {
   }
 
   placeChanged(place) {
-    this.dictation.routeChanged();
     this.backends = null;
     this.backendsFor = null;
     this.pendingModel = "";

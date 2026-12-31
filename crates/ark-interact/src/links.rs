@@ -283,8 +283,6 @@ const RESULT_CALL: Duration = Duration::from_secs(60);
 pub const CLIENT_RESULT_BYTES: u64 = 50 * 1024 * 1024;
 /// How long one call on a project's copy may take (a folder read, a part over a slow link).
 const COPY: Duration = Duration::from_secs(180);
-/// First dictation may download its model before transcribing up to eight minutes of audio.
-const DICTATION: Duration = Duration::from_secs(15 * 60);
 
 impl Links {
     /// From now on, these links (replacing the ones before). Each is followed in the
@@ -537,7 +535,6 @@ impl Links {
         let f = self.get(runtime)?;
         // A copy reads or writes a folder there: it may take longer than a call.
         let limit = match method {
-            "dictation_preview" | "dictation_finish" => DICTATION,
             name if name.starts_with("copy_") => COPY,
             _ => CALL,
         };

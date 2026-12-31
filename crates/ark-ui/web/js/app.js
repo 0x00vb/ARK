@@ -132,11 +132,13 @@ const api = {
   // would send is given here. `transcript` is asked: the copy here answers it.
   windowCall: (method, params = {}) => {
     const place = state.summary?.place;
-    return (method === "context" || method === "dictation_status") && placeAway(state.summary)
+    return method === "context" && placeAway(state.summary)
       && (params.place ?? place.name) === place.name
       ? Promise.reject(new Error("That computer is not answering"))
       : transport.call(method, params);
   },
+  // Speech is read by the ARK that serves this page, whatever computer holds the chat.
+  dictate: (method, params = {}) => transport.call(method, params),
   ext: (name, params = {}) => transport.call("ext", { name, params }),
   runAction: (action, input = {}, approved = false) => scopedApi(currentLocation()).runAction(action, input, approved),
   setFocus: (focus) => scopedApi(currentLocation()).setFocus(focus),
@@ -187,7 +189,6 @@ const api = {
   // This computer as a sentence names it ("this Mac"), once the places are read.
   hereName: () => places?.here,
   pendingPlace: () => places?.pending || null,
-  dictationRoute: () => ({ place: places?.pending || state.summary?.place?.name || "", session: state.sessionId || "", runtime: places?.pending ? undefined : state.summary?.location?.runtime }),
   pendingModel: () => composer?.pendingModel || "",
   placeChanged: (place) => composer?.placeChanged(place),
   // Resolves once the page shows chat `id`, rebuilt (a chat the host just opened): 5 s at most,
@@ -595,7 +596,7 @@ function captureDraft(location) {
       saveDraft(location.session, target.input.value, runtime);
     } else {
       const draft = savedDraft(location.session, runtime).replace(/\s+$/, "");
-      saveDraft(location.session, `${draft}\n${text}`, runtime);
+      saveDraft(location.session, draft ? `${draft}\n${text}` : text, runtime);
     }
   };
 }
@@ -608,6 +609,7 @@ async function openChat(id, by) {
     pane?.syncConversation();
     return;
   }
+  composer.leaveDraft();
   saveDraft();
   if (!await showConversation(false)) return;
   await change("open_session", { id });
@@ -948,6 +950,7 @@ async function openAgentView(on, name, options) {
 /// meanwhile is theirs. "refused" when it could not (the reason was said).
 async function goTo(session, stop) {
   let refused = false;
+  composer.leaveDraft();
   saveDraft();
   void change("open_session", { id: session }).then((done) => { refused = !done; });
   await api.shown(session, () => refused || stop());
@@ -1383,7 +1386,10 @@ function setRunning(on) {
 
 function applySummary(s) {
   const before = state.sessionId;
-  if (state.sessionId && s.session.id !== state.sessionId) saveDraft();
+  if (state.sessionId && s.session.id !== state.sessionId) {
+    composer.leaveDraft();
+    saveDraft();
+  }
   const changed = s.session.id !== state.sessionId;
   const projectChanged = s.project?.id !== state.summary?.project?.id;
   const runtimeChanged = !!state.summary && s.location?.runtime !== state.summary?.location?.runtime;
@@ -1433,7 +1439,6 @@ function applySummary(s) {
     composer.changed();
   }
   places?.show(s, state.running);
-  composer.dictation.routeChanged();
   // A chat on a computer that does not answer reads only.
   const away = placeAway(s);
   $("#composer").dataset.away = String(away);
@@ -1442,10 +1447,7 @@ function applySummary(s) {
   $("#send").disabled = away;
   document.title = s.session.title ? `${s.session.title} · ${s.name}` : s.name;
   // Its computer is back: what was not asked meanwhile is read once.
-  if (wasAway && !away && !changed) {
-    refreshRing();
-    void composer.dictation.check();
-  }
+  if (wasAway && !away && !changed) refreshRing();
   return changed;
 }
 
@@ -1871,6 +1873,7 @@ async function showView(id, params) {
     entry.ctl.refresh?.();
   }
   if (state.view && state.view !== id) views.get(state.view)?.ctl?.hide?.();
+  composer.leaveDraft(); // The conversation is hidden: a recording does not go on unseen.
   for (const [k, x] of views) x.el.hidden = k !== id;
   state.view = id;
   state.past = null;
@@ -2730,7 +2733,7 @@ async function start() {
   const workspace = h("div.chat-workspace", { id: "chat-workspace" }, primarySurface);
   $("#stage").before(workspace);
   thread = new Thread($("#thread"), $("#scroller"), api);
-  composer = new Composer(api, { ...primaryElements, captureDraft, chat: () => {
+  composer = new Composer(api, { ...primaryElements, captureDraft, draftOrigin: () => captureDraft(currentLocation()), chat: () => {
     const at = state.summary?.location;
     return at?.session ? { id: locationKey(at), runtime: at.runtime, project: at.project } : null;
   } });

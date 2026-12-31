@@ -1,6 +1,6 @@
 # 0070. Dictation is client capture and an injected transcriber
 
-Status: Accepted. Amended by [0105](0105-dictation-shows-words-while-listening.md): words show while listening and the status lines below are gone.
+Status: Accepted. Amended by [0105](0105-dictation-shows-words-while-listening.md): words show while listening and the status lines below are gone. Amended by [0192](0192-dictation-is-read-where-the-person-speaks.md): the ARK that serves the page reads the audio.
 Date: 2026-10-14
 
 ## Context

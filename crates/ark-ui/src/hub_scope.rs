@@ -55,7 +55,7 @@ pub(crate) const CALLS: &[&str] = &[
     "chat_resource",
     "chat_models",
     "chat_worker_offers",
-    // The person's own recording, transcribed here for a chat held here.
+    // ARK 0.90 and older send a chat's recording to the computer that holds it.
     "dictation_status",
     "dictation_begin",
     "dictation_chunk",
@@ -232,8 +232,6 @@ pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
         {
             refused()
         }
-        // A recording for another computer would go on from here.
-        m if m.starts_with("dictation_") && params["place"].as_str() != Some("") => refused(),
         // Once or no: a lasting answer would widen this computer's rules.
         "approve" | "chat_approve"
             if !matches!(params["decision"].as_str(), Some("allow_once" | "deny")) =>
@@ -404,6 +402,7 @@ mod tests {
             &json!({ "session": "s1", "text": "hi", "ask": true, "model": "" })
         )
         .is_ok());
+        // As ARK 0.90 sends it.
         assert!(allowed("dictation_begin", &json!({ "place": "" })).is_ok());
         for (op, input) in [
             (
@@ -496,10 +495,7 @@ mod tests {
 
     #[test]
     fn every_chat_call_it_makes_is_one_a_runtime_makes_on_a_chat_it_holds() {
-        for call in CALLS
-            .iter()
-            .filter(|c| c.starts_with("chat_") || c.starts_with("dictation_"))
-        {
+        for call in CALLS.iter().filter(|c| c.starts_with("chat_")) {
             assert!(ark_interact::held::CHAT_CALLS.contains(call), "{call}");
         }
     }
@@ -611,8 +607,6 @@ mod tests {
             allowed("chat_new", &json!({})).is_err(),
             "no new projects here"
         );
-        assert!(allowed("dictation_begin", &json!({ "place": "desk" })).is_err());
-        assert!(allowed("dictation_begin", &json!({})).is_err());
     }
 
     #[test]

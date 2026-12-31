@@ -435,7 +435,9 @@ impl ArkUi {
     pub async fn open(self) -> anyhow::Result<(Arc<Host>, Arc<Assets>)> {
         let title = self.app.name().to_string();
         let (approver, approvals) = ChannelApprover::channel();
-        let mut opened = self.app.open(&self.start, Arc::new(approver))?;
+        // Opening a window or a project is not a chat: nothing is stored until something is said.
+        let app = self.app.unsaid();
+        let mut opened = app.open(&self.start, Arc::new(approver))?;
         if let Some(dir) = &self.work_root {
             let engine = opened.interaction.ark().engine();
             engine.set_work_root(dir)?;

@@ -81,8 +81,8 @@ pub use profile::{AgentProfile, AgentProfileBuilder, Prompts};
 pub use router::{ModelRouter, Role};
 pub use rules::{ProjectInstructions, RuleBook, RuleSelection, RulesTool};
 pub use session::{
-    CarryPolicy, CompactReport, NewChat, Post, PostKind, Session, SessionRecord, SessionUsage,
-    Turn, POSTS_CARRIED,
+    unsaid_project, CarryPolicy, CompactReport, NewChat, Post, PostKind, Session, SessionRecord,
+    SessionUsage, Turn, POSTS_CARRIED,
 };
 pub use skills::{Skill, SkillCatalog, SkillScope, SkillsTool};
 pub use steer::Steering;

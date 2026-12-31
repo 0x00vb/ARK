@@ -130,6 +130,14 @@ pub struct NewChat {
     pub work_item: Option<String>,
 }
 
+const UNSAID: &str = "unsaid-";
+
+/// The project of a chat to stand on ([`Session::unsaid`]), read from its id.
+pub fn unsaid_project(session: &str) -> Option<&str> {
+    let rest = session.strip_prefix(UNSAID)?;
+    Some(rest.split_once('~').map_or(rest, |(_, project)| project))
+}
+
 /// The persisted header of a session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionRecord {
@@ -825,6 +833,9 @@ pub struct CompactReport {
 #[derive(Clone)]
 pub struct Session {
     record: SessionRecord,
+    /// Whether the store holds it. A chat to stand on ([`Session::unsaid`]) is kept in memory
+    /// until its first turn.
+    stored: bool,
     /// The last `policy.recent_turns` turns (the verbatim window), cached.
     recent: Vec<Turn>,
     /// Posts after `record.posts_read`, as of the last [`Session::read_posts`].
@@ -848,21 +859,54 @@ impl Session {
         project: &ProjectId,
         chat: NewChat,
     ) -> Result<Session, AgentError> {
-        let s = Session {
-            record: SessionRecord::new_chat(project.clone(), chat),
+        let mut s = Self::of_record(SessionRecord::new_chat(project.clone(), chat));
+        s.keep(engine)?;
+        Ok(s)
+    }
+
+    /// A chat to stand on in `project` while nobody has said anything there. Nothing is stored
+    /// until its first turn. Its id names the project, so [`Session::open`] finds it after a
+    /// restart; once that one was used, the next has an id of its own ([`unsaid_project`]).
+    pub fn unsaid(engine: &Engine, project: &ProjectId) -> Result<Session, AgentError> {
+        let mut id = format!("{UNSAID}{}", project.as_str());
+        if engine.store.get_session(&id)?.is_some() {
+            id = format!("{UNSAID}{}~{}", SessionId::new().as_str(), project.as_str());
+        }
+        Ok(Self::unsaid_as(id, project))
+    }
+
+    fn unsaid_as(id: String, project: &ProjectId) -> Session {
+        let chat = NewChat {
+            id: Some(SessionId(id)),
+            ..NewChat::default()
+        };
+        Self::of_record(SessionRecord::new_chat(project.clone(), chat))
+    }
+
+    fn of_record(record: SessionRecord) -> Session {
+        Session {
+            record,
+            stored: false,
             recent: Vec::new(),
             unread: Vec::new(),
             goal: None,
             steered: Vec::new(),
             images: Vec::new(),
             turn_execution_mode: None,
-        };
-        engine.store.create_session(
-            s.record.id.as_str(),
-            &s.record.project,
-            &serde_json::to_value(&s.record)?,
-        )?;
-        Ok(s)
+        }
+    }
+
+    /// Store a chat that was only in memory.
+    fn keep(&mut self, engine: &Engine) -> Result<(), AgentError> {
+        if !self.stored {
+            engine.store.create_session(
+                self.record.id.as_str(),
+                &self.record.project,
+                &serde_json::to_value(&self.record)?,
+            )?;
+            self.stored = true;
+        }
+        Ok(())
     }
 
     /// [`Session::create`] with nothing chosen.
@@ -900,10 +944,14 @@ impl Session {
 
     /// Reopen a session by id or unique id prefix.
     pub fn open(engine: &Engine, id: &str) -> Result<Option<Session>, AgentError> {
-        let Some(v) = engine.store.resolve_session(id)? else {
+        if let Some(v) = engine.store.resolve_session(id)? {
+            return Self::load(engine, serde_json::from_value(v)?, true).map(Some);
+        }
+        let Some(project) = unsaid_project(id).map(|p| ProjectId(p.to_string())) else {
             return Ok(None);
         };
-        Self::load(engine, serde_json::from_value(v)?, true).map(Some)
+        let known = engine.store.get_project(&project)?.is_some();
+        Ok(known.then(|| Self::unsaid_as(id.to_string(), &project)))
     }
 
     /// The most recently active session in `project`, if any.
@@ -977,6 +1025,7 @@ impl Session {
             .collect();
         let mut session = Session {
             record,
+            stored: true,
             recent,
             unread: Vec::new(),
             goal: None,
@@ -1034,6 +1083,9 @@ impl Session {
     }
 
     fn save(&self, engine: &Engine) -> Result<(), AgentError> {
+        if !self.stored {
+            return Ok(());
+        }
         engine.store.put_session(
             self.record.id.as_str(),
             &self.record.project,
@@ -1068,6 +1120,9 @@ impl Session {
     }
 
     pub fn refresh_context(&mut self, engine: &Engine) -> Result<(), AgentError> {
+        if !self.stored {
+            return Ok(());
+        }
         let current: SessionRecord = serde_json::from_value(
             engine
                 .store
@@ -1421,6 +1476,7 @@ impl Session {
         goal: Option<Goal>,
         images: Vec<String>,
     ) -> Result<(), AgentError> {
+        self.keep(engine)?;
         let mut t = Turn::begin(self.record.turn_count, input);
         t.execution_mode = self.record.execution_mode;
         t.goal = goal.clone();

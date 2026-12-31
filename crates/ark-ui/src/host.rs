@@ -53,7 +53,7 @@ use crate::resource::{
     ResourceAuthority, ResourceKind, ResourceLocation, ResourceOperation, ResourceOperationKind,
     ResourceRef, ResourceSubscribers,
 };
-use agent_conversations::MessageInput;
+use agent_conversations::{AgentUnavailable, MessageInput};
 use answer::{Asked, Within};
 use ark_interact::activity::describe;
 use ark_interact::ark_orchestrate::{AgentSpec, Orchestrator, TaskSpec};
@@ -71,7 +71,7 @@ use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, Vau
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld};
 use ark_sdk::prelude::ark_runtime::{
-    instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
+    instructions, learn::Signal, unsaid_project, Expect, Restored, STATE_DIGEST_ITEMS,
 };
 use ark_sdk::prelude::*;
 use base64::Engine as _;
@@ -2117,7 +2117,7 @@ impl Host {
                         .get_session(&request.target)
                         .map_err(|error| ClientMutationError::Store(error.into()))?
                         .is_some(),
-                    Err(error) if error.is::<agent_conversations::AgentUnavailable>() => false,
+                    Err(error) if error.is::<AgentUnavailable>() => false,
                     Err(error) => return Err(ClientMutationError::Store(error)),
                 };
                 if regular_session
@@ -2435,7 +2435,7 @@ impl Host {
                     .await
             }
             Ok(None) => {}
-            Err(error) if error.is::<agent_conversations::AgentUnavailable>() => {
+            Err(error) if error.is::<AgentUnavailable>() => {
                 return Ok(("no_longer_applicable", "Nothing changed"))
             }
             Err(error) => return Err(ClientMutationError::Store(error)),
@@ -3484,11 +3484,7 @@ impl Host {
         let project = if let Some(conv) = self.conv_of(&r.location.session) {
             conv.about.lock().unwrap().project.clone()
         } else {
-            self.engine
-                .store
-                .get_session(&r.location.session)?
-                .and_then(|v| v["project"].as_str().map(str::to_string))
-                .ok_or_else(|| anyhow::anyhow!("there is no chat `{}` here", r.location.session))?
+            self.chat_project(&r.location.session)?.0
         };
         anyhow::ensure!(
             project == r.location.project
@@ -5563,15 +5559,11 @@ impl Host {
             .map_err(anyhow::Error::msg)?;
         let size =
             |key: &str, default: u64| params[key].as_u64().unwrap_or(default).clamp(2, 1000) as u16;
-        let record = self
-            .engine
-            .store
-            .get_session(session)?
-            .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
+        let project = self.chat_project(session)?;
         let reference = ResourceRef {
             location: ResourceLocation {
                 runtime: ark_interact::held::runtime_id(&self.engine),
-                project: record["project"].as_str().unwrap_or_default().to_string(),
+                project: project.as_str().to_string(),
                 session: session.to_string(),
             },
             kind: ResourceKind::Terminal,
@@ -6303,13 +6295,7 @@ impl Host {
             // now says `working: true`.
             "agent_contacts" => {
                 let project = s("project");
-                anyhow::ensure!(
-                    self.engine
-                        .store
-                        .get_project(&ProjectId(project.clone()))?
-                        .is_some(),
-                    "there is no project `{project}` here"
-                );
+                self.known_project(&project)?;
                 Ok(serde_json::to_value(
                     ark_interact::ark_orchestrate::agent_contacts(&self.engine.store, &project)?,
                 )?)
@@ -6325,13 +6311,7 @@ impl Host {
             // a chat's lines, and the messages between two agents.
             "exchange_lines" | "exchange_talk" => {
                 let project = s("project");
-                anyhow::ensure!(
-                    self.engine
-                        .store
-                        .get_project(&ProjectId(project.clone()))?
-                        .is_some(),
-                    "there is no project `{project}` here"
-                );
+                self.known_project(&project)?;
                 if method == "exchange_lines" {
                     let chat = Some(s("session")).filter(|c| !c.is_empty());
                     Ok(serde_json::to_value(ark_interact::exchanges::lines(
@@ -6526,6 +6506,7 @@ impl Host {
                 let o = self.siblings.project_orchestrator(&top.id)?;
                 self.agent_folder_of(&o, &agent, Some(path))
             }
+            "session_agent" => self.session_agent(&s("session")),
             "sessions" if params["general"].as_bool() == Some(true) => {
                 Ok(serde_json::to_value(self.general_sessions()?)?)
             }
@@ -7177,6 +7158,38 @@ impl Host {
         ix.context_view().await
     }
 
+    fn known_project(&self, project: &str) -> anyhow::Result<()> {
+        let found = self.engine.store.get_project(&ProjectId(project.into()))?;
+        anyhow::ensure!(found.is_some(), "there is no project `{project}` here");
+        Ok(())
+    }
+
+    /// The agent a stored chat belongs to; null for a chat of before every chat had one.
+    fn session_agent(&self, id: &str) -> anyhow::Result<Value> {
+        let entry = match self.client_agent(id) {
+            Err(error) if error.is::<AgentUnavailable>() => None,
+            entry => entry?,
+        };
+        Ok(entry.map_or(Value::Null, |entry| {
+            json!({
+                "agent": entry.agent.name,
+                "project": entry.project.id,
+                "default": entry.agent.session.as_deref() == Some(id),
+            })
+        }))
+    }
+
+    /// The project of a chat of this runtime, one nobody has said anything in included.
+    fn chat_project(&self, session: &str) -> anyhow::Result<ProjectId> {
+        let project = match self.engine.store.get_session(session)? {
+            Some(record) => record["project"].as_str().unwrap_or_default().to_string(),
+            None => unsaid_project(session)
+                .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?
+                .to_string(),
+        };
+        Ok(ProjectId(project))
+    }
+
     /// The live conversation of a chat another runtime reaches by name (`chat_*`): the one open
     /// here already, else opened beside the windows' without moving them.
     /// `model`: the chat's model as the other runtime keeps it, put back on a conversation
@@ -7193,13 +7206,7 @@ impl Host {
         if let Some(c) = self.conv_of(session) {
             return Ok(c);
         }
-        let rec = self
-            .engine
-            .store
-            .get_session(session)?
-            .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
-        let project = ProjectId(rec["project"].as_str().unwrap_or_default().to_string());
-        let conv = self.open_sibling(Some(session), &project)?;
+        let conv = self.open_sibling(Some(session), &self.chat_project(session)?)?;
         if !model.is_empty() {
             let mut ix = conv.ix.lock().await;
             // A chat only read still opens when its model is gone here (on this computer's
@@ -7849,15 +7856,11 @@ impl Host {
                 })?;
                 let home = ark_os::dirs::home().unwrap_or_else(std::env::temp_dir);
                 let size = |k: &str, d: u64| params[k].as_u64().unwrap_or(d).clamp(2, 1000) as u16;
-                let record = self
-                    .engine
-                    .store
-                    .get_session(&session)?
-                    .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
+                let project = self.chat_project(&session)?;
                 let reference = ResourceRef {
                     location: ResourceLocation {
                         runtime: ark_interact::held::runtime_id(&self.engine),
-                        project: record["project"].as_str().unwrap_or_default().to_string(),
+                        project: project.as_str().to_string(),
                         session: session.clone(),
                     },
                     kind: ResourceKind::Terminal,

@@ -782,3 +782,23 @@ async fn a_project_where_nobody_chatted_shows_its_documents_and_opens_them() {
     assert_eq!(found["documents"][0]["path"], "offer.md", "{found}");
     assert_eq!(found["documents"][0]["session"], chat, "one chat, not two");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_asked_for_by_its_id_names_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(&dir.path().join("store")).await;
+    let first = agent_chat(&host, "Mia", None).await;
+    let whose = |id: Value| {
+        let host = host.clone();
+        async move {
+            host.call("session_agent", json!({ "session": id }))
+                .await
+                .unwrap()
+        }
+    };
+    let mia = whose(first["session"].clone()).await;
+    assert_eq!(mia["agent"], "Mia");
+    assert_eq!(mia["project"], first["project"]);
+    let plain = host.call("new_session", json!({})).await.unwrap()["session"]["id"].clone();
+    assert_eq!(whose(plain).await, Value::Null);
+}

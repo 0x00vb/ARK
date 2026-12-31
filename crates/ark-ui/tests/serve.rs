@@ -1677,8 +1677,8 @@ async fn client_listener_shares_one_host_and_exposes_only_the_typed_surface() {
     assert!(chats.starts_with("HTTP/1.1 200"), "{chats}");
     let chats: Value = serde_json::from_str(chats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let chats = chats["chats"].as_array().unwrap();
-    assert_eq!(chats.len(), 2);
-    assert!(chats.iter().any(|chat| chat["id"] == created_id));
+    assert_eq!(chats.len(), 1, "the one made; opening the app is no chat");
+    assert_eq!(chats[0]["id"], created_id);
 
     let owner_auth = format!("Authorization: Bearer {owner}\r\n");
     let owner_on_client_surface = raw(
@@ -4985,7 +4985,7 @@ impl PhoneRuntime {
 
     /// A plain chat of this runtime that has had one finished turn.
     async fn plain_chat(&self) -> String {
-        let session = self._host.call("summary", json!({})).await.unwrap()["session"]["id"]
+        let session = self._host.call("new_session", json!({})).await.unwrap()["session"]["id"]
             .as_str()
             .unwrap()
             .to_string();

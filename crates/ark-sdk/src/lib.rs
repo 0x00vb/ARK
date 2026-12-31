@@ -484,6 +484,11 @@ impl Ark {
         Ok(Session::start(&self.engine, project)?)
     }
 
+    /// A session of `project` to stand on, stored only once something is said in it.
+    pub fn unsaid_session(&self, project: &ProjectId) -> Result<Session, ArkError> {
+        Ok(Session::unsaid(&self.engine, project)?)
+    }
+
     /// Reopen a session by id or unique prefix.
     pub fn open_session(&self, id: &str) -> Result<Option<Session>, ArkError> {
         Ok(Session::open(&self.engine, id)?)

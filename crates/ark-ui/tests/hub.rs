@@ -1371,7 +1371,7 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         .call("hub_agents", json!({ "origin": "elsewhere" }))
         .await
         .unwrap();
-    let location = laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    let location = laptop.call("new_session", json!({})).await.unwrap()["location"].clone();
     let session = location["session"].as_str().unwrap().to_string();
     as_hub
         .call("chat_read", json!({ "session": session }))

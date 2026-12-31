@@ -2323,3 +2323,57 @@ async fn a_renamed_chat_says_so_once_and_the_steps_of_a_turn_do_not() {
         .unwrap();
     assert_eq!(said!(), 1, "chat_rename");
 }
+
+/// Starting a window or going to a project is no chat. Every start stored an empty one.
+#[tokio::test(flavor = "multi_thread")]
+async fn starting_and_going_to_a_project_store_no_chat_until_something_is_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let mut stood = Vec::new();
+    for _ in 0..2 {
+        let host = open(dir.path(), "notes.read", Arc::default()).await;
+        let here = host.call("summary", json!({})).await.unwrap();
+        stood.push(here["location"].clone());
+        let there = host
+            .call(
+                "add_project",
+                json!({ "name": "Trip", "path": work.path() }),
+            )
+            .await
+            .unwrap();
+        // What the page opens there works before anything was said.
+        host.call(
+            "resource",
+            json!({
+                "ref": { "location": there["location"], "kind": "file", "id": "" },
+                "operation": { "kind": "files", "input": { "path": "" } },
+            }),
+        )
+        .await
+        .unwrap();
+        host.call("open_project", json!({ "id": here["project"]["id"] }))
+            .await
+            .unwrap();
+        let chats = host.call("sessions", json!({ "all": true })).await.unwrap();
+        assert_eq!(chats, json!([]));
+    }
+    assert_eq!(
+        stood[0], stood[1],
+        "the place means the same after a restart"
+    );
+
+    let host = open(dir.path(), "notes.read", Arc::default()).await;
+    let mut rx = host.subscribe();
+    host.call("send", json!({ "text": "read the notes" }))
+        .await
+        .unwrap();
+    next(&mut rx, "turn_finished").await;
+    let chats = host.call("sessions", json!({ "all": true })).await.unwrap();
+    assert_eq!(chats.as_array().unwrap().len(), 1);
+    assert_eq!(chats[0]["id"], stood[0]["session"]);
+    assert_eq!(chats[0]["turns"], 1);
+    drop(host);
+    let host = open(dir.path(), "notes.read", Arc::default()).await;
+    let next_place = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    assert_ne!(next_place["session"], stood[0]["session"]);
+}

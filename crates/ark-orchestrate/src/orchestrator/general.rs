@@ -542,10 +542,16 @@ impl Orchestrator {
             .engine
             .store
             .transact_records(self.project().id.as_str(), |tx| {
-                let header: ark_runtime::session::SessionRecord =
-                    serde_json::from_value(tx.get_session(conversation)?.ok_or_else(|| {
-                        OrchError::NotAllowed("the conversation was deleted".into())
-                    })?)?;
+                let header: ark_runtime::session::SessionRecord = match tx
+                    .get_session(conversation)?
+                {
+                    Some(header) => serde_json::from_value(header)?,
+                    // Its first message stores it.
+                    None if ark_runtime::unsaid_project(conversation).is_some() => return Ok(()),
+                    None => {
+                        return Err(OrchError::NotAllowed("the conversation was deleted".into()))
+                    }
+                };
                 if header.work_item.is_none() {
                     return Ok(());
                 }

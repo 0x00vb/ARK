@@ -64,8 +64,8 @@ crates/ark-ui/src/host.rs|apply_client_mutation|353
 crates/ark-ui/src/host.rs|resource_basics|590
 crates/ark-ui/src/host.rs|resource_work|385
 crates/ark-ui/src/host.rs|resource_more|515
-crates/ark-ui/src/host.rs|own_call|1208
-crates/ark-ui/src/host.rs|chat_call|364
+crates/ark-ui/src/host.rs|own_call|1197
+crates/ark-ui/src/host.rs|chat_call|360
 crates/ark-ui/src/host/copying.rs|copy_call|275
 crates/ark-ui/src/host/copying.rs|place_bring|267
 crates/ark-ui/src/host/held.rs|held_route|550

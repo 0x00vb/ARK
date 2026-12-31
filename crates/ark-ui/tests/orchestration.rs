@@ -1799,12 +1799,13 @@ async fn an_agent_has_conversations_of_its_own_and_the_window_lists_every_agent_
         "a latest turn that does not read shows the chat's title: {all}"
     );
 
+    let plain = host.call("new_session", json!({})).await.unwrap()["session"]["id"].clone();
     let general = host
         .call("sessions", json!({"general":true}))
         .await
         .unwrap();
     let general = general.as_array().unwrap();
-    assert!(general.iter().any(|r| r["id"] == location["session"]));
+    assert!(general.iter().any(|r| r["id"] == plain));
     assert!(general
         .iter()
         .all(|r| r["project"] == project.as_str() && r["project_name"].is_string()));

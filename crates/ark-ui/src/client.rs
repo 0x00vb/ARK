@@ -202,6 +202,9 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
                 .as_str()
                 .is_some_and(|project| scopes.contains(project))
                 && !row["id"].as_str().is_some_and(|id| internal.contains(id))
+                // With agents, a chat of none where nobody said anything is a leftover: an older
+                // version stored one at every start.
+                && (agents.is_empty() || row["turns"].as_u64() != Some(0) || row["working"] == true)
         })
         .map(chat_item)
         .collect::<Vec<_>>();

@@ -5266,6 +5266,60 @@ async fn the_phone_reads_tasks_in_the_pages_words() {
 }
 
 #[tokio::test]
+async fn the_phone_lists_notes_and_reads_one() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let note = board(&runtime, &project, "board_add", json!({ "goal": "Launch" })).await;
+    let id = note["id"].as_str().unwrap().to_string();
+    let change = json!({ "board": id, "change": { "body": "Ship on Monday." } });
+    board(&runtime, &project, "board_change", change).await;
+    let add = json!({ "title": "Write the page", "board": id });
+    board(&runtime, &project, "add", add).await;
+    // A note named like a file that holds keys stays on its computer, as such a file does.
+    let keys = board(&runtime, &project, "board_add", json!({ "goal": ".env" })).await;
+
+    let (status, list) = runtime.phone.get("/client/v1/notes").await;
+    assert!(status.contains("200"), "{status} {list}");
+    let typed: ark_protocol::NoteList = serde_json::from_value(list.clone()).unwrap();
+    assert_eq!(json!(typed), list);
+    let rows = list["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{list}");
+    assert_eq!(rows[0]["title"], "Launch");
+    assert_eq!(
+        (&rows[0]["done"], &rows[0]["total"]),
+        (&json!(0), &json!(1))
+    );
+
+    let (status, one) = runtime.phone.get(&format!("/client/v1/notes/{id}")).await;
+    assert!(status.contains("200"), "{status} {one}");
+    let typed: ark_protocol::NoteDetail = serde_json::from_value(one.clone()).unwrap();
+    assert_eq!(json!(typed), one);
+    assert_eq!(one["body"], "Ship on Monday.");
+    assert_eq!(one["tasks"][0]["title"], "Write the page");
+
+    let hidden = keys["id"].as_str().unwrap();
+    let (status, _) = runtime
+        .phone
+        .get(&format!("/client/v1/notes/{hidden}"))
+        .await;
+    assert!(status.contains("404"), "{status}");
+    let (_, capabilities) = runtime.phone.get("/client/v1/hello").await;
+    assert!(capabilities.to_string().contains("notes.read"));
+    for path in [
+        "/client/v1/notes".to_string(),
+        format!("/client/v1/notes/{id}"),
+    ] {
+        let anonymous = raw(
+            runtime.served.port,
+            format!("GET {path} HTTP/1.1\r\nHost: runtime.example\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+        assert!(!ark_interact::links::client_read_allowed(&path));
+    }
+}
+
+#[tokio::test]
 async fn the_phone_gets_200_tasks_with_the_open_ones_first() {
     let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
     let (project, _) = runtime.agent("researcher").await;

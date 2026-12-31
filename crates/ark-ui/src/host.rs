@@ -39,7 +39,9 @@ mod answer;
 mod client_creation;
 mod client_ops;
 mod client_turns;
-pub(crate) use client_ops::{ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES};
+pub(crate) use client_ops::{
+    ClientBoard, ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES,
+};
 mod client_work;
 mod learn;
 

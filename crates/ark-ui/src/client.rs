@@ -1,13 +1,13 @@
 //! Adapter from ARK's shared interaction meanings to external client protocol v1.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat, ClientAgent};
-use crate::host::Host;
+use crate::host::{ClientBoard, Host};
 use crate::resource::{ResourceOperation, ResourceOperationKind};
 use ark_interact::ark_orchestrate::{
     agent_threads, stored_turn_chat, AgentState, AgentThread, TaskRecord, TaskState,
@@ -82,16 +82,8 @@ const TASKS: usize = 200;
 pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
     let (mut open, mut done) = (Vec::new(), Vec::new());
     for task in host.client_tasks().await? {
-        let item = &task.item;
-        // An older computer sends no status.
-        let status = item.get("status").unwrap_or(&item["state"]);
-        let row = json!({
-            "id": item["id"], "projectId": task.project, "project": task.project_name,
-            "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
-            "status": status, "owner": item["owner"], "blocked": item["blocked"],
-            "due": item["due"], "updatedMs": item["updated_ms"],
-        });
-        if item["state"] == "done" {
+        let row = task_row(&task.project, &task.project_name, &task.item);
+        if task.item["state"] == "done" {
             done.push(row);
         } else {
             open.push(row);
@@ -101,6 +93,135 @@ pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
     open.extend(done);
     open.truncate(TASKS);
     Ok(json!({ "items": open }))
+}
+
+/// One board item as a phone's task.
+fn task_row(project: &str, project_name: &str, item: &Value) -> Value {
+    // An older computer sends no status.
+    let status = item.get("status").unwrap_or(&item["state"]);
+    json!({
+        "id": item["id"], "projectId": project, "project": project_name,
+        "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
+        "status": status, "owner": item["owner"], "blocked": item["blocked"],
+        "due": item["due"], "updatedMs": item["updated_ms"],
+    })
+}
+
+/// The board the page keeps loose tasks in: it is not a note.
+const TASK_LIST: &str = "Tasks";
+
+/// Every note as the Notes page has it, newest first: a board's page, its tasks and what the
+/// person decided on them. A note named like a file that holds keys stays on its computer.
+pub(crate) async fn notes(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
+    Ok(notes_of(&host.client_boards().await?))
+}
+
+/// The list's row of a note: without its page.
+pub(crate) fn note_row(mut note: Value) -> Value {
+    if let Some(fields) = note.as_object_mut() {
+        for page in ["body", "tasks", "decisions"] {
+            fields.remove(page);
+        }
+    }
+    note
+}
+
+fn notes_of(boards: &[ClientBoard]) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut notes = Vec::new();
+    for part in boards {
+        for board in part.view["boards"].as_array().into_iter().flatten() {
+            let title = board["goal"].as_str().unwrap_or_default();
+            if title == TASK_LIST
+                || crate::copy::holds_keys(title)
+                || !seen.insert(board["id"].to_string())
+            {
+                continue;
+            }
+            let (mut tasks, mut decisions) = (Vec::new(), Vec::new());
+            let items = part.view["items"].as_array().into_iter().flatten();
+            for item in items.filter(|item| item["board"] == board["id"]) {
+                tasks.push(task_row(&part.project, &part.project_name, item));
+                let runs = item["tasks"].as_array().into_iter().flatten();
+                for run in runs.filter_map(|id| id.as_str()) {
+                    let run = &part.view["tasks"][run];
+                    let question = &run["question"];
+                    if !question["answer"].is_null() {
+                        decisions.push(json!({
+                            "taskId": item["id"],
+                            "title": question["title"].as_str()
+                                .or(question["line"].as_str())
+                                .unwrap_or(item["title"].as_str().unwrap_or_default()),
+                            "answer": answered(question),
+                            "teammate": run["owner"],
+                        }));
+                    }
+                }
+            }
+            let done = tasks.iter().filter(|t| t["status"] == "done").count();
+            notes.push(json!({
+                "id": board["id"], "projectId": part.project, "project": part.project_name,
+                "title": title, "folder": board["folder"].as_str().unwrap_or_default(),
+                "done": done, "total": tasks.len(), "createdMs": board["created_ms"],
+                "body": board["body"].as_str().unwrap_or_default(),
+                "tasks": tasks, "decisions": decisions,
+            }));
+        }
+    }
+    notes.sort_by_key(|note| std::cmp::Reverse(note["createdMs"].as_u64()));
+    notes
+}
+
+/// An answer in the page's words (`answered` in `notes.js`).
+fn answered(question: &Value) -> &str {
+    let answer = &question["answer"];
+    let decision = answer.as_str().or(answer["decision"].as_str());
+    question["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|choice| choice["decision"].as_str() == decision)
+        .and_then(|choice| choice["label"].as_str())
+        .unwrap_or(if decision == Some("deny") {
+            "No"
+        } else {
+            "Yes"
+        })
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn a_note_counts_its_done_tasks_and_says_what_was_decided() {
+        let view = json!({
+            "boards": [
+                { "id": "b-1", "goal": "Launch", "created_ms": 1 },
+                { "id": "b-2", "goal": "Tasks", "created_ms": 2 },
+            ],
+            "items": [
+                { "id": "w-1", "board": "b-1", "title": "Publish", "state": "done", "tasks": ["t-1"] },
+                { "id": "w-2", "board": "b-1", "title": "Tell", "state": "todo" },
+            ],
+            "tasks": { "t-1": { "owner": "writer", "question": { "answer": "deny" } } },
+        });
+        let notes = notes_of(&[ClientBoard {
+            project: "p-1".into(),
+            project_name: "Website".into(),
+            place: String::new(),
+            view,
+        }]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(
+            (&notes[0]["done"], &notes[0]["total"]),
+            (&json!(1), &json!(2))
+        );
+        assert_eq!(
+            notes[0]["decisions"],
+            json!([{ "taskId": "w-1", "title": "Publish", "answer": "No", "teammate": "writer" }])
+        );
+    }
 }
 
 /// At most this many items of finished work go to the phone.

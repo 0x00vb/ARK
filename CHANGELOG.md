@@ -18,6 +18,7 @@
 - A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
 - `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
 - A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
+- A paired phone can list notes and read one, with its tasks and what you decided (`GET /client/v1/notes`, protocol 1.18). A note named like a file that holds keys is not sent.
 
 ### Changed
 

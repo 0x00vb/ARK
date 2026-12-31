@@ -1528,6 +1528,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(client_authed.then(|| "tasks.list".to_string()))
+                .chain(client_authed.then(|| "notes.read".to_string()))
                 .chain(client_authed.then(|| "tasks.change".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
@@ -1865,43 +1866,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             )
             .await
         }
-        ("GET", "/client/v1/done") => {
-            if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
-            }
-            let body = crate::client::done(&host).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
-        }
-        ("GET", "/client/v1/tasks") => {
-            if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
-            }
-            let body = crate::client::tasks(&host).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
+        ("GET", path) if is_client_read(path) => {
+            client_read(&mut sock, &host, client_authed, path).await
         }
         ("GET", "/client/v1/chats") => {
             if !client_authed {
@@ -3437,6 +3403,64 @@ fn client_mutation_epoch(credential: &str) -> String {
 
 fn client_device_id(credential: &str) -> String {
     format!("{:x}", Sha256::digest(credential.as_bytes()))
+}
+
+/// Whether `path` is one of the lists and pages [`client_read`] answers.
+fn is_client_read(path: &str) -> bool {
+    matches!(
+        path,
+        "/client/v1/done" | "/client/v1/tasks" | "/client/v1/notes"
+    ) || path.starts_with("/client/v1/notes/")
+}
+
+/// What a paired device reads of Desktop's lists: what was done, the tasks and the notes.
+async fn client_read<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    authed: bool,
+    path: &str,
+) -> anyhow::Result<()> {
+    if !authed {
+        return client_error(
+            sock,
+            "signed_out",
+            "This device is no longer connected. Pair it again.",
+            "401 Unauthorized",
+        )
+        .await;
+    }
+    let body = match path {
+        "/client/v1/done" => crate::client::done(host).await?,
+        "/client/v1/tasks" => crate::client::tasks(host).await?,
+        _ => {
+            let mut notes = crate::client::notes(host).await?;
+            match path.strip_prefix("/client/v1/notes/") {
+                None => {
+                    let rows: Vec<_> = notes.into_iter().map(crate::client::note_row).collect();
+                    serde_json::json!({ "items": rows })
+                }
+                Some(id) => {
+                    let Some(at) = notes.iter().position(|note| note["id"] == id) else {
+                        return client_error(
+                            sock,
+                            "note_missing",
+                            "That note is gone, or its computer is not answering.",
+                            "404 Not Found",
+                        )
+                        .await;
+                    };
+                    notes.swap_remove(at)
+                }
+            }
+        }
+    };
+    respond(
+        sock,
+        "200 OK",
+        "application/json",
+        body.to_string().as_bytes(),
+    )
+    .await
 }
 
 fn client_result_path(path: &str) -> Option<(&str, &str)> {

@@ -540,6 +540,48 @@ wire!(
     }
 );
 wire!(
+    pub struct NoteRow {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        /// Empty for none.
+        folder: String,
+        done: u64,
+        total: u64,
+        created_ms: u64,
+    }
+);
+wire!(
+    pub struct NoteList {
+        items: Vec<NoteRow>,
+    }
+);
+wire!(
+    pub struct NoteDecision {
+        task_id: String,
+        title: String,
+        answer: String,
+        teammate: Option<String>,
+    }
+);
+wire!(
+    pub struct NoteDetail {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        folder: String,
+        done: u64,
+        total: u64,
+        created_ms: u64,
+        /// Markdown.
+        body: String,
+        tasks: Vec<TaskRow>,
+        decisions: Vec<NoteDecision>,
+    }
+);
+wire!(
     pub struct WorkingItem {
         id: String,
         title: String,
@@ -884,6 +926,8 @@ pub struct ProtocolSchema {
     agent_conversations: AgentConversations,
     done: DoneList,
     tasks: TaskList,
+    notes: NoteList,
+    note: NoteDetail,
     home: HomeSnapshot,
     chats: ChatsSnapshot,
     conversation: ConversationSnapshot,
@@ -981,6 +1025,18 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/tasks.json")).unwrap();
         let decoded: TaskList = serde_json::from_value(tasks.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), tasks);
+    }
+
+    #[test]
+    fn note_fixtures_decode_and_round_trip() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/notes.json")).unwrap();
+        let decoded: NoteList = serde_json::from_value(list.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), list);
+        let note: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/note.json")).unwrap();
+        let decoded: NoteDetail = serde_json::from_value(note.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), note);
     }
 
     #[test]

@@ -984,6 +984,106 @@ public struct NewChatRequest: Codable, Equatable, Sendable {
     }
 }
 
+public struct NoteDecision: Codable, Equatable, Sendable {
+    public let answer: String
+    public let taskId: String
+    public let teammate: String?
+    public let title: String
+
+    public init(
+        answer: String,
+        taskId: String,
+        teammate: String? = nil,
+        title: String
+    ) {
+        self.answer = answer
+        self.taskId = taskId
+        self.teammate = teammate
+        self.title = title
+    }
+}
+
+public struct NoteDetail: Codable, Equatable, Sendable {
+    public let body: String
+    public let createdMs: Int
+    public let decisions: [NoteDecision]
+    public let done: Int
+    public let folder: String
+    public let id: String
+    public let project: String
+    public let projectId: String
+    public let tasks: [TaskRow]
+    public let title: String
+    public let total: Int
+
+    public init(
+        body: String,
+        createdMs: Int,
+        decisions: [NoteDecision],
+        done: Int,
+        folder: String,
+        id: String,
+        project: String,
+        projectId: String,
+        tasks: [TaskRow],
+        title: String,
+        total: Int
+    ) {
+        self.body = body
+        self.createdMs = createdMs
+        self.decisions = decisions
+        self.done = done
+        self.folder = folder
+        self.id = id
+        self.project = project
+        self.projectId = projectId
+        self.tasks = tasks
+        self.title = title
+        self.total = total
+    }
+}
+
+public struct NoteList: Codable, Equatable, Sendable {
+    public let items: [NoteRow]
+
+    public init(
+        items: [NoteRow]
+    ) {
+        self.items = items
+    }
+}
+
+public struct NoteRow: Codable, Equatable, Sendable {
+    public let createdMs: Int
+    public let done: Int
+    public let folder: String
+    public let id: String
+    public let project: String
+    public let projectId: String
+    public let title: String
+    public let total: Int
+
+    public init(
+        createdMs: Int,
+        done: Int,
+        folder: String,
+        id: String,
+        project: String,
+        projectId: String,
+        title: String,
+        total: Int
+    ) {
+        self.createdMs = createdMs
+        self.done = done
+        self.folder = folder
+        self.id = id
+        self.project = project
+        self.projectId = projectId
+        self.title = title
+        self.total = total
+    }
+}
+
 public struct PairRequest: Codable, Equatable, Sendable {
     public let code: String
     public let deviceName: String

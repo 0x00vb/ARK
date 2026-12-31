@@ -32,6 +32,14 @@ type Outcome = Result<(&'static str, &'static str), ClientMutationError>;
 
 const SAME: (&str, &str) = ("no_longer_applicable", "It was already like that");
 
+/// One project's board on one computer (`place` empty: this one), as `folder_board` lists it.
+pub(crate) struct ClientBoard {
+    pub project: String,
+    pub project_name: String,
+    pub place: String,
+    pub view: Value,
+}
+
 /// One task as its board lists it, and where that board is (`place` empty: this computer).
 pub(crate) struct ClientTask {
     pub project: String,
@@ -156,7 +164,8 @@ impl Host {
     /// Every task the Tasks page lists, each once: each project's board here, and the one on each
     /// linked computer its agents are placed on. All are asked at once, and one that does not
     /// answer in the page's time is left out.
-    pub(crate) async fn client_tasks(self: &Arc<Self>) -> anyhow::Result<Vec<ClientTask>> {
+    /// Each project's board as the page lists it, one per computer that keeps part of it.
+    pub(crate) async fn client_boards(self: &Arc<Self>) -> anyhow::Result<Vec<ClientBoard>> {
         let placed: BTreeSet<(String, String)> = self
             .placed_all()
             .into_iter()
@@ -170,24 +179,37 @@ impl Host {
                 .chain(linked.map(|(_, place)| place.as_str()))
                 .map(move |place| async move {
                     let call = json!({ "project": project, "op": "list", "place": place });
-                    let board = self.call("folder_board", call).await.ok()?;
-                    let items = board["items"].as_array()?.clone();
-                    Some(items.into_iter().map(move |item| ClientTask {
+                    Some(ClientBoard {
+                        view: self.call("folder_board", call).await.ok()?,
                         project: project.clone(),
                         project_name: name.clone(),
                         place: place.to_string(),
-                        item,
-                    }))
+                    })
                 })
         });
-        let mut seen = HashSet::new();
         Ok(futures::future::join_all(boards)
             .await
             .into_iter()
             .flatten()
-            .flatten()
-            .filter(|task| seen.insert(task.item["id"].to_string()))
             .collect())
+    }
+
+    pub(crate) async fn client_tasks(self: &Arc<Self>) -> anyhow::Result<Vec<ClientTask>> {
+        let mut seen = HashSet::new();
+        let mut tasks = Vec::new();
+        for board in self.client_boards().await? {
+            for item in board.view["items"].as_array().into_iter().flatten() {
+                if seen.insert(item["id"].to_string()) {
+                    tasks.push(ClientTask {
+                        project: board.project.clone(),
+                        project_name: board.project_name.clone(),
+                        place: board.place.clone(),
+                        item: item.clone(),
+                    });
+                }
+            }
+        }
+        Ok(tasks)
     }
 
     /// Who may take a task of `project`: an agent of that project, on the computer that keeps

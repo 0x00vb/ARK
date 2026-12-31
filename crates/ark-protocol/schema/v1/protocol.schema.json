@@ -1424,6 +1424,155 @@
       ],
       "type": "object"
     },
+    "NoteDecision": {
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "teammate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "title",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "NoteDetail": {
+      "properties": {
+        "body": {
+          "description": "Markdown.",
+          "type": "string"
+        },
+        "createdMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/NoteDecision"
+          },
+          "type": "array"
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskRow"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "folder",
+        "done",
+        "total",
+        "createdMs",
+        "body",
+        "tasks",
+        "decisions"
+      ],
+      "type": "object"
+    },
+    "NoteList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NoteRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "NoteRow": {
+      "properties": {
+        "createdMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "description": "Empty for none.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "folder",
+        "done",
+        "total",
+        "createdMs"
+      ],
+      "type": "object"
+    },
     "PairRequest": {
       "properties": {
         "code": {
@@ -2267,6 +2416,12 @@
     "new_chat": {
       "$ref": "#/$defs/NewChatRequest"
     },
+    "note": {
+      "$ref": "#/$defs/NoteDetail"
+    },
+    "notes": {
+      "$ref": "#/$defs/NoteList"
+    },
     "pair_request": {
       "$ref": "#/$defs/PairRequest"
     },
@@ -2368,6 +2523,8 @@
     "agent_conversations",
     "done",
     "tasks",
+    "notes",
+    "note",
     "home",
     "chats",
     "conversation",

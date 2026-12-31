@@ -130,8 +130,8 @@ export class DictationController {
       });
       rec.statusTimer = setInterval(() => void this.providerLine(rec), 700);
       rec.flushTimer = setInterval(() => {
-        // A chat no longer on screen does not keep the microphone open.
-        if (this.button.parentElement?.closest?.("[hidden]")) this.leave();
+        // A button no longer drawn (by `hidden` or by CSS) does not keep the microphone open.
+        if (!this.button.getClientRects().length) this.leave();
         else void this.flush(rec);
       }, FLUSH_MS);
       this.options.beginLive?.();
@@ -252,7 +252,7 @@ export class DictationController {
       rec.upload = null; // Finishing removed it.
       if (!result.text?.trim()) throw new Error("No speech was detected");
       this.drop(rec);
-      if (rec !== this.recording) return rec.deliver(result.text.trim());
+      if (rec !== this.recording) return rec.deliver(result.text.trim(), [], true);
       this.recording = null;
       this.options.insert(result.text);
       this.paint("ready");

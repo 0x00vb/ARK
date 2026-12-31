@@ -208,10 +208,11 @@ export class Composer {
 
   /// Put `text` under the message being written, on a line of its own, and leave the cursor
   /// at the end of the person's words: what they ask stays first (and names the chat).
-  addLine(text, { focus = true } = {}) {
+  addLine(text, { focus = true, words = false } = {}) {
     const selection = [this.input.selectionStart, this.input.selectionEnd, this.input.selectionDirection];
     const v = this.input.value.replace(/\s+$/, "");
-    this.input.value = v ? `${v}\n${text}` : text;
+    // Dictated words start an empty box; any other line stays under the cursor.
+    this.input.value = v || !words ? `${v}\n${text}` : text;
     this.changed();
     if (focus) {
       this.focus();

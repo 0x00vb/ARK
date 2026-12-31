@@ -68,7 +68,7 @@ crates/ark-ui/src/host.rs|own_call|1167
 crates/ark-ui/src/host.rs|chat_call|354
 crates/ark-ui/src/host/copying.rs|copy_call|275
 crates/ark-ui/src/host/copying.rs|place_bring|267
-crates/ark-ui/src/host/held.rs|held_route|549
+crates/ark-ui/src/host/held.rs|held_route|530
 crates/ark-ui/src/native_push.rs|http_registration_surface|250
 crates/ark-ui/src/serve.rs|route|2077
 '

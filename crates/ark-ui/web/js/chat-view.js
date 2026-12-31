@@ -146,7 +146,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   api.openModels = () => elements.model?.click();
   docks.add(elements.dock);
   writers.set(el, (text) => {
-    const now = input.value.trimEnd();
+    const now = composer.written().trimEnd();
     composer.set(now ? `${now}\n\n${text}` : text);
     composer.focus();
   });
@@ -509,6 +509,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     refreshExchanges,
     focus: () => composer.focus(),
     set: (text) => composer.set(text),
+    /// The box without the words still being heard: what may be saved or put back with more.
+    written: () => composer.written(),
     /// Call before saving or replacing this chat's draft: a recording stops and keeps its draft.
     leaveDraft: () => composer.leaveDraft(),
     /// What the composer says while empty, whether it takes a message now, and whether the

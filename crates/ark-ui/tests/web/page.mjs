@@ -3140,8 +3140,9 @@ scenarios.dictation = async (page) => {
     await page.evaluate(() => window.ark.newSession());
     await page.waitForFunction((id) => window.ark.summary()?.session?.id !== id, before);
   };
-  for (const stopFirst of [false, true]) {
-    await input.fill("Antes");
+  // Once in a box with words, once in an empty one.
+  for (const [stopFirst, written] of [[false, "Antes"], [true, ""]]) {
+    await input.fill(written);
     const first = await session();
     dictationFixture.previewText = "hola";
     dictationFixture.finishWait = new Promise((resolve) => { dictationFixture.releaseFinish = resolve; });
@@ -3155,14 +3156,14 @@ scenarios.dictation = async (page) => {
     assert.equal(await mic.getAttribute("data-state"), "ready", "the next chat does not wait");
     assert.equal(await input.evaluate((el) => el.readOnly), false, "and takes typing");
     assert.equal(await input.inputValue(), "");
-    assert.equal(await draftOf(first), "Antes", "no preview is saved");
+    assert.equal(await draftOf(first), written, "no preview is saved");
     await input.fill("Otro");
     const second = await session();
     dictationFixture.releaseFinish();
     dictationFixture.finishWait = null;
     await fixtureWait(() => dictationFixture.active.size === 0);
     await page.waitForFunction((id) => Object.keys(localStorage).some((k) => k.endsWith(`:${id}`) && localStorage.getItem(k).includes("Texto")), first);
-    assert.equal(await draftOf(first), "Antes\nTexto dictado.", "the words are in the chat they were said in");
+    assert.equal(await draftOf(first), written ? `${written}\nTexto dictado.` : "Texto dictado.", "the words are in the chat they were said in");
     assert.equal(await input.inputValue(), "Otro", "the other chat is untouched");
     assert.equal(await draftOf(second), "Otro");
     await input.fill("");
@@ -3215,11 +3216,36 @@ scenarios.dictation = async (page) => {
   await mic.click();
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
   await sample();
-  await page.evaluate(() => { window.__trackStopped = false; document.querySelector("#dictate").parentElement.hidden = true; });
+  await page.evaluate(() => { window.__trackStopped = false; document.querySelector("#dictate").parentElement.style.display = "none"; });
   await page.waitForFunction(() => window.__trackStopped, null, { timeout: 3000 });
-  await page.evaluate(() => { document.querySelector("#dictate").parentElement.hidden = false; });
+  await page.evaluate(() => { document.querySelector("#dictate").parentElement.style.display = ""; });
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "ready");
   await input.fill("");
+
+  // Text a chat view puts in its box while listening goes under what was written, not under the preview.
+  dictationFixture.previewText = "hola";
+  await page.evaluate(async () => {
+    const { writerAt } = await import(new URL("chat-view.js", [...document.scripts].find((s) => s.src.endsWith("app.js")).src).href);
+    const el = document.createElement("div");
+    el.id = "other-chat";
+    el.style.cssText = "position:fixed;inset:0;z-index:999;background:white";
+    document.body.append(el);
+    window.__view = window.ark.chatView(el, { submit() {} });
+    window.__writer = writerAt(el);
+  });
+  const other = page.locator("#other-chat");
+  await page.waitForFunction(() => document.querySelector("#other-chat .dictate")?.disabled === false);
+  await other.locator(".dictate").click();
+  await page.waitForFunction(() => document.querySelector("#other-chat .dictate").dataset.state === "recording");
+  for (let i = 0; i < 3; i++) await sample();
+  await page.waitForFunction(() => document.querySelector("#other-chat textarea").value.includes("hola"));
+  assert.equal(await page.evaluate(() => window.__view.written()), "", "the preview is not written yet");
+  await page.evaluate(() => window.__writer("quote"));
+  await other.locator(".dictate").click();
+  await page.waitForFunction(() => document.querySelector("#other-chat textarea").value.includes("Texto"));
+  assert.equal(await other.locator("textarea").inputValue(), "quote Texto dictado.");
+  await page.evaluate(() => { window.__view.dispose(); document.querySelector("#other-chat").remove(); });
+  dictationFixture.previewText = "";
 
   // Begin still on its way when the person leaves: nothing was heard, so nothing is kept.
   dictationFixture.beginWait = new Promise((resolve) => { dictationFixture.releaseBegin = resolve; });

@@ -627,6 +627,7 @@ test("a chat whose computer is away asks it nothing, and reads once when it is b
   far.state = "ok";
   emit({ kind: "summary", summary: summary() });
   await page.locator('#composer[data-away="false"]').waitFor({ state: "attached" });
-  assert.deepEqual(await since(before), [0, 1, 1]);
+  // Dictation is read by the ARK serving the page: another computer coming back does not change it.
+  assert.deepEqual(await since(before), [0, 1, 0]);
 }));
 }

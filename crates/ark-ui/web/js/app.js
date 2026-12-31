@@ -581,7 +581,7 @@ function savedDraft(session, runtime = state.runtime) {
 
 function captureDraft(location) {
   const runtime = state.runtime;
-  return (text, images = []) => {
+  return (text, images = [], words = false) => {
     const key = locationKey(location);
     const target = locationKey(state.summary?.location) === key ? composer : null;
     if (images.length && target) target.addImages(images);
@@ -592,11 +592,11 @@ function captureDraft(location) {
     }
     if (!text) return;
     if (target) {
-      target.addLine(text, { focus: false });
+      target.addLine(text, { focus: false, words });
       saveDraft(location.session, target.written(), runtime);
     } else {
       const draft = savedDraft(location.session, runtime).replace(/\s+$/, "");
-      saveDraft(location.session, draft ? `${draft}\n${text}` : text, runtime);
+      saveDraft(location.session, draft || !words ? `${draft}\n${text}` : text, runtime);
     }
   };
 }

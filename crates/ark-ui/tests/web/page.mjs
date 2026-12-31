@@ -3192,6 +3192,7 @@ scenarios.dictation = async (page) => {
     box.addEventListener("input", () => window.__saved.push(box.value));
     box.dispatchEvent(new Event("input"));
   });
+  assert.equal(await draftOf(await session()), "Antes", "a save while listening keeps no half-heard words");
   await newChat();
   assert.ok((await page.evaluate(() => window.__saved)).includes("Antes"), "the box is saved again, without the half-heard words");
   await fixtureWait(() => dictationFixture.active.size === 0);
@@ -3221,6 +3222,14 @@ scenarios.dictation = async (page) => {
   await page.evaluate(() => { document.querySelector("#dictate").parentElement.style.display = ""; });
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "ready");
   await input.fill("");
+
+  // Words left behind for the first screen start its empty box.
+  assert.equal(await page.evaluate(async () => {
+    const { firstScreen } = await import(new URL("first.js", [...document.scripts].find((s) => s.src.endsWith("app.js")).src).href);
+    const screen = firstScreen(window.ark, { location: () => window.ark.summary().location, start: async () => false });
+    screen.captureOrigin().appendDraft("Texto dictado.", [], true);
+    return screen.el.querySelector("textarea").value;
+  }), "Texto dictado.");
 
   // Text a chat view puts in its box while listening goes under what was written, not under the preview.
   dictationFixture.previewText = "hola";

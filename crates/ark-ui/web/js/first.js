@@ -47,9 +47,9 @@ export function firstScreen(api, { location, start }) {
       progressTarget: view.uploads,
       started() { uploading++; paint(); },
       finished() { uploading--; paint(); },
-      appendDraft(line, images = []) {
+      appendDraft(line, images = [], words = false) {
         view.addImages(images);
-        if (line) view.addLine(line, { focus: false });
+        if (line) view.addLine(line, { focus: false, words });
       },
     };
   }

@@ -570,7 +570,7 @@ function draftKey(session, runtime = state.runtime) {
   return `ark-draft:${runtime || "runtime"}:${session}`;
 }
 
-function saveDraft(session = state.sessionId, value = composer?.input?.value, runtime = state.runtime) {
+function saveDraft(session = state.sessionId, value = composer?.written(), runtime = state.runtime) {
   if (!session || value == null) return;
   try { localStorage.setItem(draftKey(session, runtime), value); } catch (error) { console.error(error); }
 }

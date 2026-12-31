@@ -56,8 +56,9 @@ mod loop_watch;
 pub use acquire::{AcquisitionProvider, AcquisitionResult, Sources};
 pub use agent::{Agent, AgentEvent, AgentOutcome};
 pub use approval::{
-    lasting_grants, remove_lasting_grant, ApprovalClassifier, ApprovalDecision, ApprovalGate,
-    ApprovalRequest, Approver, FixedApprover, LastingGrant, LASTING_GRANT,
+    hearing_here, lasting_grants, needs_here, remove_lasting_grant, ApprovalClassifier,
+    ApprovalDecision, ApprovalGate, ApprovalRequest, Approver, FixedApprover, LastingGrant,
+    LASTING_GRANT,
 };
 pub use ark_store::scrub_text;
 pub use cancel::CancelToken;

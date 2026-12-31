@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use ark_sdk::prelude::ark_computer::{self, ComputerService};
 use ark_sdk::prelude::ark_connect::{Account, CapabilityStatus, Catalog, Connections, State};
+use ark_sdk::prelude::ark_runtime::needs_here;
 use ark_sdk::prelude::{ApprovalDecision, ApprovalRequest, Approver, Ark, Engine};
 use serde::Serialize;
 
@@ -279,12 +280,17 @@ impl Approver for Connector {
             .and_then(|p| self.conns.catalog().provider(p))
             .map(|p| p.label.clone())
             .unwrap_or_default();
+        let computer = ark_os::process::computer_name();
         let mut ask = request.clone();
         ask.summary = format!(
-            "Connect {provider} so ARK can {}. You sign in on {provider}'s own page.",
+            "Connect {provider} so ARK can {}. You sign in on {provider}'s own page, on {computer}.",
             cap.says
         );
         ask.preview = format!("Connect {}", cap.label);
+        needs_here(Some(&format!(
+            "To connect {}, press Connect in ARK on {computer} and sign in there.",
+            cap.label
+        )));
         if !self.inner.decide(&ask).await.allows() {
             return ApprovalDecision::Deny;
         }

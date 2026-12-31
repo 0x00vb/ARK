@@ -25,8 +25,9 @@ use ark_runtime::process;
 use ark_runtime::rules::{select, RULES_BUDGET};
 use ark_runtime::skills;
 use ark_runtime::{
-    AgentProfile, ApprovalDecision, ApprovalGate, ApprovalRequest, Approver, CancelToken, Engine,
-    Harness, HarnessEvent, NewChat, Post, RuleBook, RulesTool, Session, Steering,
+    hearing_here, AgentProfile, ApprovalDecision, ApprovalGate, ApprovalRequest, Approver,
+    CancelToken, Engine, Harness, HarnessEvent, NewChat, Post, RuleBook, RulesTool, Session,
+    Steering,
 };
 use ark_sdk::Ark;
 use ark_tools::{action_matches, Registry};
@@ -42,7 +43,7 @@ use crate::group;
 use crate::models::{AgentModels, ModelResolver, Models, ModelsBuilder};
 use crate::record::{
     now_ms, transition, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Outcome,
-    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage,
+    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage, Yes,
     BUDGET_EXCEEDED, DAILY_LIMIT, TOOL_CALLS_KEPT, WAITED_FOR_STOPPED,
 };
 use crate::schedule::{
@@ -980,6 +981,12 @@ impl Orchestrator {
             }
             if !q.open() {
                 return Err(OrchError::AlreadyAnswered);
+            }
+            // A window answers its card instead, and its yes starts the work (`answer_card`).
+            if let Yes::Here(line) = &q.yes {
+                if decision.allows() {
+                    return Err(OrchError::NotAllowed(line.clone()));
+                }
             }
             // Settled under the state lock: only this answer goes on (see `Inner::settle`).
             q.answer = Some(decision);
@@ -4541,6 +4548,7 @@ impl Inner {
                 request: request.clone(),
                 asked_ms: now_ms(),
                 answer: None,
+                yes: Yes::default(),
             });
             t.usage.asked += 1;
         });
@@ -4554,11 +4562,22 @@ impl Inner {
         (id, rx)
     }
 
-    /// Closes the question `task` waits on to answers. False when an answer is on its way.
+    /// The approver of `question` says whether a yes to it needs this computer now.
+    fn needs_here(&self, task: &str, question: &str, line: Option<&str>) {
+        self.update_task(task, |t| {
+            if let Some(q) = t.question.as_mut().filter(|q| q.id == question) {
+                q.needs_here(line);
+            }
+        });
+    }
+
+    /// Closes the question `task` waits on to answers. False when an answer is on its way, or
+    /// when a yes has work to do here: Auto does not skip an install or a sign-in.
     pub(crate) fn close_question(&self, task: &str) -> bool {
         let mut st = self.state.lock().unwrap();
         st.tasks.get_mut(task).is_some_and(|t| {
-            let open = t.record.question.as_ref().is_some_and(Question::open);
+            let q = t.record.question.as_ref();
+            let open = q.is_some_and(|q| q.open() && q.yes == Yes::Anywhere);
             let waits = open && t.answer.take().is_some();
             if waits {
                 t.record.question = None;
@@ -7994,9 +8013,14 @@ impl Approver for OnBehalf {
             return ApprovalDecision::Unanswered;
         }
         let (question, mut answer) = self.orch.ask(&self.task, &self.agent, &r).await;
+        let (orch, task, id) = (self.orch.clone(), self.task.clone(), question.clone());
+        let asked = self
+            .gate
+            .check_settled(&r, |d| self.orch.settle(&self.task, &question, d));
+        let asked = hearing_here(move |line| orch.needs_here(&task, &id, line), asked);
         let decision = tokio::select! {
             biased;
-            d = self.gate.check_settled(&r, |d| self.orch.settle(&self.task, &question, d)) => d,
+            d = asked => d,
             Ok(d) = &mut answer => {
                 // Answered through the orchestrator (another client, the terminal).
                 self.gate.remember(&r, d);

@@ -776,7 +776,7 @@ impl ManagedSession {
                     }
                     r.turns += 1;
                     r.context_tokens = if c.usage.measured && c.usage.prompt_tokens > 0 {
-                        c.usage.prompt_tokens + c.usage.completion_tokens
+                        c.usage.context()
                     } else {
                         let sent = match &event {
                             SessionEventKind::Resumed { sent_tokens, .. } => *sent_tokens,

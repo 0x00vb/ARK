@@ -369,9 +369,20 @@ pub struct Usage {
     /// it above the normal input price; providers that cache for free report 0.
     #[serde(default)]
     pub cache_write_tokens: u32,
+    /// How long the thread is after this call, where the fields above add up several requests
+    /// ([`Usage::context`]); 0 when they are one request's.
+    #[serde(default)]
+    pub context_tokens: u32,
 }
 
 impl Usage {
+    /// The size of the context after the call: what decides when a thread is too long.
+    pub fn context(&self) -> u32 {
+        match self.context_tokens {
+            0 => self.total(),
+            n => n,
+        }
+    }
     pub fn total(&self) -> u32 {
         self.prompt_tokens + self.completion_tokens
     }
@@ -382,6 +393,7 @@ impl Usage {
             measured: true,
             cached_tokens: 0,
             cache_write_tokens: 0,
+            context_tokens: 0,
         }
     }
     pub fn with_cached(mut self, cached: u32) -> Self {

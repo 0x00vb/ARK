@@ -15,6 +15,8 @@
 - `ark_runtime::session::Turn` has a new field, `goes_on`.
 - `ark_orchestrate::TaskNode` has a new field, `waits`.
 - `ark_tools::ProducedArtifact` has a new field, `runnable`.
+- `ark_model::Usage` has a new field, `context_tokens`: a Claude Code call that holds two
+  requests adds up their input, and the thread was counted as twice as long and rotated early.
 
 ### Added
 

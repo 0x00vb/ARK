@@ -214,6 +214,7 @@ mod tests {
                 measured: false,
                 cached_tokens: 0,
                 cache_write_tokens: 0,
+                context_tokens: 0,
             },
         );
         assert!(!m.tokens_measured);

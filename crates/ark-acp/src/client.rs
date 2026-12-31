@@ -314,6 +314,7 @@ impl Acp {
                     measured: true,
                     cached_tokens: read,
                     cache_write_tokens: write,
+                    context_tokens: 0,
                 },
                 elapsed_ms: started.elapsed().as_millis() as u64,
                 first_token_ms: None,

@@ -703,6 +703,8 @@ impl CliModel {
         let mut reply = ClaudeReply::default();
         // When the account is out of capacity, the rate-limit event says when it resets.
         let mut reset: Option<u64> = None;
+        // The last request's input and answer. The result's usage adds up every request.
+        let mut last = (0, 0);
         let result = loop {
             let wait = deadline.saturating_duration_since(Instant::now());
             let line = match proc.next_line(wait).await {
@@ -718,7 +720,22 @@ impl CliModel {
                 continue;
             };
             match ev["type"].as_str() {
-                Some("stream_event") => reply.feed(&ev["event"], on_text),
+                Some("stream_event") => {
+                    let event = &ev["event"];
+                    let n = |u: &Value, k: &str| u[k].as_u64().unwrap_or(0) as u32;
+                    match event["type"].as_str() {
+                        Some("message_start") => {
+                            let u = &event["message"]["usage"];
+                            let input = n(u, "input_tokens")
+                                + n(u, "cache_read_input_tokens")
+                                + n(u, "cache_creation_input_tokens");
+                            last = (input, 0);
+                        }
+                        Some("message_delta") => last.1 = n(&event["usage"], "output_tokens"),
+                        _ => {}
+                    }
+                    reply.feed(event, on_text);
+                }
                 Some("rate_limit_event") => {
                     let info = &ev["rate_limit_info"];
                     if let Some(u) = crate::usage::from_claude(info) {
@@ -736,8 +753,11 @@ impl CliModel {
                 _ => {}
             }
         };
-        let p = parse_claude_result(&result)
+        let mut p = parse_claude_result(&result)
             .map_err(|d| self.classify_with(self.signed_out_hint(d), reset))?;
+        if last.0 > 0 {
+            p.usage.context_tokens = last.0 + last.1;
+        }
         let c = self.completion(&p.reply, p.usage, &ReplyShape::open())?;
         // Only a refused native call means the model gave up. Claude Code also adds turns when
         // it makes the model resend a plain-text answer through StructuredOutput.
@@ -1368,6 +1388,8 @@ impl Exec {
             measured: a.measured && b.measured,
             cached_tokens: a.cached_tokens + b.cached_tokens,
             cache_write_tokens: a.cache_write_tokens + b.cache_write_tokens,
+            // The thread is as long as the later run left it.
+            context_tokens: b.context_tokens,
         };
         c
     }
@@ -3125,6 +3147,34 @@ echo '{"type":"turn.completed","usage":{"input_tokens":50,"cached_input_tokens":
         let log = std::fs::read_to_string(log).unwrap();
         assert!(log.starts_with("--search\nexec\n"), "{log}");
         assert!(log.contains("--ephemeral"), "{log}");
+    }
+
+    /// Claude Code may send several requests for one call (a plain-text answer it asks to have
+    /// resent through StructuredOutput). Its result adds their usage up, which is what was
+    /// billed, but the thread is only as long as the last request and its answer.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_call_holding_two_requests_does_not_double_the_context() {
+        let request = |input: u32, output: u32| {
+            [
+                json!({"type":"stream_event","event":{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":input - 10,"output_tokens":1}}}}),
+                json!({"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":output}}}),
+            ]
+            .map(|l| format!("{l}\n"))
+            .concat()
+        };
+        let result = json!({"is_error":false,"num_turns":3,"session_id":"S1","usage":{"input_tokens":20,"cache_read_input_tokens":150_980,"output_tokens":900}});
+        let out = request(75_000, 500) + &request(76_000, 400) + &stream_reply(reply("ok"), result);
+        let (bin, _) = claude_stream("claude-two-requests", &[out]);
+        let m = Arc::new(CliModel::new(Cli::Claude, "sonnet").with_program(bin));
+        let rt = crate::session::SubscriptionRuntime::builder().build();
+        let s = rt.session_with("agent", m).await;
+        let c = s
+            .complete("sys", &[Message::user("hi")], &tools())
+            .await
+            .unwrap();
+        assert_eq!(c.usage.prompt_tokens, 151_000, "what was billed");
+        assert_eq!(s.snapshot().context_tokens, 76_400, "the thread's length");
     }
 
     #[cfg(unix)]

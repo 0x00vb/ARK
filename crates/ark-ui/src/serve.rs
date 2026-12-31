@@ -2504,14 +2504,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             }
-            let body = crate::client::conversation(&host, id).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
+            respond_client_chat(&mut sock, &host, id).await
         }
         ("POST", "/client/v1/mutations") => {
             if !client_authed {
@@ -3402,6 +3395,39 @@ fn client_pair_response(paired: &crate::access::Session) -> anyhow::Result<Vec<u
         mutation_epoch: client_mutation_epoch(&paired.token),
         next_mutation_counter: ark_protocol::DecimalString::new("1").expect("one"),
     })?)
+}
+
+/// Answers with the chat `id` of this computer, or says why it cannot.
+async fn respond_client_chat<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    id: &str,
+) -> anyhow::Result<()> {
+    match crate::client::conversation(host, id).await {
+        Ok(body) => {
+            let body = body.to_string();
+            respond(sock, "200 OK", "application/json", body.as_bytes()).await
+        }
+        Err(error) if crate::client::is_missing(&error) => {
+            client_error(
+                sock,
+                "chat_missing",
+                "That chat is no longer available.",
+                "404 Not Found",
+            )
+            .await
+        }
+        Err(error) => {
+            tracing::error!("could not read client chat: {error:#}");
+            client_error(
+                sock,
+                "chat_unavailable",
+                "That chat could not be opened. Try again.",
+                "500 Internal Server Error",
+            )
+            .await
+        }
+    }
 }
 
 async fn client_error<S: AsyncWrite + Unpin>(

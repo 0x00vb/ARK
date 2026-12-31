@@ -328,6 +328,23 @@ async fn agent_conversation(
     )
 }
 
+/// No chat or agent here has the id that was asked for.
+#[derive(Debug)]
+pub(crate) struct ChatMissing;
+
+impl std::fmt::Display for ChatMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("that chat no longer exists")
+    }
+}
+
+impl std::error::Error for ChatMissing {}
+
+/// Whether `error` says the id names nothing, rather than that reading it failed.
+pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
+    error.is::<ChatMissing>() || error.is::<crate::host::agent_conversations::AgentUnavailable>()
+}
+
 pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<Value> {
     if let Some(entry) = host.client_agent(id)? {
         let thread = thread_of_chat(&entry, id).map(str::to_string);
@@ -343,7 +360,7 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         .flatten()
         .find(|row| row["id"] == id)
         .map(chat_item)
-        .ok_or_else(|| anyhow::anyhow!("that chat no longer exists"))?;
+        .ok_or(ChatMissing)?;
     let read = host
         .call("chat_read", json!({ "session": id, "limit": 50 }))
         .await?;

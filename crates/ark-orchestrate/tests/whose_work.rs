@@ -383,53 +383,38 @@ fn starts(agent: &str, objective: &str) -> Completion {
     }
 }
 
-/// `first` and then `second` ask in one chat, and each has a helper at work when both turns have
+/// The owner and a teammate ask in one chat, and each has a helper at work when both turns have
 /// ended. Each result continues the turn of the person who asked, and only that.
 async fn results_go_back_to_who_asked(teammate_first: bool) {
-    let m = Lent::new();
+    let (m, helpers) = (Lent::new(), Lent::new());
+    m.open();
     let app = App::new(m.clone());
-    let o = app.orch();
+    let models: (Arc<dyn Provider>, Arc<dyn Provider>) = (m.clone(), helpers.clone());
+    let o = &Orchestrator::builder(&app.ark, &app.project)
+        .configure_models(move |b| b.provider("m", models.0).provider("h", models.1))
+        .build()
+        .unwrap();
     let chief = AgentSpec::new("chief").model("m");
     o.spawn(chief.delegates_to(["mine", "theirs"]))
         .await
         .unwrap();
     for helper in ["mine", "theirs"] {
-        o.spawn(AgentSpec::new(helper).model("m")).await.unwrap();
+        o.spawn(AgentSpec::new(helper).model("h")).await.unwrap();
     }
-    let o = &o;
-    let ask = |helper: &'static str| async move {
-        let mut chat = TaskSpec::new(format!("ask {helper}"));
-        chat.person = true;
-        let turn = o.submit("chief", chat).unwrap();
-        o.wait(&turn).await.unwrap();
-    };
-    let helper = |name: &str| {
-        let tasks = o.tasks();
-        tasks.into_iter().find(|t| t.owner == name).map(|t| t.id)
-    };
     let mut people = [("mine", true), ("theirs", false)];
     if teammate_first {
         people.reverse();
     }
-    let mut asked = 0;
     for (name, owners) in people {
         let words = format!("part of {name}");
         m.replies.lock().unwrap().push_back(starts(name, &words));
-        let turn = started_by_owner(owners, serving(!owners, ask(name)));
-        // The turn's two calls answer; its helper's waits.
-        let answers = async {
-            until("the turn asks", || m.calls().len() > asked).await;
-            m.gate.add_permits(1);
-            until("it goes on", || m.calls().len() >= asked + 3).await;
-            m.gate.add_permits(2);
-        };
-        tokio::join!(turn, answers);
-        asked = m.calls().len();
+        let mut chat = TaskSpec::new(format!("ask {name}"));
+        chat.person = true;
+        let turn = serving(!owners, o.run("chief", chat));
+        started_by_owner(owners, turn).await.unwrap();
     }
-    m.open();
-    for name in ["mine", "theirs"] {
-        o.wait(&helper(name).unwrap()).await.unwrap();
-    }
+    until("both helpers work", || helpers.calls().len() == 2).await;
+    helpers.open();
     let continued = || -> Vec<TaskRecord> {
         let tasks = o.tasks().into_iter();
         tasks.filter(|t| t.continues.is_some()).collect()

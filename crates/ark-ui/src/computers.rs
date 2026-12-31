@@ -748,6 +748,7 @@ impl Computers {
             url: None,
             dial: None,
             account: String::new(),
+            next: None,
         };
         if let Some(t) = done.started.linger_terminal {
             self.terminals.lock().unwrap().insert(r.target.clone(), t);

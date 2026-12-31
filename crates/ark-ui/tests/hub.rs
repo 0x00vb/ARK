@@ -3244,6 +3244,7 @@ async fn a_computer_removed_between_its_join_and_its_first_dial_has_no_way_back(
         let refused = dial.send().await.unwrap();
         assert_eq!(refused.status(), 401);
         assert!(refused.text().await.unwrap().contains("removed"));
+        let _ = Tokens::in_store(store).revoke("hub back");
         let token = Tokens::in_store(store).create_hub("hub back").unwrap();
         let body = json!({ "code": invite(&a.hub).await, "name": "back", "token": token, "was": credential });
         let sent = reqwest::Client::new()

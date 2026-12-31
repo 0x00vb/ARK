@@ -159,16 +159,13 @@ fn continuation(
     if open_sibling || starter_ended {
         return None;
     }
-    let Some(turn) = st
+    let turn = st
         .tasks
         .values()
         .map(|t| &t.record)
         .filter(|t| in_chat(t) && (t.own_chat_turn() || t.handed_turn()))
         .filter(|t| owners_work(st, t) == owners)
-        .max_by_key(|t| (t.created_ms, t.id.clone()))
-    else {
-        return None;
-    };
+        .max_by_key(|t| (t.created_ms, t.id.clone()))?;
     let after: Vec<&TaskRecord> = st
         .tasks
         .values()

@@ -1350,12 +1350,13 @@ async fn computer_names(hub: &Hub) -> Vec<String> {
 /// The hub reaches the computer it calls `name` with the token it keeps, within 30 s.
 async fn answers(hub: &Hub, name: &str) -> bool {
     until(30, async || {
-        let (address, token) = hub.host.links().page(name).unwrap();
+        let links = hub.host.links();
+        let (address, token) = links.page(name).unwrap();
         let asked = json!({ "origin": "elsewhere" });
         let call = Client::new(&address, &token)
             .call("hub_agents", asked)
             .await;
-        call.is_ok()
+        call.is_ok() && links.state(name) == Some(ark_interact::links::State::Ok)
     })
     .await
 }

@@ -33,6 +33,8 @@ pub const TEAM_TASKS: usize = 1000;
 /// The longest a [`result`] call waits.
 pub const RESULT_WAIT_SECS: u64 = 50;
 const ROLE_CHARS: usize = 200;
+/// Finished tasks [`status`] still lists; [`result`] reads any one.
+const RECENT_TASKS: usize = 10;
 const TITLE_CHARS: usize = 200;
 const DETAIL_CHARS: usize = 8000;
 const RESULT_CHARS: usize = 20_000;
@@ -1031,7 +1033,7 @@ pub async fn result(o: &Orchestrator, program: &str, id: &str, wait_secs: u64) -
 }
 
 /// The project's team as `program` may see it: agents, who waits for the person, the board,
-/// and its own tasks and schedules. No chat text of the person.
+/// its own unfinished and last finished tasks, and its schedules. No chat text of the person.
 pub fn status(o: &Orchestrator, program: &str) -> Result<Value> {
     let waiting: BTreeSet<String> = o.questions().into_iter().map(|t| t.owner).collect();
     let mut agents = Vec::new();
@@ -1060,15 +1062,17 @@ pub fn status(o: &Orchestrator, program: &str) -> Result<Value> {
             })
         })
         .collect();
-    let mut mine: Vec<TaskRecord> = o
+    let (mut mine, mut finished): (Vec<TaskRecord>, Vec<TaskRecord>) = o
         .tasks()
         .into_iter()
         .filter(|t| t.outside == program)
-        .collect();
+        .partition(|t| !t.state.is_final());
+    finished.sort_by_key(|t| std::cmp::Reverse(t.finished_ms));
+    let older = finished.len().saturating_sub(RECENT_TASKS);
+    mine.extend(finished.into_iter().take(RECENT_TASKS));
     mine.sort_by_key(|t| std::cmp::Reverse(t.created_ms));
     let tasks: Vec<Value> = mine
         .iter()
-        .take(TEAM_TASKS)
         .map(|t| {
             json!({
                 "task": t.id,
@@ -1092,13 +1096,18 @@ pub fn status(o: &Orchestrator, program: &str) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({
+    let mut out = json!({
         "agents": agents,
         "waiting_for_person": waiting,
         "board": board,
         "tasks": tasks,
         "schedules": schedules,
-    }))
+    });
+    if older > 0 {
+        out["older_tasks"] =
+            json!({ "count": older, "read": "get_result reads any one by its id" });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

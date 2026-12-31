@@ -364,7 +364,7 @@ fn tools() -> Value {
         ),
         tool(
             "team_status",
-            "How a project's team stands: agents, which of them wait for the person in ARK, the board, and the tasks and schedules you made.",
+            "How a project's team stands: agents, which of them wait for the person in ARK, the board, your schedules, and your unfinished and last 10 finished tasks (get_result reads any older one by its id).",
             json!({ "project": project }),
             &[],
         ),

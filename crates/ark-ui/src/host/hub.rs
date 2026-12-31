@@ -18,6 +18,7 @@ use crate::resource::{
 use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
 use ark_interact::held::{HeldChat, MirrorProject};
 use ark_interact::links::State;
+use ark_protocol::AgentLink;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
@@ -273,6 +274,7 @@ impl Host {
                 "session": session,
                 "agents": agents,
                 "previews": previews,
+                "links": self.stored_links(project.id.as_str()).unwrap_or_default(),
                 // Agents that work in a folder of their own; the others work in the project's.
                 "folders": folders,
                 "copy_of": copies.get(project.id.as_str()),
@@ -398,6 +400,7 @@ impl Host {
             return Ok(());
         }
         let mut seen = std::collections::HashSet::new();
+        let mut links: Vec<AgentLink> = Vec::new();
         for p in v.as_array().into_iter().flatten().take(LISTED) {
             let (Some(remote), Some(session)) = (p["project"].as_str(), p["session"].as_str())
             else {
@@ -444,6 +447,13 @@ impl Host {
                     },
                 )?;
             }
+            // An older computer says no links.
+            let theirs: Vec<AgentLink> =
+                serde_json::from_value(p["links"].clone()).unwrap_or_default();
+            links.extend(theirs.into_iter().take(LISTED).map(|l| AgentLink {
+                project: project.id.as_str().to_string(),
+                ..l
+            }));
             let mut agents: Vec<AgentRecord> = serde_json::from_value(p["agents"].clone())?;
             agents.truncate(LISTED);
             // A copy of a project here: the agents this runtime placed there are listed as
@@ -498,6 +508,10 @@ impl Host {
         {
             placed_delete(&self.engine.store, &gone.project, &gone.record.name)?;
         }
+        self.place_links
+            .lock()
+            .unwrap()
+            .insert(place.to_string(), links);
         Ok(())
     }
 
@@ -1273,6 +1287,16 @@ impl Host {
                 "session": session,
                 "agents": agents,
                 "previews": previews,
+                "links": self
+                    .place_links
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(from, _)| *from != place && joined.contains(from))
+                    .flat_map(|(_, links)| links)
+                    .filter(|l| l.project == project)
+                    .cloned()
+                    .collect::<Vec<_>>(),
             }));
         }
         Ok(json!(out))

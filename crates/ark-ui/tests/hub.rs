@@ -672,6 +672,12 @@ async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_compu
         json!({ "spec": { "name": "scout", "title": "Scout" } }),
     )
     .await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "lead", "delegates_to": ["scout"] } }),
+    )
+    .await;
     let code = invite(&hub).await;
     join(b.path(), &hub.url, &code, "macbook").await.unwrap();
     let code = invite(&hub).await;
@@ -710,6 +716,16 @@ async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_compu
     );
     for field in ["runtime", "project"] {
         assert_eq!(placed["location"][field], own["location"][field], "{team}");
+    }
+
+    // Its agents' links come with them, under the project this runtime lists them in.
+    for (answer, row) in [(&direct, &own), (&team, &placed)] {
+        assert_eq!(
+            answer["links"],
+            json!([{ "project": row["project"], "from": "lead", "to": "scout",
+                "may": true, "flow": "none" }]),
+            "{answer}"
+        );
     }
 
     let listed = phone_get(a.path(), &hub.url, "/client/v1/computers").await;

@@ -149,6 +149,28 @@ public struct AgentCreateInput: Codable, Equatable, Sendable {
     }
 }
 
+public struct AgentLink: Codable, Equatable, Sendable {
+    public let flow: AgentFlow
+    public let from: String
+    public let may: Bool
+    public let project: String
+    public let to: String
+
+    public init(
+        flow: AgentFlow,
+        from: String,
+        may: Bool,
+        project: String,
+        to: String
+    ) {
+        self.flow = flow
+        self.from = from
+        self.may = may
+        self.project = project
+        self.to = to
+    }
+}
+
 public struct AgentRow: Codable, Equatable, Sendable {
     public let asking: Bool
     public let commands: [AgentCommandRow]?
@@ -243,11 +265,14 @@ public struct AgentScheduleSummary: Codable, Equatable, Sendable {
 
 public struct AgentsList: Codable, Equatable, Sendable {
     public let agents: [AgentRow]
+    public let links: [AgentLink]?
 
     public init(
-        agents: [AgentRow]
+        agents: [AgentRow],
+        links: [AgentLink]? = nil
     ) {
         self.agents = agents
+        self.links = links
     }
 }
 

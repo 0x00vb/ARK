@@ -10,11 +10,17 @@ fn backend(provider: &str, kind: BackendKind, ready: bool, models: &[&str]) -> B
         identity: None,
         kind,
         ready,
-        detail: String::new(),
+        // How each program says a plan is signed in.
+        detail: match provider.split('~').next().unwrap_or_default() {
+            "claude" => "claude.ai".into(),
+            "codex" => "ChatGPT".into(),
+            _ => String::new(),
+        },
         fix: None,
         models: models.iter().map(|m| m.to_string()).collect(),
         model_options: vec![],
         step: None,
+        per_use: vec![],
     }
 }
 
@@ -131,7 +137,11 @@ fn pay_per_use_is_picked_only_where_the_person_allowed_it() {
         backend("router", BackendKind::Endpoint, true, &["gpt-5"]),
         backend("lent", BackendKind::Lent, true, &["claude:sonnet"]),
     ];
-    let mut who = wanted(Some(Work::Build), &[], &[]);
+    // With no model named in preferences: only the allowance speaks.
+    let mut who = Wanted {
+        work: Some(Work::Build),
+        ..Default::default()
+    };
     assert!(pick(&who, &billed, &[]).is_empty());
     who.paid = vec!["anthropic".into()];
     assert_eq!(pick(&who, &billed, &[]), ["anthropic:claude-opus-5"]);
@@ -145,6 +155,65 @@ fn pay_per_use_fable_and_what_is_not_ready_are_never_picked() {
         backend("anthropic", BackendKind::Api, true, &["claude-opus-5"]),
     ];
     assert!(pick(&wanted(Some(Work::Plan), &[], &[]), &none, &[]).is_empty());
+}
+
+#[test]
+fn an_opencode_provider_with_a_key_or_unknown_is_never_taken() {
+    use BackendKind::Subscription;
+    let models = ["opencode-go/glm-5.3", "openai/gpt-5", "default"];
+    let found = [backend("opencode", Subscription, true, &models)];
+    let also = ["opencode:openai/gpt-5", "opencode:someone/new"].map(String::from);
+    assert_eq!(
+        pick(&Wanted::default(), &found, &also),
+        ["opencode:opencode-go/glm-5.3"]
+    );
+}
+
+#[test]
+fn a_sign_in_ark_does_not_know_as_a_plan_is_never_taken() {
+    use BackendKind::Subscription;
+    for (provider, detail) in [
+        ("claude", "signed in"),
+        ("claude", "api_key"),
+        ("codex", "an API key - sk-***"),
+        ("codex", "signed in"),
+    ] {
+        let mut b = backend(provider, Subscription, true, &["sonnet"]);
+        b.detail = detail.into();
+        assert!(
+            pick(&Wanted::default(), &[b], &[]).is_empty(),
+            "{provider} {detail}"
+        );
+    }
+}
+
+#[test]
+fn the_opencode_go_plan_is_taken_however_it_is_reached() {
+    let found = [backend("opencode-go", BackendKind::Api, true, &["glm-5.3"])];
+    assert_eq!(
+        pick(&Wanted::default(), &found, &[]),
+        ["opencode-go:glm-5.3"]
+    );
+}
+
+#[test]
+fn a_per_use_model_the_person_put_in_their_preferences_is_taken() {
+    let rules = Preferences {
+        build: vec!["anthropic:claude-opus-5".into()],
+        ..Default::default()
+    };
+    let who = Wanted {
+        work: Some(Work::Build),
+        ..Default::default()
+    }
+    .under(&rules);
+    let found = [backend(
+        "anthropic",
+        BackendKind::Api,
+        true,
+        &["claude-opus-5", "claude-haiku"],
+    )];
+    assert_eq!(pick(&who, &found, &[]), ["anthropic:claude-opus-5"]);
 }
 
 // The only test here that sets the environment: this file is a process of its own.

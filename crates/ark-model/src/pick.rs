@@ -70,20 +70,6 @@ impl Wanted {
         self
     }
 
-    /// Whether a use of `model` through `backend` is billed by the use.
-    fn billed(backend: &Backend, model: &str) -> bool {
-        match (backend.kind, backend.provider.as_str()) {
-            (BackendKind::Api | BackendKind::Endpoint, _) => true,
-            // The Claude program signed in with an API key bills the key.
-            (_, "claude") => {
-                backend.detail.starts_with("api_key") || backend.detail == "third_party"
-            }
-            // OpenCode serves the Go plan and, beside it, models it bills by the use.
-            (_, "opencode") => !model.starts_with("opencode-go/"),
-            _ => false,
-        }
-    }
-
     fn allows(&self, spec: &str) -> bool {
         let spec = spec.to_ascii_lowercase();
         let provider = spec.split(':').next().unwrap_or_default();
@@ -97,28 +83,31 @@ impl Wanted {
 }
 
 /// The chain to run on, first model first; empty when nothing ready is allowed. `also` ends
-/// it (`ARK_MODEL_FALLBACK`), held to the same limits as the rest. Only a subscription or a
-/// local model is used, and pay-per-use where the person allowed it: never a second account
-/// or a lent sign-in.
+/// it (`ARK_MODEL_FALLBACK`), held to the same limits as the rest. Only a covered model
+/// is used ([`Backend::covered`]), and one billed per use where the person allowed it: never a
+/// second account or a lent sign-in.
 pub fn pick(wanted: &Wanted, backends: &[Backend], also: &[String]) -> Vec<String> {
     let mut usable: Vec<Backend> = backends
         .iter()
         .filter(|b| b.ready && b.kind != BackendKind::Lent && !b.provider.contains('~'))
         .cloned()
         .collect();
+    // Covered, or billed per use and the person said so.
+    let takes = |backend: &Backend, model: &str| {
+        let spec = format!("{}:{model}", backend.provider);
+        wanted.allows(&spec)
+            && (backend.covered(model)
+                || wanted
+                    .paid
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(&backend.provider))
+                || wanted.prefer.contains(&spec)
+                || wanted.spare.contains(&spec))
+    };
     for b in &mut usable {
-        let provider = b.provider.clone();
-        let paid = wanted
-            .paid
-            .iter()
-            .any(|p| p.eq_ignore_ascii_case(&provider));
         let as_listed = b.clone();
-        let allowed = |model: &str| {
-            wanted.allows(&format!("{provider}:{model}"))
-                && (paid || !Wanted::billed(&as_listed, model))
-        };
-        b.models.retain(|m| allowed(m));
-        b.model_options.retain(|o| allowed(&o.id));
+        b.models.retain(|m| takes(&as_listed, m));
+        b.model_options.retain(|o| takes(&as_listed, &o.id));
     }
     usable.retain(|b| !b.models.is_empty() || !b.model_options.is_empty());
     // A model that is not ready goes on to the next one.
@@ -131,8 +120,10 @@ pub fn pick(wanted: &Wanted, backends: &[Backend], also: &[String]) -> Vec<Strin
     };
     let (preferred, spare) = (ready(&wanted.prefer), ready(&wanted.spare));
     let extra = also.iter().filter(|spec| {
-        let provider = spec.split(':').next().unwrap_or_default();
-        usable.iter().any(|b| b.provider == provider) && wanted.allows(spec)
+        let (provider, model) = spec.split_once(':').unwrap_or((spec, ""));
+        usable
+            .iter()
+            .any(|b| b.provider == provider && takes(b, model))
     });
     let mut chain: Vec<String> = Vec::new();
     for spec in preferred

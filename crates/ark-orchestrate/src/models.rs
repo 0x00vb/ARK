@@ -294,7 +294,7 @@ impl ModelResolver for Models {
         let chain = ark_model::pick::chain(wanted, &ark_model::catalog().await);
         let Some((first, rest)) = chain.split_first() else {
             return Err(OrchError::NotAllowed(
-                "no connected model fits this agent's limits; choose a model".into(),
+                "no connected model fits this agent's limits without being billed per use; choose a model".into(),
             ));
         };
         // Links are built one by one: nothing outside the chain may be added to them.
@@ -524,6 +524,7 @@ mod selection_tests {
                 chat: true,
             }],
             step: None,
+            per_use: vec![],
         }];
         for spec in ["provider-a~one:large", "provider-a~one:large@high"] {
             assert!(validate_catalog_selection(&catalog, spec).is_ok());

@@ -32,6 +32,7 @@ fn backend(provider: &str, kind: ark_model::BackendKind, models: &[&str]) -> ark
         models: models.iter().map(|m| m.to_string()).collect(),
         model_options: Vec::new(),
         step: None,
+        per_use: vec![],
     }
 }
 

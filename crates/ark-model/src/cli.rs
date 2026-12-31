@@ -347,6 +347,9 @@ pub(crate) async fn status_for(
         Cli::Opencode => &["auth", "list", "--standalone", "--format", "json"],
     };
     let mut cmd = command(&bin);
+    if account.is_none() {
+        keep_to_plan(cli, &bin, &mut cmd).await;
+    }
     if let Some(account) = account {
         if let Err(error) = account.setup_command(&mut cmd) {
             st.detail = error.to_string();
@@ -398,6 +401,42 @@ pub(crate) async fn status_for(
             .and_then(|v| v["email"].as_str().map(str::to_string));
     }
     st
+}
+
+/// Takes out of `cmd` a key in the environment that the program would bill instead of the
+/// plan it is signed in with (Claude Code in `-p` and `codex exec` both use the key). The
+/// person chose the plan, so the key is not passed. With no sign-in it stays: it is the only
+/// way in.
+pub(crate) async fn keep_to_plan(cli: Cli, bin: &Path, cmd: &mut tokio::process::Command) {
+    let (key, status, plans): (_, &[&str], &[&str]) = match cli {
+        Cli::Claude => (
+            "ANTHROPIC_API_KEY",
+            &["auth", "status"],
+            &["claude.ai", "oauth_token"],
+        ),
+        Cli::Codex => ("CODEX_API_KEY", &["login", "status"], &["ChatGPT"]),
+        Cli::Opencode => return,
+    };
+    if std::env::var_os(key).is_none() {
+        return;
+    }
+    let mut ask = command(bin);
+    ask.args(status)
+        .env_remove(key)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(20), ask.output()).await;
+    let Ok(Ok(out)) = out else { return };
+    // Claude prints JSON on stdout, and a warning on stderr is not part of it.
+    let text = match cli {
+        Cli::Claude => out.stdout,
+        _ => [out.stdout, out.stderr].concat(),
+    };
+    let text = String::from_utf8_lossy(&text);
+    let (signed_in, how) = parse_status(cli, out.status.success(), &text);
+    if signed_in && plans.contains(&how.as_str()) {
+        cmd.env_remove(key);
+    }
 }
 
 fn parse_status(cli: Cli, ok: bool, text: &str) -> (bool, String) {
@@ -538,10 +577,12 @@ impl CliModel {
             .map_or(self.cli.name(), |a| a.id.as_str())
     }
 
-    fn command(&self, bin: &Path) -> Result<tokio::process::Command> {
+    async fn command(&self, bin: &Path) -> Result<tokio::process::Command> {
         let mut cmd = command(bin);
         if let Some(account) = &self.account {
             account.command(&mut cmd)?;
+        } else {
+            keep_to_plan(self.cli, bin, &mut cmd).await;
         }
         Ok(cmd)
     }
@@ -672,7 +713,7 @@ impl CliModel {
         let mut proc = match running {
             Some(p) => p,
             None => {
-                let mut cmd = self.command(&self.program()?)?;
+                let mut cmd = self.command(&self.program()?).await?;
                 cmd.args(claude_stream_args(
                     mode,
                     &self.model,
@@ -1010,7 +1051,7 @@ impl CliModel {
         let dir = self.work_dir()?;
         let (mut cmd, out_file) = match self.cli {
             Cli::Claude => {
-                let mut c = self.command(&bin)?;
+                let mut c = self.command(&bin).await?;
                 let tools = if search { "WebSearch" } else { "" };
                 c.args(["-p", "--output-format", "json", "--tools", tools])
                     .args(["--strict-mcp-config", "--setting-sources", ""]);
@@ -1044,7 +1085,7 @@ impl CliModel {
                 // own schema.
                 let schema = dir.join(format!("schema-{}.json", new_session_id()));
                 std::fs::write(&schema, schema_text).map_err(io_err)?;
-                let mut c = self.command(&bin)?;
+                let mut c = self.command(&bin).await?;
                 if search {
                     c.arg("--search");
                 }
@@ -1081,7 +1122,7 @@ impl CliModel {
                     return Err(self.api(format!("`{}` is not a model", self.model)));
                 }
                 let v1 = opencode_v1(&bin).await;
-                let mut c = self.command(&bin)?;
+                let mut c = self.command(&bin).await?;
                 c.arg("run");
                 if !v1 {
                     c.arg("--standalone");

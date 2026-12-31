@@ -73,6 +73,25 @@ pub struct Backend {
     /// window can run on the computer it lists (ADR 0052).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<&'static str>,
+    /// The models here that are billed by the use, for a picker to say so.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub per_use: Vec<String>,
+}
+
+impl Backend {
+    /// Whether a use of `model` costs nothing beyond what the person already has: a plan ARK
+    /// knows is signed in, or a model on this computer. All else, unknown too, is per use.
+    pub fn covered(&self, model: &str) -> bool {
+        let how = self.detail.as_str();
+        match crate::accounts::provider(&self.provider) {
+            "claude" => matches!(how, "claude.ai" | "oauth_token"),
+            "codex" => how == "ChatGPT",
+            // OpenCode serves the Go plan and, beside it, providers it bills by the use.
+            "opencode" => model.starts_with("opencode-go/"),
+            "opencode-go" => true,
+            _ => self.kind == BackendKind::Local,
+        }
+    }
 }
 
 fn bare(model: &str) -> &str {
@@ -155,6 +174,17 @@ pub fn default_model(backends: &[Backend]) -> Option<String> {
 /// seconds and never fails the listing.
 pub async fn catalog() -> Vec<Backend> {
     let (mut out, lent) = tokio::join!(own(None), crate::lent::backends());
+    for b in &mut out {
+        let per_use = b
+            .models
+            .iter()
+            .chain(b.model_options.iter().map(|o| &o.id))
+            .filter(|model| !b.covered(model));
+        b.per_use = per_use.cloned().collect();
+        b.per_use.sort();
+        b.per_use.dedup();
+    }
+    // A lent sign-in is the lender's: nothing is said of who pays.
     out.extend(lent);
     out
 }
@@ -243,6 +273,7 @@ pub(crate) async fn own(only: Option<&str>) -> Vec<Backend> {
             models,
             model_options: vec![],
             step: None,
+            per_use: vec![],
         },
         Err(detail) => Backend {
             provider: "ollama".into(),
@@ -255,6 +286,7 @@ pub(crate) async fn own(only: Option<&str>) -> Vec<Backend> {
             models: vec![],
             model_options: vec![],
             step: None,
+            per_use: vec![],
         },
     });
     for (provider, label, key, model) in [
@@ -282,6 +314,7 @@ pub(crate) async fn own(only: Option<&str>) -> Vec<Backend> {
             models: vec![model.into()],
             model_options: vec![],
             step: None,
+            per_use: vec![],
         });
     }
     if wanted(crate::opencode_go::NAME) {
@@ -423,6 +456,7 @@ fn subscription(st: cli::CliStatus, advertised: Option<Vec<ModelOption>>) -> Bac
         } else {
             None
         },
+        per_use: vec![],
     }
 }
 
@@ -462,6 +496,7 @@ mod default_tests {
             models: models.iter().map(|m| m.to_string()).collect(),
             model_options: Vec::new(),
             step: None,
+            per_use: vec![],
         }
     }
 
@@ -540,6 +575,7 @@ mod option_tests {
             models: vec!["qwen3:4b:latest".into(), "nomic-embed-text".into()],
             model_options: Vec::new(),
             step: None,
+            per_use: vec![],
         };
         with_options(&mut b);
         let marks: Vec<(&str, &str, bool)> = b

@@ -1239,6 +1239,11 @@ fn client_model_providers(backends: Vec<ark_model::Backend>) -> Vec<ark_protocol
         .into_iter()
         .filter(|backend| backend.ready && backend.provider != "mock")
         .filter_map(|backend| {
+            let per_use = backend.per_use;
+            let title = |id: &str, title: String| match per_use.iter().any(|m| m == id) {
+                true => format!("{title} · billed per use"),
+                false => title,
+            };
             let models: Vec<ark_protocol::ModelSummary> = if backend.model_options.is_empty() {
                 backend
                     .models
@@ -1246,7 +1251,7 @@ fn client_model_providers(backends: Vec<ark_model::Backend>) -> Vec<ark_protocol
                     .filter(|id| ark_model::is_chat_model(id))
                     .map(|id| ark_protocol::ModelSummary {
                         spec: format!("{}:{id}", backend.provider),
-                        title: id,
+                        title: title(&id, id.clone()),
                         efforts: Vec::new(),
                         default_effort_id: None,
                     })
@@ -1258,7 +1263,7 @@ fn client_model_providers(backends: Vec<ark_model::Backend>) -> Vec<ark_protocol
                     .filter(|model| model.chat)
                     .map(|model| ark_protocol::ModelSummary {
                         spec: format!("{}:{}", backend.provider, model.id),
-                        title: model.label,
+                        title: title(&model.id, model.label),
                         efforts: model
                             .efforts
                             .into_iter()
@@ -8536,6 +8541,7 @@ mod model_list_tests {
                 Vec::new()
             },
             step: None,
+            per_use: vec![],
         };
         for options in [true, false] {
             let listed = client_model_providers(vec![backend(options)]);

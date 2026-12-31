@@ -17,9 +17,14 @@ ready (0142, 0144) and runs a chain of models that falls back (0158). It ships n
    keeps the one before, so it can be undone. ARK names no model itself: with no rule, the
    default among subscriptions and local models. The simple models are also what other work goes
    on with at a limit. A model that is not ready or not allowed gives way to the next one.
-4. ARK never picks by itself a pay-per-use API, Fable, a second account or a lent sign-in. A model
-   picked by hand always wins. Billed by the use: an API or a named endpoint, Claude signed in
-   with a key, and an OpenCode model outside its Go plan. The order has a place for a second account, after the preferred
+4. ARK never moves work by itself to something billed per use, nor picks Fable, a second account
+   or a lent sign-in. A model counts as covered only when ARK knows it is (`Backend::covered`, the
+   one place that answers): Claude signed in at claude.ai, Codex signed in with ChatGPT, the
+   OpenCode Go plan, a model on this computer. All else, unknown too, is billed per use and the
+   model picker says so. It is taken only when picked by hand, or named in the preferences (a
+   model, or its provider as allowed to be paid). Where a plan is signed in, ARK does not pass
+   `ANTHROPIC_API_KEY` to Claude Code or `CODEX_API_KEY` to Codex: both would bill it instead.
+   The order has a place for a second account, after the preferred
    models and before other providers, and it is empty: OpenAI's and OpenCode's terms forbid using
    one to get round a limit, and for Claude the owner has not decided.
 5. Limits hold for every link of the chain, including those from `ARK_MODEL_FALLBACK`. When

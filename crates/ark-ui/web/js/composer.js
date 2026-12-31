@@ -638,7 +638,8 @@ export class Composer {
             const here = current === `${b.provider} ${m.id}` || current.startsWith(`${b.provider} ${m.id}@`);
             // A click applies the model with its default level; the level is a second step.
             const choose = h("button.menu-item.model-item", { "aria-current": here ? "true" : null, onclick: () => { if (here) { menu.close(); this.focus(); } else pick(`${b.provider}:${m.id}`); } },
-              h("span", m.label || m.id));
+              h("span", m.label || m.id),
+              b.per_use?.includes(m.id) ? h("span.menu-sub", "billed per use") : null);
             group.append(m.efforts?.length
               ? h("div.model-split", choose, h("button.icon-btn.small.model-effort", { type: "button", "aria-label": `${m.label || m.id} reasoning level`, onclick: () => {
                 effortPage = { backend: b, model: m };

@@ -264,6 +264,7 @@ pub(crate) async fn backend(e: &Endpoint) -> crate::Backend {
         models,
         model_options: vec![],
         step: None,
+        per_use: vec![],
     }
 }
 

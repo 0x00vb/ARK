@@ -438,6 +438,7 @@ pub(crate) async fn backends() -> Vec<Backend> {
                     })
                     .collect(),
                 step: None,
+                per_use: vec![],
             };
             crate::catalog::with_options(&mut backend);
             out.push(backend);

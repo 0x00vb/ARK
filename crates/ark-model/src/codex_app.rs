@@ -89,6 +89,9 @@ impl CodexApp {
             ));
         }
         let mut cmd = crate::cli::command(bin);
+        if account.is_none() {
+            crate::cli::keep_to_plan(crate::Cli::Codex, bin, &mut cmd).await;
+        }
         if let Some(account) = account {
             account
                 .setup_command(&mut cmd)

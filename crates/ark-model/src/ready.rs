@@ -251,6 +251,7 @@ mod tests {
             models: models.iter().map(|m| m.to_string()).collect(),
             model_options: vec![],
             step: None,
+            per_use: vec![],
         };
         let listed = ready_chat_models(&[
             backend("ollama", true, &["qwen3:4b", "nomic-embed-text"]),

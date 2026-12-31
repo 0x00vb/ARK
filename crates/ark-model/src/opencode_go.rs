@@ -276,6 +276,7 @@ pub(crate) async fn backend() -> Backend {
         models,
         model_options: vec![],
         step: None,
+        per_use: vec![],
     }
 }
 

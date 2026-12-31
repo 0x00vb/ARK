@@ -48,14 +48,21 @@ pub(crate) struct ClientTask {
     pub item: Value,
 }
 
-/// The one thing a `task.change` asks: `{state: "done"|"open"}` or `{agent}`.
+/// The one thing a `task.change` asks: `{state: "done"|"open"}`, `{agent}` or `{due}`.
 enum TaskAsk<'a> {
     Done,
     Open,
     Give(&'a str),
+    /// A day or a time on one; empty clears it.
+    Due(&'a str),
 }
 
 fn task_ask(input: &Value) -> Option<TaskAsk<'_>> {
+    if let Some(due) = input.get("due") {
+        let due = due.as_str()?;
+        let read = due.is_empty() || Due::parse(due).is_some();
+        return (read && input.as_object()?.len() == 1).then_some(TaskAsk::Due(due));
+    }
     match (input["state"].as_str(), input["agent"].as_str()) {
         (Some("done"), None) => Some(TaskAsk::Done),
         (Some("open"), None) => Some(TaskAsk::Open),
@@ -327,6 +334,13 @@ impl Host {
             TaskAsk::Done => state("done"),
             TaskAsk::Open if !done => return Ok(SAME),
             TaskAsk::Open => state("todo"),
+            TaskAsk::Due(due) => {
+                if Due::parse(due) == item["due"].as_str().and_then(Due::parse) {
+                    return Ok(SAME);
+                }
+                let change = json!({ "item": target, "change": { "due": due } });
+                ("change", change)
+            }
             TaskAsk::Give(agent) => {
                 if let Some(why) = self.client_cannot_take(&project, &place, agent)? {
                     return Ok(("refused", why));

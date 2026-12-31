@@ -5673,6 +5673,59 @@ async fn the_phone_adds_a_task_to_the_projects_list() {
     assert_eq!(gone["status"], "no_longer_applicable", "{gone}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_phone_changes_a_tasks_day_and_time() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("tasks.due")));
+    let (project, _) = runtime.agent("researcher").await;
+    let made = runtime
+        .run("task.create", &project, json!({"title":"Call the bank"}))
+        .await;
+    let id = made["resourceId"].as_str().unwrap().to_string();
+    let due = |input: Value| {
+        let (runtime, id) = (&runtime, id.clone());
+        async move {
+            let receipt = runtime.run("task.change", &id, input).await;
+            let items = task_items(runtime).await;
+            let row = items.iter().find(|row| row["id"] == id.as_str()).unwrap();
+            (receipt["status"].clone(), row["due"].clone())
+        }
+    };
+
+    let day = json!("2999-01-02");
+    assert_eq!(
+        due(json!({"due": day})).await,
+        (json!("completed"), day.clone())
+    );
+    assert_eq!(
+        due(json!({"due": day})).await,
+        (json!("no_longer_applicable"), day)
+    );
+    let time = json!("2999-01-02T15:30:00+01:00[Europe/Madrid]");
+    assert_eq!(
+        due(json!({"due": time})).await,
+        (json!("completed"), time.clone())
+    );
+    assert_eq!(
+        due(json!({"due": ""})).await,
+        (json!("completed"), Value::Null)
+    );
+    // What the window cannot read is refused at the door, and one change asks one thing.
+    for wrong in [json!({"due":"soon"}), json!({"due":"","state":"done"})] {
+        let body = runtime.phone.mutation("task.change", &id, wrong.clone());
+        let request = post(
+            "/client/v1/mutations",
+            "runtime.example",
+            None,
+            &runtime.phone.auth,
+            &body,
+        );
+        let response = raw(runtime.phone.port, request).await;
+        assert!(!response.starts_with("HTTP/1.1 200"), "{wrong}: {response}");
+    }
+}
+
 #[tokio::test]
 async fn the_phone_changes_a_task_by_the_pages_rules() {
     let runtime = PhoneRuntime::open(&[("researcher", false), ("coder", false)]).await;

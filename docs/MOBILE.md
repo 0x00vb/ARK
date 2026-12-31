@@ -430,6 +430,7 @@ function. A mutation's receipt says `completed`, `refused` (with words to show) 
 | `schedules.control` | `schedule.pause`, `schedule.resume`, `schedule.run`, `schedule.delete` | the agent's chat id, `{schedule}` |
 | `tasks.change` | `task.change` | the task's id, `{state: "done" or "open"}` or `{agent}` |
 | `tasks.create` | `task.create` | the project's id, `{title}` or `{title, due}` |
+| `tasks.due` | `task.change` | the task's id, `{due}`; empty clears it |
 
 Protocol 1.18 adds `turns` to a chat read: what each turn said between its actions, kept after it ends
 and after a restart. Each turn has `id`, `after` (the message to draw it under; absent, it comes
@@ -450,6 +451,8 @@ chat on `turn_finished`; a linked computer's chat carries that computer's answer
 Protocol 1.18 adds `task.create`: a new task on the project's own list, on the computer that answers
 the phone, owned by nobody. `due` is a day (`2026-12-31`) or a time with its zone
 (`2026-12-31T15:00:00+01:00[Europe/Madrid]`). The receipt's `resourceId` is the task's id.
+It also adds `{due}` to `task.change` (capability `tasks.due`): the day or time of a task, as the
+page writes it.
 
 Protocol 1.16 adds `task.change`. `{agent}` hands the task to an agent of its project, which starts
 now, or on the task's day when that is later. Continue on a stopped task is the same write with its

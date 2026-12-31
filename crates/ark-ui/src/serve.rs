@@ -3406,8 +3406,8 @@ fn client_device_id(credential: &str) -> String {
 }
 
 /// What a paired client can read and do beyond what every client can.
-fn later_capabilities() -> [String; 3] {
-    ["notes.read", "changes.read", "tasks.create"].map(String::from)
+fn later_capabilities() -> [String; 4] {
+    ["notes.read", "changes.read", "tasks.create", "tasks.due"].map(String::from)
 }
 
 /// Whether `path` is one of the lists and pages [`client_read`] answers.

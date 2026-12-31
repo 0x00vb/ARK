@@ -468,7 +468,8 @@ async fn steering_reaches_the_model_at_the_next_step() {
     assert!(second
         .messages
         .iter()
-        .any(|m| m.content.contains("also check the door")));
+        .any(|m| m.content.contains("also check the door")
+            && m.content.contains("Otherwise finish the work under way")));
     assert!(steer.take_undelivered().is_empty());
 }
 

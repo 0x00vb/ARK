@@ -2255,7 +2255,9 @@ impl Harness {
         for input in texts {
             let text = input.model_text();
             let said = format!(
-                "{} Take it into account and continue:\n{text}",
+                "{} If it changes or stops the work under way, act on it now. Otherwise finish \
+                 the work under way, then do it before you end. Say in one short sentence which \
+                 of the two you do. The message:\n{text}",
                 crate::budget::ADDED
             );
             round.push(Message::user(said).kept(Keep::Added));

@@ -383,11 +383,12 @@ fn starts(agent: &str, objective: &str) -> Completion {
     }
 }
 
-/// The owner and a teammate ask in one chat, and each has a helper at work when both turns have
-/// ended. Each result continues the turn of the person who asked, and only that.
+/// The owner and a teammate ask in one chat, and both of their helpers end while a later turn
+/// there is at work, so both results wait together. Each result continues the turn of the person who asked, and only that.
 async fn results_go_back_to_who_asked(teammate_first: bool) {
     let (m, helpers) = (Lent::new(), Lent::new());
-    m.open();
+    // The two calls of each of the first two turns; the third turn waits.
+    m.gate.add_permits(4);
     let app = App::new(m.clone());
     let models: (Arc<dyn Provider>, Arc<dyn Provider>) = (m.clone(), helpers.clone());
     let o = &Orchestrator::builder(&app.ark, &app.project)
@@ -413,8 +414,17 @@ async fn results_go_back_to_who_asked(teammate_first: bool) {
         let turn = serving(!owners, o.run("chief", chat));
         started_by_owner(owners, turn).await.unwrap();
     }
-    until("both helpers work", || helpers.calls().len() == 2).await;
+    let mut chat = TaskSpec::new("one more");
+    chat.person = true;
+    let last = started_by_owner(!teammate_first, async { o.submit("chief", chat) });
+    let last = last.await.unwrap();
+    until("it is at work", || m.calls().len() == 5).await;
     helpers.open();
+    let ended = || o.tasks().iter().filter(|t| t.state.is_final()).count();
+    until("both helpers end", || ended() == 4).await;
+    assert_eq!(o.agent("chief").unwrap().inbox.len(), 2);
+    m.open();
+    o.wait(&last).await.unwrap();
     let continued = || -> Vec<TaskRecord> {
         let tasks = o.tasks().into_iter();
         tasks.filter(|t| t.continues.is_some()).collect()

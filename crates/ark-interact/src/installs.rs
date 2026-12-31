@@ -192,6 +192,37 @@ mod tests {
         }
     }
 
+    /// The yes was given and the install failed: the agent hears that, not that the person said no.
+    #[tokio::test]
+    async fn a_failed_install_is_told_to_the_agent_as_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let brew = bin.join("brew");
+        std::fs::write(&brew, "#!/bin/sh\necho no space left\nexit 1\n").unwrap();
+        std::fs::set_permissions(&brew, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let shell = Shell::fixed("/bin/sh", vec![("PATH".into(), bin.into())]);
+        let processes = Processes::with_shell(dir.path().join("processes"), shell).unwrap();
+        let person = Arc::new(Person {
+            answer: ApprovalDecision::AllowOnce,
+            asked: Mutex::default(),
+        });
+        let installer = Installer::new(person, Installs::new(processes.clone()));
+        let mut ask = start("bun");
+        ask.action = "acquire_capability".into();
+        ask.input = serde_json::json!({ "need": "bun" });
+
+        assert_eq!(installer.decide(&ask).await, ApprovalDecision::Deny);
+        // What the runtime then tells the agent.
+        let told = Installs::new(processes).acquire("bun", false).await.summary;
+        assert!(
+            told.contains("Bun was not installed: it ended with exit 1"),
+            "{told}"
+        );
+        assert!(told.contains("no space left"), "{told}");
+    }
+
     /// A Bun project on a computer without Bun: Install is asked first, then Start once.
     #[tokio::test]
     async fn a_missing_program_is_installed_before_the_start_is_asked() {

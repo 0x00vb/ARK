@@ -219,6 +219,12 @@ impl Installs {
             ));
         }
         if !approved {
+            // Also what follows a yes whose install failed: the person did not say no.
+            if let Some(why) = self.processes.install_failure(&plan.tool.id) {
+                return AcquisitionResult::info(format!(
+                    "{label} was not installed: {why}\nDo what you can without it and say what is missing."
+                ));
+            }
             return AcquisitionResult::info(format!(
                 "The person did not install {label}. Do what you can without it and say what is missing."
             ));

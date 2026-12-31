@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ark_interact::ark_orchestrate::OrchError;
+use ark_interact::ark_orchestrate::{OrchError, TaskRecord};
 use ark_interact::ark_sdk::prelude::ark_proc::install::install_ends;
 use ark_interact::ark_sdk::prelude::{ApprovalDecision, ApprovalRequest};
 use ark_interact::attention::Item;
@@ -192,9 +192,15 @@ impl Host {
         let Some(question) = id.strip_suffix(CARD) else {
             return Ok(None);
         };
-        let card = self
-            .kept_question(question)
-            .and_then(|(task, _)| self.install_cards().remove(&task));
+        // Answered or not: after a failed install the question still holds the first yes, and
+        // the card asked again is what waits.
+        let asked = |t: &TaskRecord| t.question.as_ref().is_some_and(|q| q.id == question);
+        let task = self
+            .orchs
+            .list()
+            .iter()
+            .find_map(|o| o.tasks().into_iter().find(asked));
+        let card = task.and_then(|t| self.install_cards().remove(&t.id));
         let (id, _) = card.ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
         Ok(Some(id))
     }

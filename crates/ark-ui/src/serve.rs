@@ -3916,7 +3916,11 @@ mod tests {
                 headers,
                 body: Vec::new(),
             };
-            page_here(&req, 80)
+            let dir = tempfile::tempdir().unwrap();
+            let check = Check::Tokens(Tokens::in_store(dir.path()));
+            // Without the session cookie a token is away wherever it comes from.
+            assert!(check.away(&req, 80, false));
+            !check.away(&req, 80, true)
         };
         assert!(page("127.0.0.1:80", "http://127.0.0.1:80", false));
         assert!(page("localhost:80", "http://localhost:80", false));

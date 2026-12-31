@@ -975,7 +975,14 @@ impl Orchestrator {
         let asks_it = card["action"] == q.request.action.as_str();
         let same_call = match &q.request.invocation {
             Some(i) => serde_json::to_value(i).is_ok_and(|i| i == card["invocation"]),
-            None => card["invocation"].is_null() && asks_it && card["input"] == q.request.input,
+            None => {
+                // An install asked again says what failed; it is still the same question.
+                let mut input = card["input"].clone();
+                if let Some(input) = input.as_object_mut() {
+                    input.remove("failed");
+                }
+                card["invocation"].is_null() && asks_it && input == q.request.input
+            }
         };
         if !same_call || (elsewhere && !q.open()) {
             return false;

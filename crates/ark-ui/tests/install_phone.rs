@@ -334,6 +334,55 @@ async fn a_failed_install_waits_on_the_phone_to_be_tried_again() {
     assert_eq!(outcome(&phone, &started).await["ok"], true);
 }
 
+/// An agent's own request to install, after it failed: the card asked again, as the phone reads it.
+async fn asked_again_after_a_failure(host: &Arc<Host>, phone: &Client) -> Value {
+    let install = task_waiting_on_install(host, phone).await;
+    let started = yes(phone, &install["id"]).await.unwrap();
+    assert_eq!(outcome(phone, &started).await["ok"], false);
+    seen(phone, "attention_all", "items", |i| {
+        question(i)
+            && i["title"]
+                .as_str()
+                .is_some_and(|t| t.contains("no space left"))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn an_agents_failed_install_can_be_tried_again() {
+    let _turn = ONE_COMPUTER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let brew = "if [ -f \"$B/tried\" ]; then printf '#!/bin/sh\\n' > \"$B/bun\"; /bin/chmod +x \"$B/bun\"; else echo x > \"$B/tried\"; echo no space left; exit 1; fi";
+    let need = json!({ "need": "bun" });
+    let (host, phone, _) = computer_asking(dir.path(), brew, "acquire_capability", need).await;
+    let again = asked_again_after_a_failure(&host, &phone).await;
+    assert_eq!(again["choices"][0]["label"], "Try again", "{again}");
+
+    let started = yes(&phone, &again["id"]).await.unwrap();
+    assert_eq!(outcome(&phone, &started).await["ok"], true);
+}
+
+#[tokio::test]
+async fn an_agents_failed_install_can_be_left() {
+    let _turn = ONE_COMPUTER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let brew = "echo no space left; exit 1";
+    let need = json!({ "need": "bun" });
+    let (host, phone, _) = computer_asking(dir.path(), brew, "acquire_capability", need).await;
+    let again = asked_again_after_a_failure(&host, &phone).await;
+
+    let no = json!({ "id": again["id"], "decision": "deny" });
+    phone.call("approve", no).await.unwrap();
+    for _ in 0..200 {
+        let read = phone.call("attention_all", json!({})).await.unwrap();
+        if !read["items"].as_array().unwrap().iter().any(question) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the card stays");
+}
+
 #[tokio::test]
 async fn the_computer_this_one_joined_can_ask_how_an_install_ended() {
     let _turn = ONE_COMPUTER.lock().await;

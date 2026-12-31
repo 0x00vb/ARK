@@ -9,6 +9,7 @@
 
 ### Added
 
+- A phone can read what an agent says between its actions, with the steps under each, and the words it is writing (protocol 1.18: `turns` in a chat read, `words=1` on the events stream). `Orchestrator::tasks_trace` and `writing`, and `Store::list_task_events`, are new.
 - A question an agent leaves you as a ticket reads "Needs you", not "To do", and is listed in Now with its first line and the face of who asked. "Open chat" opens that agent's chat.
 - An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
@@ -49,6 +50,7 @@
 ### Fixed
 
 - A message from a phone to a chat whose answer was just ending is always answered. Before, it could say Sent and never run.
+- After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
 - A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
 - Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).
 - What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).
@@ -84,6 +86,8 @@
 - Closing what you opened from the Tasks calendar puts you back on its event, also when the calendar was read again meanwhile.
 - Work stopped by a provider's usage limit no longer fails: it says "Waiting for Claude, until 03:20" on Now, the ticket, the chat and the phone, and goes on by itself in the same chat at the reset, also after a restart. Stop, or another model, ends the wait at once.
 - Restoring a deleted script brings it back runnable (Mac and Linux). A restored deleted file is readable by you alone; versions kept by an older ARK restore as before.
+- A ticket open on the board stays as you are using it while agents work: an open menu, a press, the focused control, what you typed and the scroll place are no longer lost when it is read again.
+- A task just opened no longer takes the focus to its title after you already clicked into its description, so what you type stays where you put it.
 
 ## [0.89.1] - 2026-12-30
 

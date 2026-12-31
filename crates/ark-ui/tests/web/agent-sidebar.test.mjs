@@ -87,7 +87,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     if (key === "project:agent_conversation_start") return { conversation: `new-${input.agent}` };
     // The chat's own board: the computer the chat is on keeps it.
     const place = ref.location.runtime === "fixture" ? undefined : ref.location.runtime;
-    if (key === "project:board") return place ? rpc.folder_board({ project: ref.location.project, place, op: "list" }) : board;
+    if (key === "project:board") return place ? rpc.folder_board({ project: ref.location.project, place, op: "list" }) : (await control.holdBoard, board);
     if (key === "project:board_change" || key === "project:board_remove") return rpc.folder_board({ project: ref.location.project, place, op: operation.kind.slice(6), input });
     // The real host refuses a chat resource with no chat: the Schedules view never takes this path.
     if (scheds && (key.startsWith("project:schedule") || key === "project:unschedule") && !ref.location.session) throw Error("missing field `session`");
@@ -929,8 +929,8 @@ for (const theme of [null, "dark"]) test(`a board item shows its status and owne
   await page.locator(".bd-card", { hasText: "Analize marketing" }).click();
   const panel = page.locator(".bd-detail .bd-panel");
   await panel.waitFor();
-  const at = (selector) => panel.locator(selector).first().evaluate((node) => node.getBoundingClientRect().top);
-  const [title, status, owner, note] = [await at(".bd-p-title"), await at('[aria-label^="Status:"]'), await at('[aria-label^="Assigned to:"]'), await at(".bd-p-note")];
+  // All at once: the title is fitted a frame after the panel opens, and moves what is under it.
+  const [title, status, owner, note] = await panel.evaluate((node) => [".bd-p-title", '[aria-label^="Status:"]', '[aria-label^="Assigned to:"]', ".bd-p-note"].map((selector) => node.querySelector(selector).getBoundingClientRect().top));
   assert.ok(title < status && status < note, "status sits between the title and the note");
   assert.ok(Math.abs(status - owner) < 4, "status and owner share a row");
   const chip = panel.getByRole("button", { name: "Assigned to: Censu CMO", exact: true });
@@ -939,6 +939,62 @@ for (const theme of [null, "dark"]) test(`a board item shows its status and owne
   assert.equal(await panel.getByText("censu-cmo", { exact: true }).count(), 0, "no id where the name is");
   await shot(page, `board-item${theme ? `-${theme}` : ""}`);
 }, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Analize marketing and content creation guidelines", state: "todo", owner: "censu-cmo", tasks: [], log: [{ by: "chat", text: "Added", at_ms: now - HOUR }] }], tasks: {}, agents: [{ name: "censu-cmo", title: "Censu CMO", look: "pearl", role: "marketing" }] }, theme }));
+
+const read = { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Write the post", state: "todo", owner: "leo", tasks: [], log: Array.from({ length: 40 }, (_, i) => ({ by: "chat", text: `Step ${i}`, at_ms: now - HOUR })) }], tasks: {}, agents: [{ name: "leo", title: "Leo", look: "pearl", role: "writing" }] };
+test("a board item read again keeps its open menu, the press, the focus, the typed words and the scroll place", () => fixture(async (page, { control, emit }) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  const card = page.locator(".bd-card", { hasText: "Write the post" });
+  await card.waitFor();
+  const panel = page.locator(".bd-detail .bd-panel");
+  const owner = panel.getByRole("button", { name: "Assigned to: Leo", exact: true });
+  const status = panel.getByRole("button", { name: "Status: To do", exact: true });
+  // The answer is held back, so the panel is in use when it is drawn again.
+  const readAgain = async (due) => {
+    let answer;
+    control.holdBoard = new Promise((done) => { answer = done; });
+    await emit({ kind: "orch", event: { type: "task_progress" } });
+    return async () => {
+      read.items[0].due = due; answer();
+      const shown = panel.getByRole("button", { name: /^Due: / }).filter({ hasNotText: "No due date" });
+      // A change in the Tasks store meanwhile makes the panel drop this read as old: the next event brings it.
+      for (let i = 0; i < 50 && !await shown.isVisible(); i++) { await emit({ kind: "orch", event: { type: "task_progress" } }); await page.waitForTimeout(100); }
+      await shown.waitFor();
+    };
+  };
+  delete read.items[0].due;
+  await card.click();
+  await panel.locator(".bd-p-history summary").click();
+  const message = panel.getByRole("textbox", { name: "Message" });
+  await message.fill("Half a sentence");
+  const scroller = await panel.locator(".bd-p-history").evaluateHandle((node) => {
+    while (node.scrollHeight <= node.clientHeight || !/auto|scroll/.test(getComputedStyle(node).overflowY)) node = node.parentElement;
+    node.scrollTop = node.scrollHeight;
+    return node;
+  });
+  const at = await scroller.evaluate((node) => node.scrollTop);
+  assert.ok(at > 0, "the panel scrolls");
+  let answer = await readAgain(dayOf(0));
+  const chip = await owner.elementHandle();
+  await chip.evaluate((node) => node.click());
+  const menu = page.getByRole("menu").filter({ hasText: "No owner" });
+  await menu.waitFor();
+  await answer();
+  assert.equal(await chip.evaluate((node) => node.isConnected), true, "the menu is still on its chip");
+  assert.equal(await menu.isVisible(), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await chip.evaluate((node) => node === document.activeElement), true, "the focus goes back to it");
+  assert.equal(await message.inputValue(), "Half a sentence");
+  assert.equal(await scroller.evaluate((node) => node.scrollTop), at, "the scroll place");
+  read.items[0].due = undefined;
+  await emit({ kind: "orch", event: { type: "task_progress" } });
+  await panel.getByRole("button", { name: "Due: No due date" }).waitFor();
+  answer = await readAgain(dayOf(1));
+  await status.hover();
+  await page.mouse.down();
+  await answer();
+  await page.mouse.up();
+  await page.getByRole("menuitemradio", { name: "In progress" }).waitFor();
+}, { board: read }));
 
 for (const width of [1180, 390]) for (const theme of [null, "dark"]) test(`a ticket whose task has not started says why, not "Queued" (${width}${theme ? ", dark" : ""})`, () => fixture(async (page) => {
   const words = 'Next, after "Draft the January plan"';
@@ -1879,6 +1935,16 @@ test("state, who, when, title and description each save at once, by keyboard too
   await page.keyboard.press("Escape");
   await panel(page).waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.textContent.includes("Plan the autumn offsite")), true, "the focus goes back to its line");
+}, { scheds: {} }));
+
+test("a task just opened leaves the focus where the person already put it", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Call the bank", owner: "user" }]);
+  await openSchedules(page);
+  // In the description before the frame that gives a new panel its focus.
+  await page.locator(".task-open", { hasText: "Call the bank" }).evaluate((row) => { row.click(); document.querySelector(".task-panel-note").focus(); });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.keyboard.type("Ask");
+  assert.equal(await aboutBox(page).inputValue(), "Ask");
 }, { scheds: {} }));
 
 test("a save that fails keeps the words, says so in one line, and keeps them for the next time", () => fixture(async (page, { control }) => {

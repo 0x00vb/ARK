@@ -91,7 +91,8 @@ export function ticketPanel(view, { side, store, ark, find, repeat = null, redra
       opener = from;
       open = next;
       redraw();
-      if (focus) requestAnimationFrame(() => (focus === "words" ? side.element?.querySelector("textarea") : side.element)?.focus({ preventScroll: true }));
+      // Not from a place in it the person already took.
+      if (focus) requestAnimationFrame(() => side.element?.contains(document.activeElement) || (focus === "words" ? side.element?.querySelector("textarea") : side.element)?.focus({ preventScroll: true }));
     },
     /// Another drawing of the same work, where the focus is left alone.
     swap(next) { open = next; redraw(); },

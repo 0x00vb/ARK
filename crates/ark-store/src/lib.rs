@@ -2892,6 +2892,32 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// The events in `stream` that name one of `tasks` as their `task` or `from_task`, in
+    /// order.
+    pub fn list_task_events(
+        &self,
+        stream: &str,
+        tasks: &[&str],
+    ) -> Result<Vec<(u64, serde_json::Value)>> {
+        let tasks = serde_json::to_string(tasks)?;
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(
+            "SELECT seq, json FROM events WHERE stream=?1 AND (\
+             json_extract(json, '$.task') IN (SELECT value FROM json_each(?2)) OR \
+             json_extract(json, '$.from_task') IN (SELECT value FROM json_each(?2))) \
+             ORDER BY seq",
+        )?;
+        let rows = stmt.query_map(rusqlite::params![stream, tasks], |r| {
+            Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
 }
 
 fn rfc(t: time::OffsetDateTime) -> String {

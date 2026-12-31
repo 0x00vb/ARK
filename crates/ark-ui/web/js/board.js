@@ -802,7 +802,8 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     if (w && note.value !== (w.note || "")) edit(id, { note: note.value });
   });
   const segs = h("div.bd-p-states");
-  const meta = h("div.bd-p-meta");
+  // Each chip is a part of its own, so a change of one leaves the others and their menus alone.
+  const ownerPart = h("div.bd-p-meta"), duePart = h("div.bd-p-meta"), busyPart = h("div.bd-p-meta");
   const blocked = h("div.bd-p-blocked");
   const work = h("div.bd-p-work");
   const history = h("details.bd-p-history");
@@ -812,12 +813,26 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
   shell.head.append(title, more);
   const chat = h("section.bd-p-chat");
   shell.content.append(blocked, note, work, chat, history);
-  shell.properties.append(segs, meta);
+  shell.properties.append(segs, ownerPart, duePart, busyPart);
   // The pane can change width: the text boxes follow.
   const resized = new ResizeObserver(() => { fitTitle(); fitNote(); });
   resized.observe(el);
 
   del.onclick = () => { if (item(id)) { void remove(id); gone(); } };
+
+  const drawn = new Map();
+  /// Draws `part` again only when what it shows changed: a menu stays on its chip, a press lands and
+  /// the scroll stays. A control in use that is drawn again gets the focus back.
+  function redraw(part, shows, build) {
+    const seen = JSON.stringify(shows);
+    if (drawn.get(part) === seen) return;
+    drawn.set(part, seen);
+    const controls = () => [...part.querySelectorAll("button, summary, textarea")];
+    const at = controls().indexOf(document.activeElement);
+    clear(part);
+    build();
+    controls()[at]?.focus({ preventScroll: true });
+  }
 
   function draw() {
     if (!alive) return;
@@ -825,124 +840,131 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     const messageSelection = focusedMessage ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     const w = item(id);
     if (!w) {
-      for (const x of [segs, meta, blocked, work, history]) clear(x);
+      for (const x of [segs, ownerPart, duePart, busyPart, blocked, work, history]) clear(x);
+      drawn.clear();
       title.value = "";
       return;
     }
-    if (editing !== "title") { title.value = w.title; fitTitle(); }
-    if (editing !== "note") { note.value = w.note || ""; fitNote(); }
+    // Fitting a box that did not change would move the scroll.
+    if (editing !== "title" && title.value !== w.title) { title.value = w.title; fitTitle(); }
+    if (editing !== "note" && note.value !== (w.note || "")) { note.value = w.note || ""; fitNote(); }
 
-    clear(segs);
-    segs.append(ticketProperty(ark, { label: "Status", value: COLUMNS.find(column => column.state === w.state)?.label || w.state, mark: statusMark(w.state), entries: COLUMNS.map(column => ({ label: column.label, current: w.state === column.state, run: () => w.state !== column.state && edit(id, { state: column.state }) })) }));
+    redraw(segs, w.state, () => segs.append(ticketProperty(ark, { label: "Status", value: COLUMNS.find(column => column.state === w.state)?.label || w.state, mark: statusMark(w.state), entries: COLUMNS.map(column => ({ label: column.label, current: w.state === column.state, run: () => w.state !== column.state && edit(id, { state: column.state }) })) })));
 
     // Who has it, and handing it to an agent: the one action here that starts work.
-    clear(meta);
     const busy = openTask(w);
     const pendingDraft = ticketDrafts.get(`${ark.location?.runtime || ""}:${ark.location?.project || w.project}:${w.id}`);
     const pendingSend = pendingDraft?.attempt || pendingDraft?.sending;
-    meta.append(ticketProperty(ark, { label: "Assigned to", value: w.owner ? ownerName(w.owner) : "No owner", mark: avatar(w.owner) || h("span.bd-avatar.none"), disabled: !!busy || !!pendingSend, title: pendingSend ? "Retry the pending message before changing owner" : busy ? `${busy[1].owner} is working on it` : "Change owner", entries: [
+    const owner = [w.owner, ownerName(w.owner), agentOf(w.owner)?.look, busy?.[1].owner, !!pendingSend, panel.agents.map(agent => [agent.name, agent.title, agent.role])];
+    redraw(ownerPart, owner, () => ownerPart.append(ticketProperty(ark, { label: "Assigned to", value: w.owner ? ownerName(w.owner) : "No owner", mark: avatar(w.owner) || h("span.bd-avatar.none"), disabled: !!busy || !!pendingSend, title: pendingSend ? "Retry the pending message before changing owner" : busy ? `${busy[1].owner} is working on it` : "Change owner", entries: [
       { label: "No owner", current: !w.owner, run: () => edit(id, { owner: "" }) },
       { label: "You", current: w.owner === PERSON, run: () => edit(id, { owner: PERSON }) },
       ...panel.agents.map(agent => ({ label: agent.title || agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => edit(id, { owner: agent.name }) })),
-    ] }));
-    const due = ticketProperty(ark, { label: "Due", value: w.due ? dueWords(w.due) : "No due date", mark: icon("schedule"), entries: [
-      { label: "No due date", current: !w.due, run: () => edit(id, { due: "" }) },
-      ...[["Today", 0], ["Tomorrow", 1], ["In a week", 7]].map(([label, days]) => ({ label, sub: dueWords(dayFrom(days), true), current: w.due === dayFrom(days), run: () => edit(id, { due: dayFrom(days) }) })),
-      { label: "Pick a date", run: () => setTimeout(() => {
-        const input = h("input.sched-input", { type: "date", value: readDue(w.due)?.day || dayFrom(0), "aria-label": "Due date" });
-        const menu = ark.popover(due.firstElementChild, [input], { end: true });
-        input.onkeydown = (e) => { if (e.key === "Enter" && input.value) { menu.close(); edit(id, { due: input.value }); } };
-        input.onblur = () => { if (input.value && input.value !== (readDue(w.due)?.day || dayFrom(0))) edit(id, { due: input.value }); };
-        input.focus();
-      }) },
-    ] });
-    meta.append(due);
-    if (busy) {
-      const [tid, t] = busy;
-      meta.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.waits || (t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued")),
-        h("button.btn.ghost.small", { type: "button", onclick: () => ark.call("cancel_task", { task: tid }).catch((e) => ark.toast(e.message)) }, "Stop"));
-    }
+    ] })));
+    redraw(duePart, [w.due, dayFrom(0)], () => {
+      const due = ticketProperty(ark, { label: "Due", value: w.due ? dueWords(w.due) : "No due date", mark: icon("schedule"), entries: [
+        { label: "No due date", current: !w.due, run: () => edit(id, { due: "" }) },
+        ...[["Today", 0], ["Tomorrow", 1], ["In a week", 7]].map(([label, days]) => ({ label, sub: dueWords(dayFrom(days), true), current: w.due === dayFrom(days), run: () => edit(id, { due: dayFrom(days) }) })),
+        { label: "Pick a date", run: () => setTimeout(() => {
+          const input = h("input.sched-input", { type: "date", value: readDue(w.due)?.day || dayFrom(0), "aria-label": "Due date" });
+          const menu = ark.popover(due.firstElementChild, [input], { end: true });
+          input.onkeydown = (e) => { if (e.key === "Enter" && input.value) { menu.close(); edit(id, { due: input.value }); } };
+          input.onblur = () => { if (input.value && input.value !== (readDue(w.due)?.day || dayFrom(0))) edit(id, { due: input.value }); };
+          input.focus();
+        }) },
+      ] });
+      duePart.append(due);
+    });
+    redraw(busyPart, busy && [busy[0], busy[1].state, busy[1].waits, running(w)], () => {
+      if (busy) {
+        const [tid, t] = busy;
+        busyPart.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.waits || (t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued")),
+          h("button.btn.ghost.small", { type: "button", onclick: () => ark.call("cancel_task", { task: tid }).catch((e) => ark.toast(e.message)) }, "Stop"));
+      }
+    });
 
-    clear(blocked);
-    blocked.hidden = !(w.blocked && w.state !== "done") && !asking(w);
-    if (asking(w)) blocked.append(h("div.bd-p-ask", icon("alert"), h("span", `${ownerName(w.owner)} is waiting for your answer`)));
-    if (w.blocked && w.state !== "done") {
-      blocked.append(h("div.bd-p-why", h("span", w.blocked),
-        h("button.bd-p-x", { type: "button", title: "Not blocked", "aria-label": "Not blocked", onclick: () => edit(id, { blocked: "" }) }, icon("x"))));
-    }
+    redraw(blocked, [w.state, w.blocked, asking(w) && ownerName(w.owner)], () => {
+      blocked.hidden = !(w.blocked && w.state !== "done") && !asking(w);
+      if (asking(w)) blocked.append(h("div.bd-p-ask", icon("alert"), h("span", `${ownerName(w.owner)} is waiting for your answer`)));
+      if (w.blocked && w.state !== "done") {
+        blocked.append(h("div.bd-p-why", h("span", w.blocked),
+          h("button.bd-p-x", { type: "button", title: "Not blocked", "aria-label": "Not blocked", onclick: () => edit(id, { blocked: "" }) }, icon("x"))));
+      }
+    });
 
     // The work done on it: each task, its answer and what it made.
-    clear(work);
     const runs = [...(w.tasks || [])].reverse().map((t) => [t, task(t)]).filter(([, t]) => t);
-    work.hidden = !runs.length;
-    for (const [tid, t] of runs) {
-      const said = t.result || t.error || "";
-      // The answer as the conversation shows it; a long one opens on a click.
-      const body = h("div.bd-p-said.prose", { title: tid, html: markdown(said) });
-      if (said.length > 280 && !opened.has(tid)) {
-        body.classList.add("more");
-        body.onclick = () => { body.classList.remove("more"); opened.add(tid); };
+    const shown = runs.map(([tid, t]) => [tid, t.owner, ownerName(t.owner), agentOf(t.owner)?.look, viewOf(t), t.state, t.result, t.error, t.outputs, t.finished_ms && ago(t.finished_ms)]);
+    redraw(work, shown, () => {
+      work.hidden = !runs.length;
+      for (const [tid, t] of runs) {
+        const said = t.result || t.error || "";
+        // The answer as the conversation shows it; a long one opens on a click.
+        const body = h("div.bd-p-said.prose", { title: tid, html: markdown(said) });
+        if (said.length > 280 && !opened.has(tid)) {
+          body.classList.add("more");
+          body.onclick = () => { body.classList.remove("more"); opened.add(tid); };
+        }
+        work.append(h("div.bd-p-run", { "data-tone": viewOf(t).tone },
+          h("div.bd-p-run-head", avatar(t.owner, 18), h("span", ownerName(t.owner)), h("span.bd-p-state", viewOf(t).word || t.state), t.finished_ms ? h("span.bd-p-ago", ago(t.finished_ms)) : null),
+          said ? body : null,
+          (t.outputs || []).length ? h("div.bd-p-files", t.outputs.map((a) =>
+            h("button.bd-p-file", { type: "button", title: a.name, onclick: () => ark.openArtifact(a.id) }, icon("file"), clip(a.name, 32)))) : null));
       }
-      work.append(h("div.bd-p-run", { "data-tone": viewOf(t).tone },
-        h("div.bd-p-run-head", avatar(t.owner, 18), h("span", ownerName(t.owner)), h("span.bd-p-state", viewOf(t).word || t.state), t.finished_ms ? h("span.bd-p-ago", ago(t.finished_ms)) : null),
-        said ? body : null,
-        (t.outputs || []).length ? h("div.bd-p-files", t.outputs.map((a) =>
-          h("button.bd-p-file", { type: "button", title: a.name, onclick: () => ark.openArtifact(a.id) }, icon("file"), clip(a.name, 32)))) : null));
-    }
+    });
 
-    clear(chat);
     const chatAt = destination(w, latestRun(w, task));
     const draftKey = `${ark.location?.runtime || ""}:${ark.location?.project || w.project}:${w.id}`;
     const draft = ticketDrafts.get(draftKey) || { text: "", attempt: null, receipt: null, sending: false };
     ticketDrafts.set(draftKey, draft);
-    const message = h("textarea.bd-p-message", { rows: 1, "aria-label": "Message", placeholder: "Message…", oninput: event => { draft.text = event.target.value; fitMessage(); send.disabled = unavailable || !draft.text.trim(); } });
-    message.value = draft.text;
-    const send = h("button.btn.ghost", { type: "submit", "aria-label": "Send message", title: "Send message" }, icon("arrow-up"));
-    const form = h("form.bd-p-chat-compose", message, send);
-    const unavailable = draft.sending;
-    send.disabled = unavailable || !draft.text.trim();
-    message.addEventListener("keydown", event => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
+    redraw(chat, [w.id, w.project, w.owner, w.title, chatAt, draft.sending, !!draft.attempt], () => {
+      const message = h("textarea.bd-p-message", { rows: 1, "aria-label": "Message", placeholder: "Message…", oninput: event => { draft.text = event.target.value; fitMessage(); send.disabled = unavailable || !draft.text.trim(); } });
+      message.value = draft.text;
+      const send = h("button.btn.ghost", { type: "submit", "aria-label": "Send message", title: "Send message" }, icon("arrow-up"));
+      const form = h("form.bd-p-chat-compose", message, send);
+      const unavailable = draft.sending;
+      send.disabled = unavailable || !draft.text.trim();
+      message.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }
+      });
+      const fitMessage = autosize(message);
+      if (draft.attempt) { message.readOnly = true; send.setAttribute("aria-label", "Retry sending"); send.title = "Retry sending"; }
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const text = message.value.trim();
+        if (!text || send.disabled) return;
+        if (draft.attempt && text !== draft.attempt.task.objective) { shell.status.textContent = "Retry the pending message before changing it"; return; }
+        send.disabled = true; draft.sending = true;
+        draw();
+        try {
+          if (!draft.attempt) {
+            const selected = await ark.call("work_get", { work: w.id, receipt: null });
+            const target = w.owner && w.owner !== PERSON ? { kind: "agent", name: w.owner } : null;
+            const compatible = target && selected.item.target?.kind === "agent" && selected.item.target.name === target.name;
+            const request = crypto.randomUUID();
+            draft.attempt = { request_id: request, receipt: compatible ? selected.active_receipt || null : null, target, task: { objective: text, item: w.id } };
+            if (!target) draft.creation = { request_id: request, spec: { name: `agent-${request.slice(0, 8)}`, role: w.title.slice(0, 500), allow_mutate: true } };
+          }
+          if (!draft.attempt.target) {
+            const agent = await ark.call("create_agent", draft.creation);
+            await ark.call("board_change", { item: w.id, change: { owner: agent.name } });
+            draft.attempt.target = { kind: "agent", name: agent.name };
+          }
+          draft.receipt ||= await ark.call("work_admit", draft.attempt);
+          const executed = await ark.call("work_execute", { receipt: draft.receipt.id });
+          ticketDrafts.delete(draftKey);
+          if (alive) await ark.openAgentChat(draft.attempt.target.name, { project: w.project, fallback: executed.conversation || draft.receipt.conversation });
+        } catch (error) { shell.status.textContent = error.message; }
+        finally { draft.sending = false; if (alive) draw(); }
+      };
+      if (chatAt.to !== "details") chat.append(h("button.bd-p-chat-open", { type: "button", onclick: () => goToChat(ark, chatAt, { project: w.project }) }, icon("chat"), h("span", "Conversation")));
+      chat.append(form);
+      if (focusedMessage) { message.focus({ preventScroll: true }); message.setSelectionRange(...messageSelection); }
     });
-    const fitMessage = autosize(message);
-    fitMessage();
-    if (draft.attempt) { message.readOnly = true; send.setAttribute("aria-label", "Retry sending"); send.title = "Retry sending"; }
-    form.onsubmit = async event => {
-      event.preventDefault();
-      const text = message.value.trim();
-      if (!text || send.disabled) return;
-      if (draft.attempt && text !== draft.attempt.task.objective) { shell.status.textContent = "Retry the pending message before changing it"; return; }
-      send.disabled = true; draft.sending = true;
-      for (const control of meta.querySelectorAll("button")) control.disabled = true;
-      try {
-        if (!draft.attempt) {
-          const selected = await ark.call("work_get", { work: w.id, receipt: null });
-          const target = w.owner && w.owner !== PERSON ? { kind: "agent", name: w.owner } : null;
-          const compatible = target && selected.item.target?.kind === "agent" && selected.item.target.name === target.name;
-          const request = crypto.randomUUID();
-          draft.attempt = { request_id: request, receipt: compatible ? selected.active_receipt || null : null, target, task: { objective: text, item: w.id } };
-          if (!target) draft.creation = { request_id: request, spec: { name: `agent-${request.slice(0, 8)}`, role: w.title.slice(0, 500), allow_mutate: true } };
-        }
-        if (!draft.attempt.target) {
-          const agent = await ark.call("create_agent", draft.creation);
-          await ark.call("board_change", { item: w.id, change: { owner: agent.name } });
-          draft.attempt.target = { kind: "agent", name: agent.name };
-        }
-        draft.receipt ||= await ark.call("work_admit", draft.attempt);
-        const executed = await ark.call("work_execute", { receipt: draft.receipt.id });
-        ticketDrafts.delete(draftKey);
-        if (alive) await ark.openAgentChat(draft.attempt.target.name, { project: w.project, fallback: executed.conversation || draft.receipt.conversation });
-      } catch (error) { shell.status.textContent = error.message; }
-      finally { draft.sending = false; if (alive) draw(); }
-    };
-    if (chatAt.to !== "details") chat.append(h("button.bd-p-chat-open", { type: "button", onclick: () => goToChat(ark, chatAt, { project: w.project }) }, icon("chat"), h("span", "Conversation")));
-    chat.append(form);
-    if (focusedMessage) { message.focus({ preventScroll: true }); message.setSelectionRange(...messageSelection); }
 
-    clear(history);
     const steps = [...(w.log || [])].reverse();
-    history.append(h("summary", `History · ${steps.length}`),
-      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", stepWords(s)), h("span.bd-p-ago", ago(s.at_ms)))));
+    redraw(history, steps.map((s) => [byName(s.by), stepWords(s), ago(s.at_ms)]), () => history.append(h("summary", `History · ${steps.length}`),
+      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", stepWords(s)), h("span.bd-p-ago", ago(s.at_ms))))));
   }
 
   const sync = () => {
@@ -962,6 +984,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
         id = p.id;
         editing = null;
         opened.clear();
+        drawn.clear();
         draw();
       }
     },

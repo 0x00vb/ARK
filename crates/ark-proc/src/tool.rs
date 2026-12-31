@@ -339,7 +339,8 @@ pub fn distill() -> ark_runtime::distill::Distiller {
     })
 }
 
-fn state_of(p: &Json) -> Option<State> {
+/// The state a process had in an action's answer.
+pub fn state_of(p: &Json) -> Option<State> {
     serde_json::from_value(p.get("state")?.clone()).ok()
 }
 

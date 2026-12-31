@@ -1314,6 +1314,81 @@ async fn a_change_made_before_a_restart_is_not_made_twice() {
     assert!(texts[1].contains("not run again"));
 }
 
+/// A resumed run that calls a command the stopped run had started, twice, after reading. Returns
+/// how many times it ran and what the model read.
+#[cfg(unix)]
+async fn command_again_after_a_restart(before: serde_json::Value) -> (usize, Vec<String>) {
+    let r = Restarts::with_processes(true);
+    let again = || {
+        calls(vec![(
+            "process.start",
+            json!({"command": "echo ran >> ran.txt"}),
+        )])
+    };
+    let m = Script::new(
+        "m",
+        vec![
+            again(),
+            calls(vec![("process.list", json!({}))]),
+            again(),
+            answer("ok"),
+        ],
+    );
+    let folder = r._dir.path().join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    r.ark
+        .engine()
+        .set_workspace(&r.project.id, &folder)
+        .unwrap();
+    let scope = {
+        let o = r.orch(&m, None);
+        o.spawn(
+            AgentSpec::new("w")
+                .model("m")
+                .tools(["process.*"])
+                .allow_mutate(true),
+        )
+        .await
+        .unwrap();
+        r.scope(&o)
+    };
+    r.left_open("t-dead0006", "running", json!({}));
+    let mut inv = ark_core::Invocation::new(
+        "process.start",
+        RiskTier::Mutate,
+        json!({"command": "echo ran >> ran.txt"}),
+    );
+    inv.mark_ok(before);
+    r.ark.engine().store.put_invocation(&scope, &inv).unwrap();
+
+    let o = r.orch(&m, None);
+    let done = o.wait("t-dead0006").await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let ran = std::fs::read_to_string(folder.join("ran.txt")).unwrap_or_default();
+    (ran.lines().count(), m.texts())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_stopped_with_ark_can_be_started_again() {
+    for state in ["stopped", "running", "ready"] {
+        let (ran, texts) = command_again_after_a_restart(json!({"id": "p1", "state": state})).await;
+        assert_eq!(ran, 1, "{state}: {texts:?}");
+        assert!(texts[1].contains("not run yet"), "{state}: {}", texts[1]);
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn after_a_restart_a_command_that_failed_runs_again_and_one_that_ended_well_does_not() {
+    let ended = |code: i32| json!({"id": "p1", "state": "exited", "code": code});
+    let (ran, texts) = command_again_after_a_restart(ended(1)).await;
+    assert_eq!(ran, 2, "{texts:?}");
+    let (ran, texts) = command_again_after_a_restart(ended(0)).await;
+    assert_eq!(ran, 0, "{texts:?}");
+    assert!(texts[1].contains("not run again"), "{}", texts[1]);
+}
+
 #[tokio::test]
 async fn a_run_whose_delegated_task_asks_the_person_does_not_end_for_silence() {
     let r = Restarts::new();

@@ -487,6 +487,7 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
     public let messages: [ChatMessage]
     public let model: ConversationModel?
     public let results: [ResultSummary]
+    public let turns: [ConversationTurn]?
 
     public init(
         activeTurnId: String? = nil,
@@ -495,7 +496,8 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
         chat: ChatSummary,
         messages: [ChatMessage],
         model: ConversationModel? = nil,
-        results: [ResultSummary]
+        results: [ResultSummary],
+        turns: [ConversationTurn]? = nil
     ) {
         self.activeTurnId = activeTurnId
         self.approvals = approvals
@@ -504,6 +506,29 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
         self.messages = messages
         self.model = model
         self.results = results
+        self.turns = turns
+    }
+}
+
+public struct ConversationTurn: Codable, Equatable, Sendable {
+    public let after: String?
+    public let id: String
+    public let parts: [TurnPart]
+    public let running: Bool
+    public let writing: String?
+
+    public init(
+        after: String? = nil,
+        id: String,
+        parts: [TurnPart],
+        running: Bool,
+        writing: String? = nil
+    ) {
+        self.after = after
+        self.id = id
+        self.parts = parts
+        self.running = running
+        self.writing = writing
     }
 }
 
@@ -585,19 +610,22 @@ public struct EventEnvelope: Codable, Equatable, Sendable {
     public let sequence: String
     public let terminal: TerminalEvent?
     public let type: String
+    public let words: LiveWords?
 
     public init(
         affects: [String],
         id: String,
         sequence: String,
         terminal: TerminalEvent? = nil,
-        type: String
+        type: String,
+        words: LiveWords? = nil
     ) {
         self.affects = affects
         self.id = id
         self.sequence = sequence
         self.terminal = terminal
         self.type = type
+        self.words = words
     }
 }
 
@@ -676,6 +704,22 @@ public struct Limits: Codable, Equatable, Sendable {
         self.terminalWriteBytes = terminalWriteBytes
         self.uploadBytes = uploadBytes
         self.uploadPartBytes = uploadPartBytes
+    }
+}
+
+public struct LiveWords: Codable, Equatable, Sendable {
+    public let chat: String
+    public let text: String
+    public let turn: String
+
+    public init(
+        chat: String,
+        text: String,
+        turn: String
+    ) {
+        self.chat = chat
+        self.text = text
+        self.turn = turn
     }
 }
 
@@ -1366,6 +1410,22 @@ public struct TitleInput: Codable, Equatable, Sendable {
         title: String
     ) {
         self.title = title
+    }
+}
+
+public struct TurnPart: Codable, Equatable, Sendable {
+    public let said: String?
+    public let stepCount: Int
+    public let steps: [String]
+
+    public init(
+        said: String? = nil,
+        stepCount: Int,
+        steps: [String]
+    ) {
+        self.said = said
+        self.stepCount = stepCount
+        self.steps = steps
     }
 }
 

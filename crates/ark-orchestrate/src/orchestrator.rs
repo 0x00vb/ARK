@@ -1241,16 +1241,30 @@ impl Orchestrator {
     /// Every stored event of one task: its lifecycle, its agent's runtime events, the
     /// delegations it made.
     pub fn task_trace(&self, task: &str) -> Result<Vec<OrchEvent>, OrchError> {
+        self.tasks_trace(&[task])
+    }
+
+    /// [`task_trace`](Self::task_trace) of several tasks, read once.
+    pub fn tasks_trace(&self, tasks: &[&str]) -> Result<Vec<OrchEvent>, OrchError> {
+        let stored = self
+            .inner
+            .engine
+            .store
+            .list_task_events(&self.inner.stream, tasks)?;
         let mut out = Vec::new();
-        let mut after = 0;
-        loop {
-            let batch = self.inner.events_after(after, 1000)?;
-            let Some(last) = batch.last() else { break };
-            after = last.seq;
-            out.extend(batch.into_iter().filter(|e| e.kind.concerns_task(task)));
+        for (seq, v) in stored {
+            let mut e: OrchEvent = serde_json::from_value(v)?;
+            e.seq = seq;
+            out.push(e);
         }
         self.inner.recall_words(&mut out)?;
         Ok(out)
+    }
+
+    /// What `task` has written since its last action, when it is one of this orchestrator's.
+    pub fn writing(&self, task: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap();
+        st.tasks.get(task).map(|t| t.writing.text().to_string())
     }
 
     /// The rule sets in the store; bind them to the project, an agent or a task.
@@ -2022,6 +2036,25 @@ fn changes_made(calls: &[ark_core::Invocation]) -> Vec<String> {
         })
         .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
         .collect()
+}
+
+/// The calls of a run that stopped, with each command as it ended: its call answers while the
+/// command goes on, and the command stops with ARK. One that had not ended was cut short, and one
+/// that failed may run again (the tests after a fix). Only one that ended well is done.
+fn as_they_ended(mut calls: Vec<ark_core::Invocation>) -> Vec<ark_core::Invocation> {
+    use ark_core::InvocationStatus as Status;
+    use ark_sdk::prelude::ark_proc;
+    for call in calls
+        .iter_mut()
+        .filter(|i| i.action == ark_proc::START && i.status == Status::Ok)
+    {
+        call.status = match ark_proc::state_of(&call.output) {
+            Some(ark_proc::State::Exited) if call.output["code"] == 0 => Status::Ok,
+            Some(ark_proc::State::Exited) => Status::Failed,
+            _ => Status::Running,
+        };
+    }
+    calls
 }
 
 /// The changes a resumed run had under way when it stopped, and a line each for its brief.
@@ -5542,11 +5575,11 @@ impl Inner {
         // not make them twice.
         let mut done = if resumed && task.submission.is_some() {
             match self.engine.work_calls(&scope, id) {
-                Ok(calls) => calls,
+                Ok(calls) => as_they_ended(calls),
                 Err(error) => return Attempt::Fatal(error.to_string()),
             }
         } else if resumed {
-            self.done_before(id, &scope)
+            as_they_ended(self.done_before(id, &scope))
         } else {
             Vec::new()
         };

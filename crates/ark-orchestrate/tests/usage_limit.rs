@@ -61,6 +61,37 @@ impl Provider for Limited {
     }
 }
 
+/// One model of a chain: its account's name, and whether it shows words before it answers
+/// or refuses.
+struct Model(&'static str, bool, Arc<Limited>);
+
+#[async_trait::async_trait]
+impl Provider for Model {
+    async fn complete(
+        &self,
+        system: &str,
+        messages: &[Message],
+        tools: &[ToolDef],
+    ) -> ark_model::Result<Completion> {
+        self.2.complete(system, messages, tools).await
+    }
+    async fn complete_streaming(
+        &self,
+        system: &str,
+        messages: &[Message],
+        tools: &[ToolDef],
+        on_text: ark_model::TextSink<'_>,
+    ) -> ark_model::Result<Completion> {
+        if self.1 {
+            on_text("half");
+        }
+        self.2.complete(system, messages, tools).await
+    }
+    fn describe(&self) -> String {
+        self.0.into()
+    }
+}
+
 fn in_an_hour() -> Option<u64> {
     Some(now_ms() + 3_600_000)
 }
@@ -99,6 +130,55 @@ impl Fixture {
             .build()
             .unwrap()
     }
+}
+
+impl Fixture {
+    /// An orchestrator whose model `chain` is one chain that stays where it moved.
+    fn chain(&self, first: Model, second: Model) -> Orchestrator {
+        let links: Vec<Arc<dyn Provider>> = vec![Arc::new(first), Arc::new(second)];
+        let chain: Arc<dyn Provider> = Arc::new(ark_model::Fallback::new(links).staying());
+        Orchestrator::builder(&self.ark, &self.project)
+            .configure_models(move |b| b.provider("chain", chain.clone()))
+            .build()
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_new_task_goes_back_to_the_preferred_model_once_its_limit_is_over() {
+    let f = Fixture::new();
+    let first = Limited::new(1, Some(now_ms() + 1500));
+    let second = Limited::new(0, None);
+    let o = f.chain(
+        Model("back-a sonnet", false, first.clone()),
+        Model("back-b gpt", false, second.clone()),
+    );
+    o.spawn(AgentSpec::new("w").model("chain")).await.unwrap();
+    let done = o.run("w", TaskSpec::new("work")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!((first.calls(), second.calls()), (1, 1));
+    tokio::time::sleep(Duration::from_millis(1700)).await;
+    let done = o.run("w", TaskSpec::new("more")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!((first.calls(), second.calls()), (2, 1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_limit_after_words_were_shown_goes_on_at_once_with_another_model() {
+    let f = Fixture::new();
+    let first = Limited::new(usize::MAX, None);
+    let second = Limited::new(0, None);
+    let o = f.chain(
+        Model("once-a sonnet", true, first.clone()),
+        Model("once-b gpt", false, second.clone()),
+    );
+    o.spawn(AgentSpec::new("w").model("chain")).await.unwrap();
+    let started = tokio::time::Instant::now();
+    let done = o.run("w", TaskSpec::new("work")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!((first.calls(), second.calls()), (1, 1));
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(10), "it waited {took:?}");
 }
 
 /// The task once it waits for the limit.

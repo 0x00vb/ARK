@@ -14,7 +14,7 @@ The owner runs agents on two subscriptions: OpenCode Go (DeepSeek v4) for mechan
 | Global chain | `ARK_MODEL_FALLBACK` (comma-separated specs) is added to the end of every chain, without repeats |
 | Where | `ark_model::build` builds a `Fallback` when the chain has more than one model. A model of the chain that cannot be built (not installed, no key) is left out with a warning; with none built, the first one's error |
 | A call | Goes to the first model that is not resting. A failed call moves to the next model and the failed one rests 5 minutes. When every model rests, all are tried in order. With all failing, the error names each |
-| A usage limit | With a reset time, the account is skipped by every chain until then, instead of 5 minutes (0187) |
+| A usage limit | The account is skipped by every chain until its reset, or for 5 minutes when it names none (0187) |
 | Not moved on | `NoModel`, `Malformed` and `Refused`: the harness sends these again to the same model (ADR 0050). A streaming call that already sent text keeps its error, so text is never shown twice |
 | What it says it is | `describe` and `model_id` are the model that answered last, so usage (`calls_by_model`) and traces show the model that did the work |
 | Capabilities | Pictures only if every model reads them; the smallest context window of the chain; tools stay with the host only if every model leaves them to it |

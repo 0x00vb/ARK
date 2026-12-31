@@ -2279,6 +2279,7 @@ const LIMIT_ASKS: u32 = 12;
 /// When a task a usage limit stopped runs again; `None`: it has waited long enough.
 pub fn limit_retry_at(resets_at_ms: Option<u64>, waits: u32, now: u64) -> Option<u64> {
     match resets_at_ms {
+        Some(ark_model::AT_ONCE) => Some(now),
         // A reset already past (a wrong clock, a stale answer) is not asked about at once.
         Some(at) => Some(at.max(now + 60_000)),
         None => (waits <= LIMIT_ASKS)

@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ark_os::time::now_ms;
 use async_trait::async_trait;
 
 use crate::usage::{limit, limited_until};
@@ -17,6 +18,9 @@ use crate::{
 
 /// How long a model whose call failed is skipped before it is asked again.
 pub const REST: Duration = Duration::from_secs(300);
+
+/// The reset time of a limit that need not be waited for: another model is ready.
+pub const AT_ONCE: u64 = u64::MAX;
 
 /// The separator between the models of a chain in a spec.
 pub const SEPARATOR: char = '>';
@@ -82,14 +86,16 @@ impl Fallback {
         *self.current.lock().unwrap() = i;
     }
 
-    /// A limit that says when it resets is kept for the account until then; any other
-    /// failure rests this link alone.
+    /// A limit is kept for the account, so every chain skips it: until its reset, or for
+    /// [`REST`] when it names none still to come. Any other failure rests this link alone.
     fn failed(&self, i: usize, e: &ProviderError) {
         match e {
-            ProviderError::UsageLimit {
-                resets_at_ms: Some(at),
-                ..
-            } => limit(&self.account(i), *at),
+            ProviderError::UsageLimit { resets_at_ms, .. } => {
+                let now = now_ms();
+                let rested = now + REST.as_millis() as u64;
+                let until = resets_at_ms.filter(|at| *at > now).unwrap_or(rested);
+                limit(&self.account(i), until)
+            }
             _ => self.resting_until.lock().unwrap()[i] = Some(Instant::now() + REST),
         }
     }
@@ -107,7 +113,7 @@ impl Fallback {
                     && self.account(j) != self.account(i)
             });
             if other {
-                *resets_at_ms = Some(ark_os::time::now_ms());
+                *resets_at_ms = Some(AT_ONCE);
             }
         }
         e
@@ -333,13 +339,14 @@ impl Provider for Fallback {
 mod tests {
     use super::*;
     use crate::{MockProvider, Usage};
-    use ark_os::time::now_ms;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// At its usage limit until `resets`, then answering. Counts the calls it got.
     struct Until {
         name: &'static str,
         resets: u64,
+        /// Whether its refusal names no reset time.
+        silent: bool,
         calls: AtomicUsize,
     }
 
@@ -347,6 +354,7 @@ mod tests {
         Arc::new(Until {
             name,
             resets: now_ms() + resets_in_ms,
+            silent: false,
             calls: AtomicUsize::new(0),
         })
     }
@@ -359,7 +367,8 @@ mod tests {
         async fn complete(&self, _s: &str, _m: &[Message], _t: &[ToolDef]) -> Result<Completion> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if now_ms() < self.resets {
-                return Err(limited(self.name, Some(self.resets)));
+                let resets = (!self.silent).then_some(self.resets);
+                return Err(limited(self.name, resets));
             }
             Ok(Completion {
                 content: format!("from {}", self.name),
@@ -401,6 +410,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_limit_with_no_reset_time_costs_one_refused_call_each_rest() {
+        let first = Arc::new(Until {
+            name: "acct-g sonnet",
+            resets: now_ms() + 3_600_000,
+            silent: true,
+            calls: AtomicUsize::new(0),
+        });
+        let second = until("acct-h gpt", 0);
+        // Every try of a task builds its chain anew.
+        let chain = || Fallback::new(vec![first.clone(), second.clone()]);
+        for _ in 0..3 {
+            assert_eq!(says(&chain()).await, "from acct-h gpt");
+        }
+        assert_eq!(first.calls.load(Ordering::SeqCst), 1);
+        limit("acct-g", 0); // the rest is over
+        assert_eq!(says(&chain()).await, "from acct-h gpt");
+        assert_eq!(first.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn a_staying_chain_keeps_the_model_it_moved_to_until_the_next_work() {
         let chain =
             Fallback::new(vec![until("acct-e sonnet", 300), until("acct-f gpt", 0)]).staying();
@@ -423,7 +452,7 @@ mod tests {
         let Err(ProviderError::UsageLimit { resets_at_ms, .. }) = e else {
             panic!("{e:?}")
         };
-        assert!(resets_at_ms.unwrap() <= now_ms(), "it waits for the reset");
+        assert_eq!(resets_at_ms, Some(AT_ONCE), "it waits for the reset");
     }
 
     struct Failing(&'static str, fn() -> ProviderError);

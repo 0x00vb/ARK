@@ -71,7 +71,7 @@ pub use catalog::{
 };
 pub use cli::{Cli, CliModel, CliStatus};
 pub use endpoints::{is_provider, Endpoint};
-pub use fallback::Fallback;
+pub use fallback::{Fallback, AT_ONCE};
 pub use mock::MockProvider;
 pub use ollama::Ollama;
 pub use openai::OpenAi;

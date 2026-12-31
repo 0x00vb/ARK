@@ -28,8 +28,8 @@ ready (0142, 0144) and runs a chain of models that falls back (0158). It ships n
 8. The chain ends with one model of every other ready subscription or local provider. An account
    at its usage limit is skipped until it resets, and work waits only when every model is at its
    limit. Work that moved stays with its model until its task ends; the next task starts with the
-   preferred one. A limit that stops a reply after its text was shown is tried again in a minute
-   when another model is ready.
+   preferred one. A limit that stops a reply after its text was shown is tried again at once when
+   another model is ready.
 9. A limit that is only near (90%) does not move work: the reset may be minutes away.
 
 ## Not yet

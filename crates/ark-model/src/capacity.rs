@@ -335,6 +335,9 @@ impl Provider for Limited {
     fn may_be_lent(&self) -> bool {
         self.inner.may_be_lent()
     }
+    fn start_over(&self) {
+        self.inner.start_over()
+    }
     async fn complete(
         &self,
         system: &str,

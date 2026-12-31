@@ -29,6 +29,8 @@ export const running = (work, task) => (work.tasks || []).some((id) => task(id) 
 /// The latest task of the item that has not ended, as `[id, task]`.
 export const openTask = (work, task) => [...(work.tasks || [])].reverse().map((id) => [id, task(id)]).find(([, t]) => t && !viewOf(t).ended);
 
-/// Waiting for the person: an agent asks a question on it, or it is blocked and theirs.
+/// Waiting for the person: an agent asks a question on it, or it is theirs, and blocked or left
+/// for them in To do by an agent.
 export const needsYou = (work, task, person) =>
-  work.state !== "done" && (asking(work, task) || (!!work.blocked && work.owner === person));
+  work.state !== "done" && (asking(work, task) || work.owner === person
+    && (!!work.blocked || work.state === "todo" && !!work.by && ![person, "you", "person", "chat"].includes(work.by)));

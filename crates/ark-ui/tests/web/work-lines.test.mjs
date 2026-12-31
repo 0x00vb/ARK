@@ -270,6 +270,104 @@ test("while a turn runs its last steps stay, older ones fold, the current one sa
   await context.close();
 });
 
+test("each message of a running turn keeps its own steps folded under it", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(async () => {
+    const { Thread } = await import("/js/conversation.js");
+    const box = document.createElement("div");
+    box.id = "told";
+    document.body.append(box);
+    const thread = new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {} });
+    thread.begin("Fix it");
+    const send = (type, activity) => thread.event({ kind: "event", event: { type, ok: true }, activity });
+    let n = 0;
+    const steps = (count) => {
+      for (; count; count--) {
+        const call = `c${++n}`;
+        send("tool_call", { kind: "tool", label: `Reading file ${n}`, call, action: "files.read" });
+        send("tool_result", { kind: "result", call, label: "12 lines" });
+      }
+    };
+    const say = (text) => thread.event({ kind: "text", text });
+    say("I will look at the sign-in.");
+    steps(3);
+    say("Found the cause.");
+    steps(6);
+    window.say = say;
+    window.end = () => thread.live.done({ ok: true, answer: "Fixed.", elapsed_ms: 9000 });
+  });
+  const box = page.locator("#told");
+  const lines = box.locator(".work-earlier");
+  assert.deepEqual(await lines.allInnerTexts(), ["3 steps", "2 earlier steps"]);
+  assert.equal(await box.locator(".act:visible").count(), 4);
+  await lines.first().click();
+  assert.equal(await box.locator(".act:visible").count(), 7, "only that message's steps open");
+  await lines.first().click();
+  await page.evaluate(() => window.say("Now the tests."));
+  assert.deepEqual(await lines.allInnerTexts(), ["3 steps", "6 steps"]);
+  await page.evaluate(() => window.end());
+  assert.equal(await box.locator(".act:visible, .work-earlier").count(), 0);
+  assert.equal(await box.locator(".prose:visible").count(), 3, "the messages stay");
+  await context.close();
+});
+
+test("a working turn drawn again folds per message and keeps the opened steps open", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    let n = 0;
+    const said = (label) => ({ kind: "narration", label });
+    const steps = (count) => Array.from({ length: count }, () => {
+      const call = `r${++n}`;
+      return [{ kind: "tool", label: `Reading file ${n}`, call, action: "files.read" }, { kind: "result", call, label: "12 lines" }];
+    }).flat();
+    const activity = [said("I will look at the sign-in."), ...steps(6), said("Found the cause."), ...steps(6)];
+    const draw = () => window.view.render([{ key: "app", input: "Fix it", activity, working: { label: "Working", since: Date.now() } }]);
+    draw();
+    window.more = () => { activity.push(...steps(1)); draw(); };
+  });
+  const lines = page.locator(".work-earlier");
+  assert.deepEqual(await lines.allInnerTexts(), ["6 steps", "2 earlier steps"]);
+  await lines.first().click();
+  await page.evaluate(() => window.more());
+  assert.deepEqual(await lines.allInnerTexts(), ["6 steps", "3 earlier steps"]);
+  assert.equal(await lines.first().getAttribute("aria-expanded"), "true");
+  assert.equal(await lines.last().getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator(".act:visible").count(), 10);
+  await context.close();
+});
+
+test("rows that come while the answer is written do not write it again", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    const activity = [{ kind: "tool", label: "Reading a file", call: "r1", action: "files.read" }, { kind: "result", call: "r1", label: "12 lines" }];
+    const turn = { key: "app", input: "Fix it", working: { label: "Working", since: Date.now() } };
+    window.draw = (streaming, row, end) => {
+      if (row) activity.push({ kind: "tool", label: row, call: row, action: "files.read" }, { kind: "result", call: row, label: "ok" });
+      window.view.render([{ ...turn, activity, streaming, ...(end ? { working: null, answer: end } : {}) }]);
+    };
+    window.draw("Fixed: it ");
+    window.draw("Fixed: it was the price.", "Checking one");
+    window.draw("Fixed: it was the price.", "Checking two");
+    // The text is drawn on the next frame.
+    return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+  });
+  const said = page.locator(".prose");
+  assert.deepEqual(await said.allInnerTexts(), ["Fixed: it was the price."]);
+  await page.evaluate(() => window.draw("", "Checking three", "Fixed: it was the price."));
+  assert.deepEqual(await said.allInnerTexts(), ["Fixed: it was the price."]);
+  assert.equal(await page.locator(".prose.answer").count(), 1);
+  await context.close();
+});
+
 // A stored turn drawn again and a live one that ends must say the same.
 const INTERRUPTED = "Interrupted before it finished.";
 const CUT = [
@@ -290,7 +388,7 @@ const DENIED = [
   { kind: "result", call: "a", label: "Permission denied", tone: "error" },
 ];
 for (const [name, activity, answered, notices, line] of [
-  ["interrupted and then done shows its answer, the stop a step", CUT, true, [], ""],
+  ["interrupted and then done keeps one line saying so", CUT, true, [], INTERRUPTED],
   ["with a failed step and an answer shows its answer, the failure a step", FAILED, true, [], ""],
   ["interrupted and never resumed keeps its notice", CUT.slice(0, 2), false, [INTERRUPTED], ""],
   ["with a step the person denied keeps its line", DENIED, true, [], "Writing notes.md"],
@@ -320,11 +418,12 @@ for (const [name, activity, answered, notices, line] of [
     const said = await box.locator(".notice").allInnerTexts();
     assert.deepEqual([...new Set(said)], notices, `${id}: what stays outside the steps`);
     assert.equal(await box.locator(".work-head:visible").allInnerTexts().then((t) => t.join()), line, `${id}: the problem line`);
-    if (answered && !line) {
-      assert.equal(await box.locator(".act:visible").count(), 0, `${id}: the steps stay folded`);
+    if (answered && activity !== DENIED) {
+      assert.equal(await box.locator(line ? '.work[data-open="true"]' : ".act:visible").count(), 0, `${id}: the steps stay folded`);
       await box.locator(".worked").click();
       await box.locator(`.act[data-status="${activity === CUT ? "cut" : "failed"}"]`).first().waitFor({ state: "visible" });
-      const order = await box.locator(".act-label").allInnerTexts();
+      assert.equal(await box.locator('.work[data-open="true"]').count(), 1, `${id}: one press opens them`);
+      const order = await box.locator(".act-label").allTextContents();
       assert.deepEqual(order, activity.filter((a) => a.kind === "tool" || a.kind === "stopped").map((a) => a.label), `${id}: each in its place`);
     }
   }

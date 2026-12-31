@@ -109,6 +109,15 @@ pub enum ProviderError {
     /// help until the person adds credit or picks another model.
     #[error("{detail}")]
     OutOfCredit { provider: String, detail: String },
+    /// A subscription's usage limit is reached. It passes when its window resets, in hours:
+    /// sending again now does not help, so the work waits. `words` is what the person reads.
+    #[error("{words}")]
+    UsageLimit {
+        provider: String,
+        words: String,
+        /// When the window resets (Unix milliseconds), when the provider said.
+        resets_at_ms: Option<u64>,
+    },
     /// The provider removed the model (HTTP 410). Sending again fails the same way.
     #[error("{model} was retired by {provider}. Pick another model.")]
     Retired { provider: String, model: String },
@@ -157,6 +166,7 @@ impl ProviderError {
             | ProviderError::Refused { .. } => true,
             ProviderError::Api { .. }
             | ProviderError::OutOfCredit { .. }
+            | ProviderError::UsageLimit { .. }
             | ProviderError::Retired { .. }
             | ProviderError::Away { .. }
             | ProviderError::MissingCredential(_)
@@ -454,12 +464,6 @@ pub type TextSink<'a> = &'a (dyn Fn(&str) + Send + Sync);
 /// A model backend. One required method; everything else is translation inside the impl.
 #[async_trait]
 pub trait Provider: Send + Sync {
-    /// All tool execution is returned to the host. Native provider tools cannot run.
-    /// Composite providers must require this from every possible execution branch.
-    fn host_controls_tools(&self) -> bool {
-        false
-    }
-
     /// An immutable view bound to this conversation. `None` keeps this provider unchanged.
     /// Wrappers forward binding and preserve their shared accounting state.
     fn for_conversation(
@@ -520,6 +524,11 @@ pub trait Provider: Send + Sync {
     /// writes all of it to the cache again. The harness then keeps a turn's own content out of
     /// the opening request. The default is no; wrappers forward to what they wrap.
     fn caches_system_prompt_whole(&self) -> bool {
+        false
+    }
+    /// Whether a call may go to a sign-in another computer lends ([`lent`]). The default is no;
+    /// wrappers forward to what they wrap.
+    fn may_be_lent(&self) -> bool {
         false
     }
     /// Whether this is a model at all. [`NoModel`] is not: nothing was chosen and nothing is

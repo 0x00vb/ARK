@@ -3,10 +3,12 @@
 use ark_interact::ark_orchestrate::{OrchError, Orchestrator, TaskRecord};
 use ark_interact::ark_sdk::prelude::ark_runtime::learn::Signal;
 use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving_peer, SIGN_IN_GRANT};
-use ark_interact::ark_sdk::prelude::ApprovalDecision;
-use serde_json::json;
+use ark_interact::ark_sdk::prelude::{ApprovalDecision, ApprovalRequest};
+use ark_protocol::MutationRequest;
+use serde_json::{json, Value};
 
-use super::Host;
+use super::install::{from_away, sign_in_is_here, Watch};
+use super::{ClientMutationError, Host};
 
 /// Which question is answered.
 pub(super) enum Asked<'a> {
@@ -44,6 +46,53 @@ fn gone() -> anyhow::Error {
 }
 
 impl Host {
+    /// `attention.answer`: the receipt's status, its words, and words of its own to show.
+    pub(super) async fn client_attention_answer(
+        self: &std::sync::Arc<Self>,
+        request: &MutationRequest,
+    ) -> Result<(&'static str, &'static str, Option<String>), ClientMutationError> {
+        let id = request
+            .target
+            .parse::<u64>()
+            .map(Value::from)
+            .unwrap_or_else(|_| Value::String(request.target.clone()));
+        let answer = json!({ "id": id, "decision": request.input["choiceId"] });
+        // A client of the protocol is a phone or another computer.
+        Ok(match from_away(true, self.call("approve", answer)).await {
+            Ok(reply) => {
+                let said = reply["installing"].as_str().map(Into::into);
+                ("completed", "Recorded", said)
+            }
+            Err(error)
+                if error.chain().any(|cause| {
+                    cause.is::<ark_store::StoreError>()
+                        || cause.is::<serde_json::Error>()
+                        || cause
+                            .downcast_ref::<ark_interact::ark_orchestrate::OrchError>()
+                            .is_some_and(|error| {
+                                matches!(
+                                    error,
+                                    ark_interact::ark_orchestrate::OrchError::Store(_)
+                                        | ark_interact::ark_orchestrate::OrchError::Json(_)
+                                )
+                            })
+                }) =>
+            {
+                return Err(ClientMutationError::Store(error));
+            }
+            Err(error) => match error.downcast_ref() {
+                // Not from here: the words say where to press it.
+                Some(ark_interact::ark_orchestrate::OrchError::NotAllowed(why)) => {
+                    ("refused", "", Some(why.clone()))
+                }
+                _ => {
+                    tracing::info!(%error, "approval answer was no longer applicable");
+                    ("no_longer_applicable", "Nothing changed", None)
+                }
+            },
+        })
+    }
+
     /// Answer one question, for every caller. A late answer (another client was first) is
     /// refused and teaches nothing.
     pub(super) fn answer_approval(
@@ -51,7 +100,12 @@ impl Host {
         asked: Asked<'_>,
         within: Within<'_>,
         decision: ApprovalDecision,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        let asked = match asked {
+            Asked::Kept(id) => self.install_card(id)?.map_or(Asked::Kept(id), Asked::Live),
+            live => live,
+        };
+        let mut installing = None;
         // The task and approval class a denial is learned for, when a task asked.
         let (asker, id) = match asked {
             Asked::Kept(question) => {
@@ -105,6 +159,12 @@ impl Host {
                         ),
                     }
                     answered_here(shown["request"]["class"].as_str())?;
+                    if decision == ApprovalDecision::AllowAlways {
+                        let request: ApprovalRequest =
+                            serde_json::from_value(shown["request"].clone())?;
+                        request.check_answer(decision).map_err(anyhow::Error::msg)?;
+                    }
+                    sign_in_is_here(&shown["request"], decision)?;
                     approvals.remove(&id).ok_or_else(gone)?
                 };
                 let request = &shown["request"];
@@ -112,7 +172,9 @@ impl Host {
                     .as_str()
                     .zip(request["class"].as_str())
                     .map(|(task, class)| (task.to_string(), class.to_string()));
+                let watch = Watch::of(request, decision);
                 self.send_answer(id, &shown, reply, decision)?;
+                installing = watch.map(|watch| self.watch_install(id, watch));
                 (asker, json!(id))
             }
         };
@@ -124,7 +186,7 @@ impl Host {
             self.learn_in_task(&task, denied);
         }
         self.emit(json!({ "kind": "approval_closed", "id": id }));
-        Ok(())
+        Ok(installing)
     }
 }
 
@@ -151,6 +213,40 @@ mod tests {
             }),
         )
         .await
+    }
+
+    /// An old client can still send "always" where only two answers were offered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn always_for_a_one_off_command_is_refused_and_the_question_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Arc::new(MockProvider::new("test", vec![]));
+        let ark = Ark::builder()
+            .store_root(dir.path())
+            .provider(provider)
+            .planner(false)
+            .critic(false)
+            .build()
+            .unwrap();
+        let project = ark.create_project("work", "test").unwrap();
+        let app = App::new("one-off")
+            .ark(ark)
+            .project(move |_| Ok(project.clone()));
+        let host = ArkUi::new(app).open().await.unwrap().0;
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let shown = json!({ "request": {
+            "action": "process.start", "summary": "run", "risk": "mutate",
+            "input": { "command": "npm install && npm run dev" },
+            "class": "process.start:npm install && npm run dev@", "preview": "",
+        } });
+        host.approvals.lock().unwrap().insert(7, (shown, reply));
+        let approve = |decision| host.call("approve", json!({ "id": 7, "decision": decision }));
+
+        let refused = approve("allow_always").await.unwrap_err().to_string();
+        assert!(refused.contains("cannot be always allowed"), "{refused}");
+        assert!(answer.try_recv().is_err());
+
+        approve("allow_once").await.unwrap();
+        assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::AllowOnce);
     }
 
     #[tokio::test(flavor = "multi_thread")]

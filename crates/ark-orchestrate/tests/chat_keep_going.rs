@@ -288,18 +288,26 @@ async fn the_tools_that_ask_for_a_short_closing_line_are_not_nudged() {
 }
 
 #[tokio::test]
-async fn chat_and_started_work_have_40_steps_and_an_explicit_limit_wins() {
+async fn chat_and_started_work_go_past_40_steps_and_an_explicit_limit_wins() {
     let w = world().await;
     let chat = w.o.start_thread("ceo").unwrap();
     w.o.run("ceo", said("zzloop chat").thread(&chat))
         .await
         .unwrap();
-    assert_eq!(*w.m.loops.lock().unwrap(), 40, "the person's chat turn");
+    assert_eq!(
+        *w.m.loops.lock().unwrap(),
+        ark_runtime::DEFAULT_STEPS,
+        "the person's chat turn"
+    );
     *w.m.loops.lock().unwrap() = 0;
     w.o.run("ceo", TaskSpec::new("zzloop started"))
         .await
         .unwrap();
-    assert_eq!(*w.m.loops.lock().unwrap(), 40, "started work");
+    assert_eq!(
+        *w.m.loops.lock().unwrap(),
+        ark_runtime::DEFAULT_STEPS,
+        "started work"
+    );
     *w.m.loops.lock().unwrap() = 0;
     w.o.run(
         "ceo",
@@ -340,7 +348,7 @@ async fn scheduled_work_runs_past_16_steps_with_the_unattended_budget() {
     );
     assert!(!run.ran_out);
     assert_eq!(run.budget, Budget::unattended());
-    assert_eq!(run.budget.max_steps, Some(ark_runtime::UNATTENDED_STEPS));
+    assert_eq!(run.budget.max_steps, Some(ark_runtime::DEFAULT_STEPS));
     assert_eq!(run.budget.max_tokens, Some(4_000_000));
     assert_eq!(run.budget.max_model_calls, Some(250));
     assert_eq!(run.budget.timeout_secs, Some(90 * 60));

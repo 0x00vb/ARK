@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use ark_account::pairing::PairingAssertionVerifier;
 use ark_interact::links::CLIENT_RESULT_BYTES;
+use ark_sdk::prelude::ark_runtime::per_agent::started_by_owner;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -44,6 +45,28 @@ pub enum Access {
     /// The saved tokens ([`Tokens`]); any address and `Host`. For a runtime other machines
     /// connect to, behind a TLS proxy or on a private network.
     Tokens(Tokens),
+}
+
+impl Check {
+    /// A saved token or session may be a phone or another computer. A signed-in page opened at
+    /// this computer's own address is the person here.
+    fn away(&self, req: &Request, port: u16, session: bool) -> bool {
+        matches!(self, Check::Tokens(_)) && !(session && page_here(req, port))
+    }
+}
+
+fn loopback_host(host: &str, port: u16) -> bool {
+    host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}")
+}
+
+/// A browser names both addresses itself; a proxy in front names another one, or says for whom
+/// it forwards.
+fn page_here(req: &Request, port: u16) -> bool {
+    let local = |host: Option<&str>| host.is_some_and(|h| loopback_host(h, port));
+    local(req.header("host"))
+        && local(req.header("origin").and_then(|o| o.strip_prefix("http://")))
+        && req.header("x-forwarded-for").is_none()
+        && req.header("forwarded").is_none()
 }
 
 /// Account binding for one registered runtime route.
@@ -396,6 +419,9 @@ async fn serve_with(
                 // Computers may dial in, and this runtime dials the one it joined (ADR 0138).
                 if let Some(c) = host.computers_handle() {
                     c.use_tokens(tokens.clone());
+                    if let Some(pairing) = &account_pairing {
+                        c.owned_by(&pairing.owner_subject);
+                    }
                     host.resume_handoffs();
                     host.watch_removed_computers();
                 }
@@ -987,7 +1013,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             .await
         }
     };
-    let mut places = Places {
+    let places = Places {
         kept: vec![open],
         working: Some(working),
         streams: Arc::clone(&limits.streams),
@@ -1002,10 +1028,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     }
     let token_authed = match check {
         Check::OneTime(token) => {
-            let host_ok = matches!(
-                req.header("host"),
-                Some(h) if h == format!("127.0.0.1:{port}") || h == format!("localhost:{port}")
-            );
+            let host_ok = req.header("host").is_some_and(|h| loopback_host(h, port));
             if !host_ok {
                 return respond(
                     &mut sock,
@@ -1063,6 +1086,144 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     if changes && (session.is_some() || req.path == "/session") && !req.same_origin() {
         return respond(&mut sock, "403 Forbidden", "text/plain", b"origin").await;
     }
+    // The owner's window, or a device they signed in: said here once for every route.
+    let owners = authed || (client_authed && !hub_read);
+    let caller = Caller {
+        away: check.away(&req, port, session.is_some()),
+        session,
+        client_credential,
+        cookie,
+        authed,
+        hub_authed,
+        hub_read,
+        client_authed,
+        external_client_authed,
+        native_push_authed,
+    };
+    let serving = Serving {
+        host: &host,
+        assets: &assets,
+        check,
+        entry,
+        surface,
+        account_pairing,
+        route_id,
+        provider_authorization,
+        provider_listener_id,
+        members: &members,
+        dialed,
+    };
+    let answer = Box::pin(route(sock, &req, caller, serving, places));
+    started_by_owner(owners, answer).await
+}
+
+/// Who a request is from, as [`handle`] found.
+struct Caller<'a> {
+    /// The person may be at another device than this computer ([`Check::away`]).
+    away: bool,
+    session: Option<String>,
+    client_credential: &'a str,
+    cookie: Cookie,
+    authed: bool,
+    hub_authed: bool,
+    /// One of the few reads a hub makes for its own clients.
+    hub_read: bool,
+    client_authed: bool,
+    external_client_authed: bool,
+    native_push_authed: bool,
+}
+
+/// What a request is served with: the parts of its [`RequestContext`].
+struct Serving<'a> {
+    host: &'a Arc<Host>,
+    assets: &'a Option<Arc<Assets>>,
+    check: &'a Check,
+    entry: &'a Option<String>,
+    surface: ListenerSurface,
+    account_pairing: &'a Option<AccountPairing>,
+    route_id: &'a Option<String>,
+    provider_authorization: Option<Arc<ark_model::authorization::ClaudeAuthorization>>,
+    provider_listener_id: Option<String>,
+    members: &'a tokio::sync::mpsc::Sender<(String, tokio::io::DuplexStream)>,
+    dialed: bool,
+}
+
+/// `POST` [`crate::dial::JOIN_PATH`]: a computer trades its code for its place here.
+async fn computer_joins<S: AsyncRead + AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    tokens: &Tokens,
+    computers: &crate::computers::Computers,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    let body: Value = serde_json::from_slice(body).unwrap_or_default();
+    let said = |key: &str| body[key].as_str().unwrap_or("");
+    let (status, answer) = if !crate::access::is_hub_token(said("token")) {
+        // Only a hub token: never an owner's power here. A computer older than hub tokens
+        // sends an owner token; its code stays unused.
+        let words = json!({ "error": "Update ARK on this computer" });
+        ("400 Bad Request", words)
+    } else if let Some(new) = tokens.redeem_computer_named(said("code"))? {
+        let asked = match new.name.as_str() {
+            "" => said("name"),
+            named => named,
+        };
+        let (id, name) = match computers.joined(&new, said("was"), asked, said("token")) {
+            Ok(kept) => kept,
+            Err(e) => {
+                let _ = tokens.revoke_computer(&new.id);
+                return Err(e);
+            }
+        };
+        host.emit(json!({ "kind": "computer_joined", "name": name }));
+        let answer = json!({ "computer": id, "credential": new.credential, "name": name });
+        ("200 OK", answer)
+    } else {
+        let words = json!({ "error": "That code did not work. Make a new one there: Settings › Computers." });
+        ("401 Unauthorized", words)
+    };
+    respond(
+        sock,
+        status,
+        "application/json",
+        answer.to_string().as_bytes(),
+    )
+    .await
+}
+
+/// Answer one request whose caller is known.
+async fn route<S: AsyncRead + AsyncWrite + Unpin>(
+    mut sock: S,
+    req: &Request,
+    caller: Caller<'_>,
+    serving: Serving<'_>,
+    mut places: Places,
+) -> anyhow::Result<()> {
+    let Caller {
+        away,
+        session,
+        client_credential,
+        cookie,
+        authed,
+        hub_authed,
+        hub_read,
+        client_authed,
+        external_client_authed,
+        native_push_authed,
+    } = caller;
+    let Serving {
+        host,
+        assets,
+        check,
+        entry,
+        surface,
+        account_pairing,
+        route_id,
+        provider_authorization,
+        provider_listener_id,
+        members,
+        dialed,
+    } = serving;
     match (req.method.as_str(), req.path.as_str()) {
         // A computer joins with a code and dials out here (ADR 0138). Its credential opens
         // these two routes and nothing else: no other check reads computer credentials.
@@ -1073,58 +1234,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             if !computers.can_invite() {
                 return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
             }
-            let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
-            let token = body["token"].as_str().unwrap_or("");
-            // Only a hub token: never an owner's power here. A computer older than hub tokens
-            // sends an owner token; its code stays unused.
-            if !crate::access::is_hub_token(token) {
-                return respond(
-                    &mut sock,
-                    "400 Bad Request",
-                    "application/json",
-                    br#"{"error":"Update ARK on this computer"}"#,
-                )
-                .await;
-            }
-            let Some(redeemed) =
-                tokens.redeem_computer_named(body["code"].as_str().unwrap_or(""))?
-            else {
-                let words = json!({ "error": "That code did not work. Make a new one there: Settings › Computers." });
-                return respond(
-                    &mut sock,
-                    "401 Unauthorized",
-                    "application/json",
-                    words.to_string().as_bytes(),
-                )
-                .await;
-            };
-            let crate::access::RedeemedComputer {
-                id,
-                credential,
-                name,
-            } = redeemed;
-            // The name the code was made for wins over the name the computer gives itself.
-            let asked = if name.is_empty() {
-                body["name"].as_str().unwrap_or("")
-            } else {
-                name.as_str()
-            };
-            let name = match computers.joined(&id, asked, token) {
-                Ok(name) => name,
-                Err(e) => {
-                    let _ = tokens.revoke_computer(&id);
-                    return Err(e);
-                }
-            };
-            host.emit(json!({ "kind": "computer_joined", "name": name }));
-            let answer = json!({ "computer": id, "credential": credential, "name": name });
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                answer.to_string().as_bytes(),
-            )
-            .await
+            computer_joins(&mut sock, host, tokens, &computers, &req.body).await
         }
         ("POST", crate::dial::REACH_PATH) if surface == ListenerSurface::Full => {
             let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
@@ -1210,7 +1320,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             }) else {
                 return respond(&mut sock, "400 Bad Request", "text/plain", b"websocket").await;
             };
-            sock.write_all(crate::dial::upgrade_answer(key).as_bytes())
+            let again = computers.dialed(&id, req.bearer_token())?;
+            sock.write_all(crate::dial::upgrade_answer(key, again).as_bytes())
                 .await?;
             let ws = crate::dial::server(sock).await;
             places.release();
@@ -1246,7 +1357,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 places.waiting();
                 return busy(&mut sock).await;
             }
-            lend_stream(sock, &host, &req.body).await
+            lend_stream(sock, host, &req.body).await
         }
         // A port of this computer for the runtime that links it (ADR 0164): an owner or hub
         // token in the header. Never a cookie, a query token, a client or a computer.
@@ -1509,6 +1620,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(client_authed.then(|| "tasks.list".to_string()))
+                .chain(client_authed.then(later_capabilities).into_iter().flatten())
                 .chain(client_authed.then(|| "tasks.change".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
@@ -1837,7 +1949,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::home(&host).await?;
+            let body = crate::client::home(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -1846,43 +1958,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             )
             .await
         }
-        ("GET", "/client/v1/done") => {
-            if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
-            }
-            let body = crate::client::done(&host).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
-        }
-        ("GET", "/client/v1/tasks") => {
-            if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
-            }
-            let body = crate::client::tasks(&host).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
+        ("GET", path) if is_client_read(path) => {
+            client_read(&mut sock, host, client_authed, hub_read, path).await
         }
         ("GET", "/client/v1/chats") => {
             if !client_authed {
@@ -1894,7 +1971,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::chats(&host).await?;
+            let body = crate::client::chats(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -1923,7 +2000,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     row.insert("commands".into(), client_commands(program));
                 }
             }
-            let body = json!({ "agents": agents });
+            let body = json!({ "agents": agents, "links": host.client_agent_links(&agents)? });
             respond(
                 &mut sock,
                 "200 OK",
@@ -2000,7 +2077,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::projects(&host).await?;
+            let body = crate::client::projects(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -2047,7 +2124,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = crate::client::computers(&host).await?;
+            let body = crate::client::computers(host).await?;
             respond(
                 &mut sock,
                 "200 OK",
@@ -2080,7 +2157,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_open(&host, &owner, &request).await {
+            match crate::client::terminal_open(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2125,7 +2202,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_read(&host, &owner, &request).await {
+            match crate::client::terminal_read(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2170,7 +2247,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_write(&host, &owner, &request).await {
+            match crate::client::terminal_write(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2215,7 +2292,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_resize(&host, &owner, &request).await {
+            match crate::client::terminal_resize(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2260,7 +2337,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             };
             let owner = client_device_id(client_credential);
-            match crate::client::terminal_end(&host, &owner, &request).await {
+            match crate::client::terminal_end(host, &owner, &request).await {
                 Ok(body) => {
                     respond(
                         &mut sock,
@@ -2323,7 +2400,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .map(str::to_owned)
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             match crate::client::create_chat(
-                &host,
+                host,
                 &device,
                 &input.project,
                 &request_id,
@@ -2419,7 +2496,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             };
-            let host = Arc::clone(&host);
+            let host = Arc::clone(host);
             let chat = chat.to_string();
             let result = result.to_string();
             let file = tokio::task::spawn_blocking(move || {
@@ -2504,14 +2581,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                 };
             }
-            let body = crate::client::conversation(&host, id).await?;
-            respond(
-                &mut sock,
-                "200 OK",
-                "application/json",
-                body.to_string().as_bytes(),
-            )
-            .await
+            respond_client_chat(&mut sock, host, id).await
         }
         ("POST", "/client/v1/mutations") => {
             if !client_authed {
@@ -2903,60 +2973,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 places.waiting();
                 return busy(&mut sock).await;
             }
-            let mut receiver = host.subscribe();
-            sock.write_all(
-                format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: keep-alive\r\n\r\n: ready\n\n")
-                    .as_bytes(),
-            )
-            .await?;
-            match host.client_event_replay(after) {
-                Some(events) => {
-                    for event in events {
-                        if credential.0.check(&credential.1).is_none() {
-                            return Ok(());
-                        }
-                        write_client_event(&mut sock, &host, &owner, &event).await?;
-                    }
-                }
-                None => {
-                    if credential.0.check(&credential.1).is_none() {
-                        return Ok(());
-                    }
-                    write_resync_event(&mut sock, after).await?
-                }
-            }
-            let (mut peer, mut output) = tokio::io::split(sock);
-            let mut unexpected = [0u8; 1];
-            let mut credential_check = tokio::time::interval(std::time::Duration::from_millis(250));
-            let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
-            loop {
-                tokio::select! {
-                    closed = peer.read(&mut unexpected) => { closed?; return Ok(()); }
-                    event = receiver.recv() => match event {
-                        Ok(event) => {
-                            if credential.0.check(&credential.1).is_none() {
-                                return Ok(());
-                            }
-                            write_client_event(&mut output, &host, &owner, &event).await?
-                        },
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            if credential.0.check(&credential.1).is_none() {
-                                return Ok(());
-                            }
-                            write_resync_event(&mut output, after).await?
-                        }
-                        Err(_) => return Ok(()),
-                    },
-                    _ = credential_check.tick() => {
-                        if credential.0.check(&credential.1).is_none() {
-                            return Ok(());
-                        }
-                    }
-                    _ = ping.tick() => {
-                        output.write_all(b": ping\n\n").await?;
-                    }
-                }
-            }
+            let words = req.query("words") == Some("1");
+            stream_client_events(sock, host, owner, credential, after, words).await
         }
         ("GET", "/session") => {
             // `pairing`: a device without a link signs in here with a code (ADR 0047).
@@ -3133,7 +3151,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     "only this computer's window opens a port here"
                 ))
             } else if authed {
-                host.call(&method, params).await
+                crate::host::from_away(away, host.call(&method, params)).await
             } else {
                 host.hub_call(&method, params).await
             } {
@@ -3404,6 +3422,39 @@ fn client_pair_response(paired: &crate::access::Session) -> anyhow::Result<Vec<u
     })?)
 }
 
+/// Answers with the chat `id` of this computer, or says why it cannot.
+async fn respond_client_chat<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    id: &str,
+) -> anyhow::Result<()> {
+    match crate::client::conversation(host, id).await {
+        Ok(body) => {
+            let body = body.to_string();
+            respond(sock, "200 OK", "application/json", body.as_bytes()).await
+        }
+        Err(error) if crate::client::is_missing(&error) => {
+            client_error(
+                sock,
+                "chat_missing",
+                "That chat is no longer available.",
+                "404 Not Found",
+            )
+            .await
+        }
+        Err(error) => {
+            tracing::error!("could not read client chat: {error:#}");
+            client_error(
+                sock,
+                "chat_unavailable",
+                "That chat could not be opened. Try again.",
+                "500 Internal Server Error",
+            )
+            .await
+        }
+    }
+}
+
 async fn client_error<S: AsyncWrite + Unpin>(
     sock: &mut S,
     code: &str,
@@ -3443,6 +3494,130 @@ fn client_mutation_epoch(credential: &str) -> String {
 
 fn client_device_id(credential: &str) -> String {
     format!("{:x}", Sha256::digest(credential.as_bytes()))
+}
+
+/// What a paired client can read and do beyond what every client can.
+fn later_capabilities() -> [String; 4] {
+    ["notes.read", "changes.read", "tasks.create", "tasks.due"].map(String::from)
+}
+
+/// Whether `path` is one of the lists and pages [`client_read`] answers.
+fn is_client_read(path: &str) -> bool {
+    matches!(
+        path,
+        "/client/v1/done" | "/client/v1/tasks" | "/client/v1/notes"
+    ) || path.starts_with("/client/v1/notes/")
+        || client_changes_path(path).is_some()
+}
+
+fn client_changes_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/client/v1/chats/")?
+        .strip_suffix("/changes")
+        .filter(|chat| !chat.contains('/'))
+}
+
+/// What a paired device reads of Desktop's lists: what was done, the tasks and the notes.
+async fn client_read<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    authed: bool,
+    hub: bool,
+    path: &str,
+) -> anyhow::Result<()> {
+    if !authed {
+        return client_error(
+            sock,
+            "signed_out",
+            "This device is no longer connected. Pair it again.",
+            "401 Unauthorized",
+        )
+        .await;
+    }
+    if let Some(id) = client_changes_path(path) {
+        // The runtime this computer joined reads the changes, which carry file text, only of
+        // a chat this computer made for it (ADR 0138): never of the person's own.
+        if hub && !host.is_anchor(id) {
+            return client_error(
+                sock,
+                "chat_missing",
+                "The changes of this chat are read on its computer.",
+                "404 Not Found",
+            )
+            .await;
+        }
+        return client_changes(sock, host, id).await;
+    }
+    let body = match path {
+        "/client/v1/done" => crate::client::done(host).await?,
+        "/client/v1/tasks" => crate::client::tasks(host).await?,
+        _ => {
+            let mut notes = crate::client::notes(host).await?;
+            match path.strip_prefix("/client/v1/notes/") {
+                None => {
+                    let rows: Vec<_> = notes.into_iter().map(crate::client::note_row).collect();
+                    serde_json::json!({ "items": rows })
+                }
+                Some(id) => {
+                    let Some(at) = notes.iter().position(|note| note["id"] == id) else {
+                        return client_error(
+                            sock,
+                            "note_missing",
+                            "That note is gone, or its computer is not answering.",
+                            "404 Not Found",
+                        )
+                        .await;
+                    };
+                    notes.swap_remove(at)
+                }
+            }
+        }
+    };
+    respond(
+        sock,
+        "200 OK",
+        "application/json",
+        body.to_string().as_bytes(),
+    )
+    .await
+}
+
+/// What a chat changed, read on the computer the chat runs on.
+async fn client_changes<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    id: &str,
+) -> anyhow::Result<()> {
+    let read = match host.client_mirror_chat(id) {
+        Some((placed, chat)) => match host.client_mirror_changes(&placed, &chat, id).await {
+            Ok(body) => Some(body),
+            Err(error) => {
+                // The computer's own refusal is its answer; anything else is the way there.
+                let (code, status) =
+                    match error.downcast_ref::<ark_interact::remote::ProtocolError>() {
+                        Some(said) => (said.code.as_str(), "404 Not Found"),
+                        None => ("computer_unavailable", "503 Service Unavailable"),
+                    };
+                return client_error(sock, code, &error.to_string(), status).await;
+            }
+        },
+        None => crate::client::changes(host, id).await?,
+    };
+    let Some(body) = read else {
+        return client_error(
+            sock,
+            "chat_missing",
+            "That chat no longer exists.",
+            "404 Not Found",
+        )
+        .await;
+    };
+    respond(
+        sock,
+        "200 OK",
+        "application/json",
+        body.to_string().as_bytes(),
+    )
+    .await
 }
 
 fn client_result_path(path: &str) -> Option<(&str, &str)> {
@@ -3739,7 +3914,96 @@ fn client_event(
         event_type,
         affects,
         terminal,
+        words: None,
     }))
+}
+
+/// A native client's event stream: what it missed since `after`, then each change until it leaves
+/// or its credential ends. With `words`, also the words an agent is writing.
+async fn stream_client_events<S: AsyncRead + AsyncWrite + Unpin>(
+    mut sock: S,
+    host: &Host,
+    owner: String,
+    credential: (Tokens, String),
+    after: u64,
+    words: bool,
+) -> anyhow::Result<()> {
+    let mut receiver = host.subscribe();
+    sock.write_all(
+        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: keep-alive\r\n\r\n: ready\n\n")
+            .as_bytes(),
+    )
+    .await?;
+    match host.client_event_replay(after) {
+        Some(events) => {
+            for event in events {
+                if credential.0.check(&credential.1).is_none() {
+                    return Ok(());
+                }
+                write_client_event(&mut sock, host, &owner, &event).await?;
+            }
+        }
+        None => {
+            if credential.0.check(&credential.1).is_none() {
+                return Ok(());
+            }
+            write_resync_event(&mut sock, after).await?
+        }
+    }
+    let (mut peer, mut output) = tokio::io::split(sock);
+    let mut unexpected = [0u8; 1];
+    let mut credential_check = tokio::time::interval(std::time::Duration::from_millis(250));
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+    // Asked with `words=1`: the turns that wrote since the last flush. A model streams
+    // many pieces a second and a phone gets all the words each time, so they are
+    // gathered and sent a few times a second.
+    let mut writing = std::collections::HashMap::new();
+    let mut flush = tokio::time::interval(WORDS_EVERY);
+    flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut sequence = after;
+    loop {
+        tokio::select! {
+            closed = peer.read(&mut unexpected) => { closed?; return Ok(()); }
+            event = receiver.recv() => match event {
+                Ok(event) => {
+                    if credential.0.check(&credential.1).is_none() {
+                        return Ok(());
+                    }
+                    sequence = event["seq"].as_u64().unwrap_or(sequence);
+                    if words && event["kind"] == "orch_text" {
+                        let of = |key: &str| event[key].as_str().unwrap_or("").to_string();
+                        writing.insert(of("task"), (of("project"), of("agent")));
+                    }
+                    write_client_event(&mut output, host, &owner, &event).await?
+                },
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    if credential.0.check(&credential.1).is_none() {
+                        return Ok(());
+                    }
+                    write_resync_event(&mut output, after).await?
+                }
+                Err(_) => return Ok(()),
+            },
+            _ = credential_check.tick() => {
+                if credential.0.check(&credential.1).is_none() {
+                    return Ok(());
+                }
+            }
+            _ = ping.tick() => {
+                output.write_all(b": ping\n\n").await?;
+            }
+            _ = flush.tick(), if !writing.is_empty() => {
+                if credential.0.check(&credential.1).is_none() {
+                    return Ok(());
+                }
+                for (task, (project, agent)) in writing.drain() {
+                    if let Some(words) = host.client_live_words(&project, &agent, &task) {
+                        write_words_event(&mut output, sequence, words).await?;
+                    }
+                }
+            }
+        }
+    }
 }
 
 async fn write_client_event<S: AsyncWrite + Unpin>(
@@ -3757,6 +4021,30 @@ async fn write_client_event<S: AsyncWrite + Unpin>(
     Ok(())
 }
 
+/// How often a stream that asked for live words sends them.
+const WORDS_EVERY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Live words are no change to read again: no `id:` line, and the last change's sequence.
+async fn write_words_event<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    sequence: u64,
+    words: ark_protocol::LiveWords,
+) -> anyhow::Result<()> {
+    let event = ark_protocol::EventEnvelope {
+        id: format!("words-{}", words.turn),
+        sequence: ark_protocol::DecimalString::new(sequence.to_string())
+            .map_err(anyhow::Error::msg)?,
+        event_type: "orch_text".into(),
+        affects: Vec::new(),
+        terminal: None,
+        words: Some(words),
+    };
+    let body = serde_json::to_string(&event)?;
+    sock.write_all(format!("data: {body}\n\n").as_bytes())
+        .await?;
+    Ok(())
+}
+
 async fn write_resync_event<S: AsyncWrite + Unpin>(sock: &mut S, after: u64) -> anyhow::Result<()> {
     let event = ark_protocol::EventEnvelope {
         id: format!("resync-{after}"),
@@ -3765,6 +4053,7 @@ async fn write_resync_event<S: AsyncWrite + Unpin>(sock: &mut S, after: u64) -> 
         event_type: "resync".into(),
         affects: vec!["home".into(), "chats".into(), "openChat".into()],
         terminal: None,
+        words: None,
     };
     let body = serde_json::to_string(&event)?;
     sock.write_all(format!("id: {}\ndata: {body}\n\n", event.id).as_bytes())
@@ -3790,6 +4079,36 @@ fn client_commands(program: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_here_is_one_the_browser_opened_at_this_computer() {
+        let page = |host: &str, origin: &str, forwarded: bool| {
+            let mut headers = vec![
+                ("Host".to_string(), host.to_string()),
+                ("Origin".to_string(), origin.to_string()),
+            ];
+            if forwarded {
+                headers.push(("X-Forwarded-For".into(), "10.0.0.2".into()));
+            }
+            let req = Request {
+                method: "POST".into(),
+                path: "/rpc".into(),
+                query: String::new(),
+                headers,
+                body: Vec::new(),
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let check = Check::Tokens(Tokens::in_store(dir.path()));
+            // Without the session cookie a token is away wherever it comes from.
+            assert!(check.away(&req, 80, false));
+            !check.away(&req, 80, true)
+        };
+        assert!(page("127.0.0.1:80", "http://127.0.0.1:80", false));
+        assert!(page("localhost:80", "http://localhost:80", false));
+        assert!(!page("mac.example", "https://mac.example", false));
+        assert!(!page("127.0.0.1:80", "https://mac.example", false));
+        assert!(!page("127.0.0.1:80", "http://127.0.0.1:80", true));
+    }
 
     /// A stream, a reach waiting on another computer and a carried dial each give back the
     /// places a short request needs.

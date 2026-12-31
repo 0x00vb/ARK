@@ -166,3 +166,73 @@ fn a_restart_during_a_sign_in_asks_again() {
         orch.wait(&id).await.unwrap();
     });
 }
+
+#[test]
+fn a_restart_during_an_install_asks_again() {
+    // A computer whose `brew` never gets to put a `bun` there.
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let brew = bin.join("brew");
+    std::fs::write(&brew, "#!/bin/sh\n/bin/sleep 3\n").unwrap();
+    let run = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&brew, run).unwrap();
+    // Each runtime is one run of the app: dropping it stops everything it was doing.
+    let app = || tokio::runtime::Runtime::new().unwrap();
+    let open = || {
+        let shell = Shell::fixed("/bin/sh", vec![("PATH".into(), bin.clone().into())]);
+        let procs = Processes::with_shell(dir.path().join("processes"), shell).unwrap();
+        let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+            let ran = req.messages.iter().any(|m| m.tool_call_id.is_some());
+            let call = ToolCall {
+                id: "c0".into(),
+                name: "process.start".into(),
+                arguments: json!({ "command": "bun run dev" }),
+            };
+            Completion {
+                content: if ran { "done".into() } else { String::new() },
+                tool_calls: if ran { vec![] } else { vec![call] },
+                usage: Usage::measured(10, 1),
+            }
+        }));
+        let ark = Ark::builder()
+            .store_root(dir.path())
+            .provider(model.clone())
+            .processes_with(procs.clone())
+            .build()
+            .unwrap();
+        let project = ark.find_or_create_project("team", "a test").unwrap();
+        let (window, cards) = ChannelApprover::channel();
+        let gate = Installer::new(Arc::new(window), Installs::new(procs));
+        let orch = Orchestrator::builder(&ark, &project)
+            .configure_models(move |m| m.provider("m", model as Arc<dyn Provider>))
+            .approvals(Arc::new(ApprovalGate::new(Arc::new(gate))))
+            .build()
+            .unwrap();
+        (orch, cards)
+    };
+
+    let first = app();
+    let id = first.block_on(async {
+        let (orch, mut cards) = open();
+        let agent = AgentSpec::new("w").model("m").tools(["process.*"]);
+        orch.spawn(agent).await.unwrap();
+        let id = orch.submit("w", TaskSpec::new("run it")).unwrap();
+        let asked = card(&mut cards).await;
+        let shown = serde_json::to_value(&asked.request).unwrap();
+        assert!(orch.answer_card(&id, &shown, ApprovalDecision::AllowOnce));
+        asked.answer(ApprovalDecision::AllowOnce);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!orch.task(&id).unwrap().state.is_final());
+        id
+    });
+    drop(first);
+
+    app().block_on(async {
+        let (orch, mut cards) = open();
+        let again = card(&mut cards).await;
+        assert_eq!(again.request.preview, "Install Bun");
+        again.answer(ApprovalDecision::Deny);
+        orch.wait(&id).await.unwrap();
+    });
+}

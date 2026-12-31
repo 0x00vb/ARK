@@ -1172,7 +1172,7 @@ impl Host {
             // Calls that name their project, their item's runtime or their own place, or are
             // the whole runtime's: the sidebar's groups, agents' exchanges and contacts, the
             // Schedules view, attention items, this Mac's Computer settings, lending, a project
-            // Terminal, a detached window's new chat. The Computer banner's Stop, Check again
+            // Terminal. The Computer banner's Stop, Check again
             // and Review stay refused: the screen in use may be the shown chat's computer.
             "groups"
             | "group_create"
@@ -1197,8 +1197,7 @@ impl Host {
             | "lend_offers"
             | "lend_sign_ins"
             | "frame_check"
-            | "project_terminal_open"
-            | "window_new_session" => None,
+            | "project_terminal_open" => None,
             other => self.shown_held().map(|chat| {
                 Err(anyhow::anyhow!(
                     "`{other}` is not routed for resources on {}; nothing ran on this computer",

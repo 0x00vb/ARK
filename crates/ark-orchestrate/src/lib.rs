@@ -56,6 +56,7 @@ pub mod schedule;
 mod section_tools;
 mod spec;
 mod tools;
+mod waits;
 
 pub use board::{
     names_the_person, BoardChange, Due, StepKind, WorkChange, WorkItem, WorkState, WorkStep,
@@ -68,12 +69,13 @@ pub use graph::{AgentNode, ContextUse, Edge, EdgeKind, Graph, MessageEdge, TaskN
 pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger};
 pub use orchestrator::{
     agent_chat_scope, agent_threads, agent_threads_with, known, latest_thread_preview,
-    person_tasks, persons_own, project_tasks, said, valid_name, AgentThread, GeneralWorkResult,
-    GeneralWorkStart, GeneralWorkState, GroupChange, Known, NamedProfile, Orchestrator,
-    OrchestratorBuilder, PartState, Said, ThreadPart, WorkEntry, WorkFailure, WorkPage,
-    WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED,
-    UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON, WAITING_TURN,
+    person_tasks, persons_own, project_handoffs, project_tasks, said, valid_name, AgentThread,
+    GeneralWorkResult, GeneralWorkStart, GeneralWorkState, GroupChange, Known, NamedProfile,
+    Orchestrator, OrchestratorBuilder, PartState, Said, ThreadPart, WorkEntry, WorkFailure,
+    WorkPage, WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED,
+    RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON, WAITING_TURN,
 };
+pub use orchestrator::{limit_retry_at, limit_wait};
 pub use participants::chat_participants;
 pub use record::{
     keep_written, stopped_words, AgentKind, AgentRecord, AgentState, ArtifactRef, End, Mail,
@@ -86,8 +88,8 @@ pub use schedule::{
     MAX_CONTINUATIONS,
 };
 pub use spec::{
-    AgentSpec, Budget, TaskSpec, STANDING_MAX_CHARS, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS,
-    UNATTENDED_TOKENS,
+    AgentSpec, Budget, StartedBy, TaskSpec, STANDING_MAX_CHARS, UNATTENDED_MINUTES,
+    UNATTENDED_MODEL_CALLS, UNATTENDED_TOKENS,
 };
 pub use tools::{
     BOARD_ADD, BOARD_LIST, BOARD_UPDATE, BOARD_WRITE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE,

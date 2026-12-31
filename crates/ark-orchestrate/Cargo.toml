@@ -29,6 +29,7 @@ uuid.workspace = true
 
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 futures = { workspace = true }
 ark-browser = { path = "../ark-browser", features = ["test-hooks"] }
 rcgen = "0.14"

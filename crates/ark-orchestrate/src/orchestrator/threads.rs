@@ -87,7 +87,7 @@ fn answered_turn<'a>(st: &'a State, turn: &TaskRecord) -> Option<&'a TaskRecord>
 
 /// The person's own chat turn, work handed on from another computer, or the continuation of one
 /// in the same chat (ADR 0126): the turns that follow their chat's mode.
-fn persons_turn(st: &State, task: &TaskRecord) -> bool {
+pub(super) fn persons_turn(st: &State, task: &TaskRecord) -> bool {
     task.own_chat_turn()
         || task.handed_turn()
         || (task.origin == Origin::External
@@ -98,6 +98,102 @@ fn persons_turn(st: &State, task: &TaskRecord) -> bool {
                         && t.record.thread == task.thread
                 })
             }))
+}
+
+/// The continuation of the chat `thread` of `a` with the results that wait there for the owner
+/// (`owners`) or for the others who write in it: what it is asked, its key, and the turn it
+/// continues. See [`Inner::continue_chat`].
+fn continuation(
+    st: &State,
+    a: &AgentRt,
+    thread: Option<&str>,
+    owners: bool,
+) -> Option<(TaskSpec, String, String)> {
+    let agent = a.record.name.as_str();
+    let session = a.record.session.as_deref();
+    let lane = thread.filter(|t| Some(*t) != session);
+    let in_chat = |t: &TaskRecord| {
+        t.owner == agent
+            && t.conversation.is_none()
+            && t.run.is_none()
+            && t.submission.is_none()
+            && own_thread(t, session) == lane
+    };
+    if st
+        .tasks
+        .values()
+        .any(|t| in_chat(&t.record) && !t.record.state.is_final())
+    {
+        return None;
+    }
+    let waiting: Vec<&TaskRecord> = a
+        .record
+        .inbox
+        .iter()
+        .filter(|m| m.result && same_thread(m.thread.as_deref(), lane, session))
+        .filter_map(|m| st.tasks.get(m.task.as_deref()?).map(|t| &t.record))
+        .filter(|t| owners_work(st, t) == owners)
+        .collect();
+    if waiting.is_empty() || waiting.iter().all(|t| t.state == TaskState::Cancelled) {
+        return None;
+    }
+    let open_sibling = waiting.iter().any(|h| {
+        let Some(from) = h.started_from() else {
+            return false;
+        };
+        st.tasks.values().any(|t| {
+            t.record.handoff_key.is_some()
+                && !t.record.state.is_final()
+                && t.record.started_from() == Some(from)
+        })
+    });
+    // The person stopped the turn that started them, or it failed: nothing goes on.
+    let starter_ended = waiting.iter().any(|h| {
+        let Some(from) = h.started_from() else {
+            return false;
+        };
+        st.tasks
+            .get(from)
+            .is_some_and(|t| matches!(t.record.state, TaskState::Cancelled | TaskState::Failed))
+    });
+    if open_sibling || starter_ended {
+        return None;
+    }
+    let turn = st
+        .tasks
+        .values()
+        .map(|t| &t.record)
+        .filter(|t| in_chat(t) && (t.own_chat_turn() || t.handed_turn()))
+        .filter(|t| owners_work(st, t) == owners)
+        .max_by_key(|t| (t.created_ms, t.id.clone()))?;
+    let after: Vec<&TaskRecord> = st
+        .tasks
+        .values()
+        .map(|t| &t.record)
+        .filter(|t| in_chat(t) && t.continues.is_some() && t.created_ms >= turn.created_ms)
+        .filter(|t| owners_work(st, t) == owners)
+        .collect();
+    if after.len() >= CONTINUATIONS {
+        return None;
+    }
+    let key = blake3::hash(format!("continue:{}:{}", turn.id, after.len()).as_bytes())
+        .to_hex()
+        .to_string();
+    if st
+        .tasks
+        .values()
+        .any(|t| t.record.handoff_key.as_deref() == Some(&key))
+    {
+        return None;
+    }
+    let mut spec = TaskSpec::new(CONTINUE);
+    spec.thread = turn.thread.clone();
+    Some((spec, key, turn.id.clone()))
+}
+
+/// [`TaskRecord::started_by_owner`] over the tasks of `st`.
+pub(super) fn owners_work(st: &State, task: &TaskRecord) -> bool {
+    task.started_by_owner(|id| st.tasks.get(id).map(|t| &t.record))
 }
 
 /// The inbox mail that carries `task`'s result to the chat that started it, when it is a
@@ -137,8 +233,46 @@ pub(super) fn result_mail(st: &State, task: &TaskRecord) -> Option<(String, Mail
             at_ms: now_ms(),
             thread: parent.thread.clone(),
             result: true,
+            by: StartedBy::of(owners_work(st, task)),
         },
     ))
+}
+
+/// The inbox mail that tells the agent whose own task ended how a task it started ended.
+pub(super) fn ended_mail(task: &TaskRecord, thread: Option<String>, by: StartedBy) -> Mail {
+    let said = task.result.as_deref().or(task.error.as_deref());
+    Mail {
+        context: String::new(),
+        from: task.owner.clone(),
+        text: format!(
+            "Task {} ({}) is {}: {}",
+            task.id,
+            task.owner,
+            task.state.as_str(),
+            clip(said.unwrap_or(""), 600)
+        ),
+        task: Some(task.id.clone()),
+        at_ms: now_ms(),
+        thread,
+        result: false,
+        by,
+    }
+}
+
+/// Take the mail `task` reads from its agent's inbox: only its own conversation's, and what may
+/// not enter this turn ([`Mail::enters`]) stays.
+pub(super) fn take_mail(agent: &mut AgentRecord, task: &TaskRecord, owner_only: bool) -> Vec<Mail> {
+    if task.conversation.is_some() {
+        return Vec::new();
+    }
+    let session = agent.session.clone();
+    let thread = own_thread(task, session.as_deref());
+    let owners = ark_runtime::per_agent::owners_call();
+    let (mine, rest) = std::mem::take(&mut agent.inbox).into_iter().partition(|m| {
+        same_thread(m.thread.as_deref(), thread, session.as_deref()) && m.enters(owners, owner_only)
+    });
+    agent.inbox = rest;
+    mine
 }
 
 /// What an opened chat adds to a hand-off: the model it runs on and its title.
@@ -326,7 +460,7 @@ fn parts_of(
 
 /// The conversation of its own `task` runs in, when that is not the agent's default one
 /// (`session`). Work tasks always run on the default lane.
-pub(super) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
+pub(crate) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
     if task.conversation.is_some() || task.run.is_some() || task.submission.is_some() {
         return None;
     }
@@ -527,6 +661,15 @@ pub fn project_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, 
     Ok(tasks)
 }
 
+/// The tasks that say who handed work to whom in `project`: one for each asker, owner and state,
+/// which is all a line between two agents reads. The rest are not read.
+pub fn project_handoffs(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
+    Ok(engine.store.one_task_per_handoff(project, |value| {
+        let task = TaskRecord::listed(value).ok()?;
+        matches!(task.origin, Origin::Agent { .. }).then_some(task)
+    })?)
+}
+
 /// The person's own of `project`'s tasks (not Work's or another agent's), and the parts agents
 /// handed to themselves.
 pub fn persons_own(project: &str, mut tasks: Vec<TaskRecord>) -> Vec<TaskRecord> {
@@ -710,14 +853,17 @@ impl Inner {
 
     /// The schedule tools a chat turn of `agent` gets (ADR 0120): those its `tools` allow, unless
     /// the chat is in Plan or its mode cannot be read. The chat's mode is read now, once for
-    /// the turn; a chat with no record yet is a new one, in Auto.
+    /// the turn; a chat with no record yet is a new one, in Auto, and so is one this run made
+    /// only to name its folder.
     pub(super) fn schedule_offer(
         &self,
         spec: &AgentSpec,
         task: &TaskRecord,
         agent: &AgentRecord,
     ) -> Option<crate::tools::ScheduleOffer> {
-        let mode = match turn_chat(task, agent) {
+        let chat =
+            turn_chat(task, agent).filter(|chat| !self.state.lock().unwrap().unopened.remove(chat));
+        let mode = match chat {
             None => ark_core::ExecutionMode::Auto,
             Some(chat) => match Session::open(&self.engine, &chat) {
                 Ok(Some(s)) => s.execution_mode(),
@@ -884,7 +1030,8 @@ impl Inner {
     /// wait there and no turn of it is open (ADR 0126): once those colleagues have all ended, at
     /// most [`CONTINUATIONS`] times after the person's latest message there, and not when the
     /// person stopped every one of them. A turn that is open reads the results in its brief or
-    /// ends and calls this again.
+    /// ends and calls this again. In a chat others write in too, each person's results continue
+    /// that person's turn (ADR 0149).
     pub(super) async fn continue_chat(&self, agent: &str, thread: Option<String>) {
         let _guard = self.conversations.lock().await;
         let (spec, key, turn) = {
@@ -899,85 +1046,13 @@ impl Inner {
             {
                 return;
             }
-            let session = a.record.session.as_deref();
-            let lane = thread.as_deref().filter(|t| Some(*t) != session);
-            let in_chat = |t: &TaskRecord| {
-                t.owner == agent
-                    && t.conversation.is_none()
-                    && t.run.is_none()
-                    && t.submission.is_none()
-                    && own_thread(t, session) == lane
-            };
-            if st
-                .tasks
-                .values()
-                .any(|t| in_chat(&t.record) && !t.record.state.is_final())
-            {
-                return;
-            }
-            let waiting: Vec<&TaskRecord> = a
-                .record
-                .inbox
-                .iter()
-                .filter(|m| m.result && same_thread(m.thread.as_deref(), lane, session))
-                .filter_map(|m| st.tasks.get(m.task.as_deref()?).map(|t| &t.record))
-                .collect();
-            if waiting.is_empty() || waiting.iter().all(|t| t.state == TaskState::Cancelled) {
-                return;
-            }
-            let open_sibling = waiting.iter().any(|h| {
-                let Some(from) = h.started_from() else {
-                    return false;
-                };
-                st.tasks.values().any(|t| {
-                    t.record.handoff_key.is_some()
-                        && !t.record.state.is_final()
-                        && t.record.started_from() == Some(from)
-                })
-            });
-            // The person stopped the turn that started them, or it failed: nothing goes on.
-            let starter_ended = waiting.iter().any(|h| {
-                let Some(from) = h.started_from() else {
-                    return false;
-                };
-                st.tasks.get(from).is_some_and(|t| {
-                    matches!(t.record.state, TaskState::Cancelled | TaskState::Failed)
-                })
-            });
-            if open_sibling || starter_ended {
-                return;
-            }
-            let Some(turn) = st
-                .tasks
-                .values()
-                .map(|t| &t.record)
-                .filter(|t| in_chat(t) && (t.own_chat_turn() || t.handed_turn()))
-                .max_by_key(|t| (t.created_ms, t.id.clone()))
-            else {
+            let next = [true, false]
+                .into_iter()
+                .find_map(|owners| continuation(&st, a, thread.as_deref(), owners));
+            let Some(next) = next else {
                 return;
             };
-            let after: Vec<&TaskRecord> = st
-                .tasks
-                .values()
-                .map(|t| &t.record)
-                .filter(|t| in_chat(t) && t.continues.is_some() && t.created_ms >= turn.created_ms)
-                .collect();
-            if after.len() >= CONTINUATIONS {
-                return;
-            }
-            let key = blake3::hash(format!("continue:{}:{}", turn.id, after.len()).as_bytes())
-                .to_hex()
-                .to_string();
-            if st
-                .tasks
-                .values()
-                .any(|t| t.record.handoff_key.as_deref() == Some(&key))
-            {
-                return;
-            }
-            let mut spec = TaskSpec::new(CONTINUE);
-            spec.thread = turn.thread.clone();
-            (spec, key, turn.id.clone())
+            next
         };
         let started = self
             .create_run(agent, spec, Origin::External, None, Some(&key))
@@ -1385,6 +1460,32 @@ impl Inner {
         }
     }
 
+    /// Whether `id` came back from a restart and has not taken its place yet.
+    pub(super) fn came_back(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(id)
+            .is_some_and(|t| t.record.waiting_on.as_deref() == Some(super::RESTARTED))
+    }
+
+    /// Whether an older task of `id`'s chat has yet to take its place there after a restart.
+    pub(super) fn older_coming_back(&self, id: &str) -> bool {
+        let older: Vec<String> = {
+            let st = self.state.lock().unwrap();
+            let Some(mine) = st.tasks.get(id).map(|t| &t.record) else {
+                return false;
+            };
+            (st.tasks.values().map(|t| &t.record))
+                .filter(|t| t.owner == mine.owner && !t.state.is_final())
+                .filter(|t| (t.created_ms, &t.id) < (mine.created_ms, &mine.id))
+                .filter(|t| t.waiting_on.as_deref() == Some(super::RESTARTED))
+                .map(|t| t.id.clone())
+                .collect()
+        };
+        let lane = self.task_lane(id);
+        older.iter().any(|t| self.task_lane(t) == lane)
+    }
+
     /// The execution lane of task `id`: its own conversation, or [`DEFAULT_LANE`].
     pub(super) fn task_lane(&self, id: &str) -> String {
         let st = self.state.lock().unwrap();
@@ -1601,28 +1702,7 @@ mod tests {
     fn state(tasks: Vec<TaskRecord>) -> State {
         let mut st = State::default();
         for record in tasks {
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                record.id.clone(),
-                TaskRt {
-                    handed_before: Vec::new(),
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record,
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(record.id.clone(), TaskRt::new(record));
         }
         st
     }

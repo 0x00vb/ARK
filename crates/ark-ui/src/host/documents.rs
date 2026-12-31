@@ -33,13 +33,17 @@ impl Host {
     }
 }
 
-/// The chat that opens the files of `project`: its newest, or one made now when only its agents
-/// have chats. One with no turn is in no list.
+/// The chat that opens the files of `project`: its newest, else, when only its agents have chats,
+/// the anchor a joined computer was given (it may act on no other chat here), or the one to
+/// stand on, stored only once something is said.
 pub(super) fn chat_of(engine: &Engine, project: &ProjectId) -> anyhow::Result<String> {
     if let Some(newest) = chats(&engine.store, project)?.into_iter().next() {
         return Ok(newest);
     }
-    let made = ark_sdk::prelude::ark_runtime::Session::start(engine, project)?;
+    if let Some(anchor) = super::hub::anchor_of(engine, project)? {
+        return Ok(anchor);
+    }
+    let made = ark_sdk::prelude::ark_runtime::Session::unsaid(engine, project)?;
     Ok(made.id().to_string())
 }
 

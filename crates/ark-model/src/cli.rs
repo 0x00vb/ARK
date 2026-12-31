@@ -1154,8 +1154,13 @@ impl CliModel {
     /// outside the error text.
     fn classify_with(&self, detail: String, reset: Option<u64>) -> ProviderError {
         let d = detail.to_lowercase();
-        if d.contains("usage limit") || d.contains("limit reached") {
-            return self.api(self.usage_limit(&detail, reset));
+        // Claude also says "You've hit your 5-hour limit", and a reset time from its rate
+        // limit event means the account is out whatever the words.
+        if d.contains("usage limit")
+            || d.contains("limit reached")
+            || (d.contains("limit") && (d.contains("hit your") || reset.is_some()))
+        {
+            return self.usage_limit(&detail, reset);
         }
         if [
             "rate limit",
@@ -1178,17 +1183,22 @@ impl CliModel {
 
     /// What to tell the person when the account's usage limit is reached. Claude Code ends
     /// the error with `|<reset time>`; its rate-limit event carries the same time.
-    fn usage_limit(&self, detail: &str, reset: Option<u64>) -> String {
+    fn usage_limit(&self, detail: &str, reset: Option<u64>) -> ProviderError {
         let (text, stamp) = match detail.rsplit_once('|') {
             Some((t, n)) => (t.trim(), n.trim().parse::<u64>().ok()),
             None => (detail.trim(), None),
         };
         let mut s = format!("{}: {}", self.cli.label(), text.trim_end_matches('.'));
-        if let Some(wait) = stamp.or(reset).and_then(until) {
+        let at = stamp.or(reset);
+        if let Some(wait) = at.and_then(until) {
             s.push_str(&format!(". It resets in {wait}"));
         }
         s.push_str(". Use another model meanwhile (/model).");
-        s
+        ProviderError::UsageLimit {
+            provider: self.cli.name().into(),
+            words: s,
+            resets_at_ms: at.map(|secs| secs.saturating_mul(1000)),
+        }
     }
 
     fn api(&self, detail: String) -> ProviderError {
@@ -1257,9 +1267,6 @@ impl CliModel {
 
 #[async_trait]
 impl Provider for CliModel {
-    fn host_controls_tools(&self) -> bool {
-        self.cli == Cli::Claude
-    }
     fn connection_revision(&self) -> u64 {
         self.account.as_ref().map_or(0, |a| a.revision)
     }
@@ -1482,9 +1489,6 @@ enum Mode<'a> {
 
 #[async_trait]
 impl SessionBackend for CliModel {
-    fn host_controls_tools(&self) -> bool {
-        Provider::host_controls_tools(self)
-    }
     fn reads_pictures(&self) -> bool {
         Provider::reads_pictures(self)
     }
@@ -3798,6 +3802,18 @@ done
         assert!(text.contains("/model"), "{text}");
         let e = m.classify_with("You've hit your usage limit.".into(), Some(in_two_hours));
         assert!(e.to_string().contains("resets in 2 h"), "{e}");
+        // The words of 2026-12-31, which named no "usage limit".
+        let said = "You've hit your 5-hour limit · resets 3:20am (America/New_York)";
+        for (reset, at) in [
+            (Some(in_two_hours), Some(in_two_hours * 1000)),
+            (None, None),
+        ] {
+            let e = m.classify_with(said.into(), reset);
+            assert!(
+                matches!(e, ProviderError::UsageLimit { resets_at_ms, .. } if resets_at_ms == at),
+                "{e:?}"
+            );
+        }
     }
 
     #[cfg(unix)]

@@ -33,7 +33,9 @@ cannot be started, Codex sessions fall back to `codex exec` and `exec resume`.
 ## Consequences
 - Time to first token on Claude Haiku fell 59% and p95 turn time 52% (3 runs of three
   workloads); a 4-call Codex task fell from 98 s to 39 s. `bench/RESULTS.md`.
-- One CLI process per open vendor session. The account's `max_sessions` and the idle sweep
+- One CLI process per open vendor session. Amended 2026-12-31: there is no `max_sessions`; a
+  task starts, and an idle session is kept, while the computer has memory for it
+  (`ark_os::memory::room`). The memory check and the idle sweep
   bound how many run; each is stopped when its session is released.
 - A process cut off mid-reply is never written to again, so a cancelled turn cannot leave an
   answer to an old question in the vendor's history.

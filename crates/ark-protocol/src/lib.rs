@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 17;
+pub const CURRENT_MINOR: u16 = 18;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -427,6 +427,31 @@ pub struct AgentRow {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentsList {
     pub agents: Vec<AgentRow>,
+    /// Who works with whom, among `agents`. Older runtimes leave it out; empty: nobody does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<AgentLink>>,
+}
+
+/// `from` asks, `to` works. Both are agents of `project`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct AgentLink {
+    pub project: String,
+    pub from: String,
+    pub to: String,
+    /// `from` is allowed to hand work to `to`, by name (not as one that reaches every agent).
+    pub may: bool,
+    pub flow: AgentFlow,
+}
+
+/// `live`: work handed over is still going. `past`: a message, or a handover that ended.
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentFlow {
+    None,
+    Past,
+    Live,
 }
 
 /// One conversation as `GET /client/v1/agents/{project}/{name}/conversations` lists it.
@@ -464,6 +489,10 @@ wire!(
         project: String,
         computer: String,
         choices: Vec<ApprovalChoice>,
+        /// On Home, the chat the question waits in, to open as any chat. Absent for one on a
+        /// linked computer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat_id: Option<String>,
     }
 );
 wire!(
@@ -508,6 +537,76 @@ wire!(
 wire!(
     pub struct TaskList {
         items: Vec<TaskRow>,
+    }
+);
+wire!(
+    pub struct NoteRow {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        /// Empty for none.
+        folder: String,
+        done: u64,
+        total: u64,
+        created_ms: u64,
+    }
+);
+wire!(
+    pub struct NoteList {
+        items: Vec<NoteRow>,
+    }
+);
+wire!(
+    pub struct NoteDecision {
+        task_id: String,
+        title: String,
+        answer: String,
+        teammate: Option<String>,
+    }
+);
+wire!(
+    pub struct NoteDetail {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        folder: String,
+        done: u64,
+        total: u64,
+        created_ms: u64,
+        /// Markdown.
+        body: String,
+        /// Why `body` is empty when the page has text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        tasks: Vec<TaskRow>,
+        decisions: Vec<NoteDecision>,
+    }
+);
+wire!(
+    pub struct ChangedFile {
+        path: String,
+        /// `new`, `changed` or `removed`.
+        status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        /// Why a version has no text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    }
+);
+wire!(
+    pub struct ChangedTurn {
+        index: u64,
+        files: Vec<ChangedFile>,
+    }
+);
+wire!(
+    pub struct ChatChanges {
+        turns: Vec<ChangedTurn>,
     }
 );
 wire!(
@@ -594,6 +693,37 @@ wire!(
     }
 );
 wire!(
+    /// What an agent said since its last action, and the actions that followed.
+    pub struct TurnPart {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+        /// The last labels of the steps; `step_count` counts them all.
+        steps: Vec<String>,
+        step_count: u32,
+    }
+);
+wire!(
+    pub struct ConversationTurn {
+        id: String,
+        /// The message the turn is drawn after; absent: it comes first.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        parts: Vec<TurnPart>,
+        /// The words no action has ended yet.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        writing: Option<String>,
+        running: bool,
+    }
+);
+wire!(
+    /// All the words a turn has written since its last action.
+    pub struct LiveWords {
+        chat: String,
+        turn: String,
+        text: String,
+    }
+);
+wire!(
     pub struct ConversationSnapshot {
         chat: ChatSummary,
         messages: Vec<ChatMessage>,
@@ -605,6 +735,9 @@ wire!(
         /// The last turn stopped halfway and can go on: send "Continue", as the window does.
         #[serde(skip_serializing_if = "Option::is_none")]
         can_continue: Option<bool>,
+        /// What each turn said and did. Absent from an older runtime.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        turns: Vec<ConversationTurn>,
     }
 );
 wire!(
@@ -775,6 +908,9 @@ wire!(
         affects: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         terminal: Option<TerminalEvent>,
+        /// Only on a stream opened with `words=1`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        words: Option<LiveWords>,
     }
 );
 
@@ -818,6 +954,9 @@ pub struct ProtocolSchema {
     agent_conversations: AgentConversations,
     done: DoneList,
     tasks: TaskList,
+    notes: NoteList,
+    note: NoteDetail,
+    changes: ChatChanges,
     home: HomeSnapshot,
     chats: ChatsSnapshot,
     conversation: ConversationSnapshot,
@@ -918,11 +1057,48 @@ mod tests {
     }
 
     #[test]
+    fn note_fixtures_decode_and_round_trip() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/notes.json")).unwrap();
+        let decoded: NoteList = serde_json::from_value(list.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), list);
+        let note: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/note.json")).unwrap();
+        let decoded: NoteDetail = serde_json::from_value(note.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), note);
+    }
+
+    #[test]
+    fn changes_fixture_decodes_and_round_trips() {
+        let changes: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/changes.json")).unwrap();
+        let decoded: ChatChanges = serde_json::from_value(changes.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), changes);
+    }
+
+    #[test]
     fn conversation_fixture_decodes_and_round_trips() {
         let chat: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/v1/conversation.json")).unwrap();
         let decoded: ConversationSnapshot = serde_json::from_value(chat.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), chat);
+    }
+
+    #[test]
+    fn a_question_reads_with_and_without_its_chat() {
+        // What an older phone decodes, and what an older computer sends.
+        #[derive(Deserialize)]
+        struct Before {
+            id: String,
+        }
+        let old = serde_json::json!({ "id": "q-1", "kind": "approval", "title": "t",
+            "detail": "d", "teammate": "ARK", "project": "p", "computer": "c", "choices": [] });
+        let item: AttentionItem = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(item.chat_id, None);
+        assert_eq!(serde_json::to_value(&item).unwrap(), old);
+        let mut new = old;
+        new["chatId"] = "c-1".into();
+        assert_eq!(serde_json::from_value::<Before>(new).unwrap().id, "q-1");
     }
 
     #[test]

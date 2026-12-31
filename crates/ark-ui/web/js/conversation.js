@@ -9,6 +9,7 @@ import { h, icon, clear, clip, duration, tokens, esc, touch, agentFace } from ".
 import { turnStart, turnNext, turnPhase, isAnswered } from "./turn-state.js";
 import { vaultCard } from "./vault.js";
 import { markdown } from "./md.js";
+import { keepNodes, patchHtml, patchNodes } from "./patch.js";
 import { renderReport } from "./report.js";
 import { registry } from "./ext.js";
 import { kindOf, kindNoun, KIND_ICON, shownName } from "./file.js";
@@ -38,7 +39,8 @@ const TOOLISH = new Set(["tool", "retrieval", "reuse", "capability", "present", 
 function problemLine(block, answered = false) {
   if (!block) return;
   const failed = answered ? "" : '.act[data-status="failed"], ';
-  const problem = block.querySelector(`${failed}.act[data-status="denied"], .act[data-status="refused"]`)
+  // An interruption is never only a step; a stop the person pressed is, once answered.
+  const problem = block.querySelector(`${failed}.act[data-status="denied"], .act[data-status="refused"], .act[data-kind="stopped"]:not([data-label="Stopped."])`)
     || block.querySelector(".act[data-review]");
   block.querySelector(".work-summary").textContent = problem ? clip(problem.dataset.label || "", 60) : "";
   if (problem) block.dataset.summary = "";
@@ -217,7 +219,7 @@ export class Thread {
     this.dropWelcome();
     const frag = document.createDocumentFragment();
     for (const t of turns) frag.append(this.storedTurn(t));
-    this.root.querySelector(".load-earlier")?.remove();
+    this.offerEarlier(null);
     if (prepend) {
       const before = this.scroller.scrollHeight;
       this.root.prepend(frag);
@@ -226,9 +228,16 @@ export class Thread {
       this.root.append(frag);
     }
     if (turns.length) this.firstIndex = Math.min(this.firstIndex ?? Infinity, turns[0].index);
-    if (hasMore && this.firstIndex > 0) {
-      this.root.prepend(h("button.load-earlier", { onclick: () => this.api.loadEarlier(this.firstIndex) }, "Show earlier turns"));
-    }
+    if (hasMore && this.firstIndex > 0) this.offerEarlier(() => this.api.loadEarlier(this.firstIndex));
+  }
+
+  /// The button above the first turn shown that reads the ones before it; none without `load`.
+  offerEarlier(load) {
+    let button = this.root.querySelector(":scope > .load-earlier");
+    if (!load) return button?.remove();
+    button ||= h("button.load-earlier", "Show earlier turns");
+    button.onclick = load;
+    if (this.root.firstChild !== button) this.root.prepend(button);
   }
 
   storedTurn(t) {
@@ -242,38 +251,16 @@ export class Thread {
     // Set before the steps replay: a row's `inspect` reads it while the turn is drawn.
     turn.key = t.key;
     turn.el.classList.add("stored");
-    // Activity replays in order: narration where it was written, steering where it was read.
+    if (t.author) turn.agent.prepend(h("div.turn-author", t.author.avatar?.(20) || null, h("span", t.author.name)));
     // Turns stored before traces were kept only have the steered list.
     const acts = t.activity || [];
     if (!acts.some((a) => a.kind === "steered")) for (const s of t.steered || []) turn.userLine(s, true);
-    for (const a of acts) {
-      if (a.kind === "narration") turn.text(a.label, false);
-      else if (a.kind === "steered") turn.userLine(a.detail || a.label, true);
-      else turn.activity(a, null);
-    }
+    turn.play(acts);
     // Work still going keeps its block open, as a live turn does.
-    if (t.working) turn.since(t.working.label, t.working.since);
-    else {
-      turn.state = turnNext(turn.state, { type: "done", answered: isAnswered(t) });
-      turn.closeBlocks();
-      turn.worked(t.elapsed_ms);
-    }
-    if (t.author) turn.agent.prepend(h("div.turn-author", t.author.avatar?.(20) || null, h("span", t.author.name)));
-    if (t.status) turn.notice(t.status, "muted");
-    // A replayed "stopped" activity already said so, as it did live.
-    const stopped = acts.some((a) => a.kind === "stopped");
-    if (t.cancelled && !stopped) turn.notice("Stopped.", "muted");
-    else if (t.unfinished && !(t.interrupted && stopped)) turn.notice(t.unfinished, t.interrupted ? "muted" : "error");
-    else if (t.answer) turn.text(t.answer, true);
-    // The chat's last turn did not finish: one way on. It is the person's next message.
-    if (t.resume) turn.resume();
-    turn.fileCards();
-    turn.placeLinks();
-    if (t.after) turn.agent.append(t.after);
-    turn.keepWorkingLast();
-    turn.footer(t.footer, t.index);
-    if (t.model) turn.el.dataset.model = t.model;
-    for (const p of t.posts || []) turn.el.append(p.kind === "message" ? messageView(p) : postView(p));
+    if (t.working) {
+      turn.since(t.working);
+      turn.under(t.after);
+    } else turn.settle(t);
     return turn;
   }
 
@@ -288,7 +275,9 @@ export class Thread {
 
   begin(input, { images = [] } = {}) {
     this.dropWelcome();
-    for (const b of this.root.querySelectorAll(".resume")) b.remove();
+    for (const b of this.root.querySelectorAll(".resume, .notice.limit-wait")) b.remove();
+    // A message that waited behind a usage limit runs now: it shows once.
+    for (const t of this.root.querySelectorAll("[data-held]")) if (t.dataset.held === input) t.remove();
     this.live = new TurnView(this, input, null, undefined, images);
     this.live.live = true;
     this.live.paintLive();
@@ -365,6 +354,34 @@ export class Thread {
 
 }
 
+/// A message shorter than this many characters and lines is never folded.
+const SHORT_CHARS = 280;
+const SHORT_LINES = 8;
+/// Tells each folded message whether it holds more than it shows, at the width it has now.
+const folds = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((seen) => {
+  for (const { target } of seen) {
+    const more = target.scrollHeight > target.clientHeight + 1;
+    if (target.parentElement.dataset.open == null) target.parentElement.toggleAttribute("data-more", more);
+  }
+});
+
+/// What was written to the agent. A long one shows its first lines (`app.css`) and one control
+/// that opens it.
+function bubble(text, thread) {
+  if (!folds || (text.length < SHORT_CHARS && text.split("\n").length <= SHORT_LINES)) return h("div.bubble", text);
+  const words = h("div.bubble-words", text);
+  const fold = h("button.bubble-fold", { type: "button", "aria-label": "Whole message", "aria-expanded": "false", onclick: () => {
+    const open = box.toggleAttribute("data-open");
+    fold.setAttribute("aria-expanded", String(open));
+    // The person reads the message now, not the end of the chat.
+    if (open) thread.stick = false;
+    else box.scrollIntoView({ block: "nearest" });
+  } }, icon("chevron-down"));
+  const box = h("div.bubble.long", words, fold);
+  folds.observe(words);
+  return box;
+}
+
 /// A post: who sent it, what about, and what it said.
 function postView(p) {
   return h(`div.post${p.ok ? "" : ".failed"}`,
@@ -379,6 +396,21 @@ function messageView(p) {
   return h("div.agent", p.ok
     ? h("div.prose.answer", { html: markdown(p.text || "") })
     : h("div.notice.tone-error", p.text || "Did not finish."));
+}
+
+/// Whether two nodes are the same step of a turn, saying the same.
+const sameStep = (was, now) => was.matches(".act") && now.matches(".act") && ["call", "kind", "label", "status", "count"].every((key) => was.dataset[key] === now.dataset[key])
+  && was.querySelector(":scope > .act-detail")?.textContent === now.querySelector(":scope > .act-detail")?.textContent;
+
+/// Whether two nodes of a turn are one piece of it: the same words, the answer, or a block that
+/// shares a step. What a turn says about its steps and files is drawn again.
+function samePiece(was, now) {
+  if (was.matches(".work")) return now.matches(".work") && [...now.querySelectorAll(".act")].some((row) => row.dataset.call && was.querySelector(`.act[data-call="${CSS.escape(row.dataset.call)}"]`));
+  if (was.matches(".turn-result")) return now.matches(".turn-result") && was.dataset.call === now.dataset.call;
+  if (was.matches(".prose") && now.matches(".prose")) {
+    return was.textContent === now.textContent || ["answer", "streaming"].some((kind) => was.classList.contains(kind) && now.classList.contains(kind));
+  }
+  return !was.matches(".worked, .turn-files, .turn-changes, .working-line, .approval, .vault-card") && was.isEqualNode(now);
 }
 
 /// While a turn runs, its last steps stay in sight; a step this far back is folded.
@@ -414,19 +446,19 @@ class TurnView {
     // A turn nobody wrote (the agent going on, ADR 0126) has no person's line.
     const silent = !said && !note && !images.length;
     this.el = h("article.turn",
-      from && said ? h("div.peer", h("div.turn-author", from.avatar?.(20) || null, h("span", from.name)), h("div.bubble", said))
+      from && said ? h("div.peer", h("div.turn-author", from.avatar?.(20) || null, h("span", from.name)), bubble(said, thread))
       : silent ? null : h(`div.user${note || images.length ? ".noted" : ""}`,
         images.length ? h("div.user-images", images.map((image) => {
           const open = h("button.user-image", { type: "button", title: baseName(image.path), "aria-label": `Open ${baseName(image.path)}`, onclick: () => this.api.openFile?.(image.path) }, thumb(this.api, image));
           return open;
         })) : null,
-        said === null ? null : h("div.bubble", said), note ? h("div.user-note", note) : null),
+        said === null ? null : bubble(said, thread), note ? h("div.user-note", note) : null),
       (this.agent = h("div.agent")),
     );
   }
 
   userLine(text, steered, note) {
-    const b = h("div.user.steered", h("div.bubble", text), note ? h("div.user-note", note) : null);
+    const b = h("div.user.steered", bubble(text, this.thread), note ? h("div.user-note", note) : null);
     this.agent.append(b);
     this.block = null;
     this.textEl = null;
@@ -449,57 +481,186 @@ class TurnView {
     const phase = turnPhase(this.state);
     this.workEl.hidden = phase !== "thinking" && phase !== "writing";
     // An app's own words ("Signing in…") stand until the turn takes its first step.
-    this.workEl.querySelector(".shimmer").textContent = phase === "writing" ? "Writing" : (!this.calls && this.note) || "Thinking";
+    const words = phase === "writing" ? "Writing" : ((this.waits || !this.calls) && this.note) || "Thinking";
+    const line = this.workEl.querySelector(".shimmer");
+    if (line.textContent !== words) line.textContent = words;
     this.tick();
   }
 
   tick() {
     const s = Math.floor((performance.now() - this.started) / 1000);
     const stop = touch() || this.unstoppable ? "" : " · esc to stop";
-    if (this.workEl) this.workEl.querySelector(".elapsed").textContent = s >= 1 ? `${duration(s * 1000)}${stop}` : "";
+    const time = s >= 1 && !this.waits ? `${duration(s * 1000)}${stop}` : "";
+    const elapsed = this.workEl?.querySelector(".elapsed");
+    if (elapsed && elapsed.textContent !== time) elapsed.textContent = time;
     for (const row of this.agent.querySelectorAll('.act[data-status="running"][data-since]')) {
       const ms = Date.now() - Number(row.dataset.since);
       row.querySelector(".act-meta").textContent = ms >= STEP_TIMED_MS ? duration(ms) : "";
     }
   }
 
-  /// Work an app runs, going since `at` (ms since the epoch). Esc does not stop it.
-  since(label, at) {
+  /// Work an app runs, going since `since` (ms since the epoch). Esc does not stop it. `waits`: it
+  /// does nothing now, and `label` says what for.
+  since({ label, since, waits = false }) {
     this.live = true;
     this.unstoppable = true;
     this.note = label;
-    if (Number.isFinite(at)) this.started = performance.now() - Math.max(0, Date.now() - at);
+    this.waits = waits;
+    if (Number.isFinite(since)) this.started = performance.now() - Math.max(0, Date.now() - since);
     for (const block of this.agent.querySelectorAll(".work")) block.dataset.live = "";
     this.foldSteps();
     this.paintLive();
+  }
+
+  /// Activity replays in order: narration where it was written, steering where it was read.
+  play(acts) {
+    for (const a of acts) {
+      if (a.kind === "narration") this.text(a.label, false);
+      else if (a.kind === "steered") this.userLine(a.detail || a.label, true);
+      else this.activity(a, null);
+    }
+  }
+
+  /// The end of a turn drawn from its record.
+  settle(t) {
+    const acts = t.activity || [];
+    this.rest();
+    this.state = turnNext(this.state, { type: "done", answered: isAnswered(t) });
+    this.closeBlocks();
+    this.worked(t.elapsed_ms);
+    if (t.status) this.notice(t.status, "muted");
+    // A replayed "stopped" activity already said so, as it did live.
+    const stopped = acts.some((a) => a.kind === "stopped");
+    if (t.cancelled && !stopped) this.notice("Stopped.", "muted");
+    else if (t.waiting) this.waitsFor(t.unfinished);
+    else if (t.unfinished && !(t.interrupted && stopped)) this.notice(t.unfinished, t.interrupted ? "muted" : "error");
+    else if (t.answer) this.text(t.answer, true);
+    // The chat's last turn did not finish: one way on. It is the person's next message.
+    if (t.resume) this.resume();
+    this.fileCards();
+    this.placeLinks();
+    this.under(t.after);
+    this.footer(t.footer, t.index);
+    if (t.model) this.el.dataset.model = t.model;
+    for (const p of t.posts || []) this.el.append(p.kind === "message" ? messageView(p) : postView(p));
+  }
+
+  /// The same turn further on: draws only what came to it. False when `t` is not the drawn turn
+  /// `was` and more.
+  goOn(was, t) {
+    const had = was.activity || [];
+    const acts = t.activity || [];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const rest = ({ activity, working, streaming, approvals, after, answer, status, elapsed_ms, model, footer, cancelled, unfinished, interrupted, resume, posts, key, was: before, at, ...head }) => head;
+    if (!was.working || had.length > acts.length || !same(rest(was), rest(t)) || had.some((a, i) => !same(a, acts[i]))) return false;
+    this.key = t.key;
+    this.play(acts.slice(had.length));
+    if (t.working) {
+      this.since(t.working);
+      this.under(t.after);
+    } else this.settle(t);
+    return true;
+  }
+
+  /// What an app shows under the reply.
+  under(after) {
+    if (after ? this.after?.isEqualNode(after) : !this.after) return;
+    this.after?.remove();
+    this.after = after;
+    if (after) this.agent.append(after);
+    this.keepWorkingLast();
+  }
+
+  /// Takes the place of `old`, the same turn from other data. What says the same stays the node
+  /// it was, with what the person opened, selected or typed in it.
+  replace(old) {
+    old.stop();
+    const { el, agent } = old;
+    const kept = (was, now) => {
+      if (was.matches(".act")) this.rows.set(was.dataset.call, was);
+      else if (was.matches(".prose")) {
+        if (now.pending) now.innerHTML = markdown(now._md);
+        patchNodes(was, now);
+        was.className = now.className;
+        if (this.lastStream === now) this.lastStream = was;
+        if (this.textEl === now) { this.textEl = was; was._md = now._md; }
+      } else if (this.after === now) this.after = was;
+      else if (was.matches(".work")) {
+        keepNodes(was.querySelector(".work-rows"), now.querySelector(".work-rows"), { same: sameStep, kept });
+        if (this.block?.el === now) this.block = { el: was, rows: was.querySelector(".work-rows") };
+        problemLine(was, this.state.ended === "answered");
+        if (this.live) was.dataset.live = "";
+        else delete was.dataset.live;
+      }
+    };
+    for (const row of old.agent.querySelectorAll('.act[data-expanded="true"]')) {
+      const now = this.rows.get(row.dataset.call);
+      if (!now || sameStep(row, now)) continue;
+      now.append(row.querySelector(":scope > .act-more"));
+      now.dataset.expanded = "true";
+    }
+    const open = agent.querySelector('.worked[aria-expanded="true"]');
+    const stays = (node) => node.matches(".approval, .vault-card");
+    keepNodes(agent, this.agent, { same: samePiece, kept, stays });
+    const drawn = this.agent;
+    keepNodes(el, this.el, { same: (was, now) => (was === agent ? now === drawn : was.className === now.className && was.textContent === now.textContent), kept() {}, stays: (node) => node.matches(".xline, .xparts") });
+    this.agent = agent;
+    this.el = el;
+    for (const card of agent.querySelectorAll(":scope > .approval")) this.apply({ type: "ask", id: card.dataset.id });
+    if (this.live) return this.foldSteps();
+    this.worked(this.workedMs);
+    if (open) agent.querySelector(".worked")?.click();
   }
 
   stop() {
     clearInterval(this.timer);
   }
 
-  /// Older steps of a running turn fold into one line that opens them. A step that went wrong
-  /// or waits for a review stays.
+  /// Nothing runs any more: the live line goes.
+  rest() {
+    this.live = false;
+    this.stop();
+    this.workEl?.remove();
+    this.workEl = null;
+  }
+
+  /// While a turn runs, its messages are the story and its steps the detail (ADR 0131): the
+  /// steps before a message fold into one line under the one that started them, and the latest
+  /// stay in sight.
   foldSteps() {
-    this.agent.querySelector(".work-earlier")?.remove();
-    const rows = [...this.agent.querySelectorAll(".work .act")];
-    const old = this.live && rows.length > SHOWN_STEPS + 1
-      ? rows.slice(0, -SHOWN_STEPS).filter((row) => !/^(running|failed|denied|refused|cut)$/.test(row.dataset.status) && row.dataset.review == null)
-      : [];
-    for (const row of rows) row.hidden = !this.unfolded && old.includes(row);
-    if (old.length < 2) {
-      for (const row of old) row.hidden = false;
-      return;
+    let shown = SHOWN_STEPS;
+    for (const el of [...this.agent.children].reverse()) {
+      if (el.matches(".prose")) shown = 0;
+      else if (el.matches(".work")) shown = Math.max(0, shown - this.foldBlock(el, shown));
     }
-    old[0].before(h("button.work-earlier", { type: "button", "aria-expanded": String(!!this.unfolded), onclick: () => {
-      this.unfolded = !this.unfolded;
-      this.foldSteps();
-      this.agent.querySelector(".work-earlier")?.focus({ preventScroll: true });
-    } }, h("span", `${old.length} earlier steps`), icon("chevron-right", "chev")));
+  }
+
+  /// One block's steps before its last `shown` fold into one line that opens them. A step that
+  /// went wrong or waits for a review stays. Answers how many steps the block has.
+  foldBlock(block, shown) {
+    const rows = [...block.querySelectorAll(".act")];
+    const old = this.live && rows.length > shown + 1
+      ? rows.slice(0, rows.length - shown).filter((row) => !/^(running|failed|denied|refused|cut)$/.test(row.dataset.status) && row.dataset.review == null)
+      : [];
+    const unfolded = block.dataset.unfolded != null;
+    for (const row of rows) row.hidden = !unfolded && old.length > 1 && old.includes(row);
+    let line = block.querySelector(".work-earlier");
+    if (old.length < 2) line?.remove();
+    else {
+      line ||= h("button.work-earlier", { type: "button", onclick: () => {
+        block.toggleAttribute("data-unfolded");
+        this.foldSteps();
+      } }, h("span"), icon("chevron-right", "chev"));
+      const words = `${old.length} ${shown ? "earlier steps" : "steps"}`;
+      if (line.firstChild.textContent !== words) line.firstChild.textContent = words;
+      line.setAttribute("aria-expanded", String(unfolded));
+      if (line.nextSibling !== old[0]) old[0].before(line);
+    }
+    return rows.length;
   }
 
   keepWorkingLast() {
-    if (this.workEl) this.agent.append(this.workEl);
+    if (this.workEl && this.agent.lastChild !== this.workEl) this.agent.append(this.workEl);
   }
 
   // ---- work blocks -------------------------------------------------------------------------
@@ -520,6 +681,7 @@ class TurnView {
   /// A finished turn that took steps says how long it worked, one quiet line that opens them
   /// (ADR 0131 amendment, 2026-12-15). A turn with no step says nothing.
   worked(ms) {
+    this.workedMs = ms;
     this.agent.querySelector(":scope > .worked")?.remove();
     // A block with a step to review stays open by itself (ADR 0131): it needs no line.
     const blocks = [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
@@ -545,7 +707,7 @@ class TurnView {
       row.remove();
       if (!block.querySelector(".act")) block.remove();
     }
-    this.agent.querySelector(".work-earlier")?.remove();
+    for (const line of this.agent.querySelectorAll(".work-earlier")) line.remove();
     for (const row of this.agent.querySelectorAll(".work .act[hidden]")) row.hidden = false;
     for (const b of this.agent.querySelectorAll(".work")) {
       delete b.dataset.live;
@@ -642,10 +804,10 @@ class TurnView {
     const row = this.rows.get(a.call);
     if (row && (a.files?.length || a.before?.length)) this.changes.push({ row, files: a.files || [], before: a.before || [] });
     if (!row) return;
-    const ok = ev ? ev.ok : a.tone !== "error";
+    const ok = ev ? ev.ok : !a.failed && a.tone !== "error";
     // Replayed from records: "warning" is a call cut short by the stop, or never run.
-    if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : ok ? "ok" : "failed";
-    if (a.label) this.detail(row, a.label, ok ? "muted" : "error");
+    if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : a.tone === "error" ? "failed" : ok ? "ok" : "tried";
+    if (a.label) this.detail(row, a.label, a.tone);
     problemLine(row.closest(".work"));
     row.querySelector(".act-meta").textContent = ev?.duration_ms != null ? duration(ev.duration_ms) : "";
     this.apply({ type: "end", call: a.call });
@@ -655,12 +817,12 @@ class TurnView {
     const renderer = ok && registry.toolRenderers.find(renderer => typeof renderer.renderInline === "function" && renderer.match(row.dataset.action, a));
     if (renderer && !row.dataset.inlineResult) {
       row.dataset.inlineResult = "loading";
-      const box = h("div.turn-result"); this.agent.append(box); this.keepWorkingLast();
+      const box = h("div.turn-result", { "data-call": a.call }); this.agent.append(box); this.keepWorkingLast();
       const load = async () => {
         try {
           const scoped = this.location && this.api.at ? this.api.at({...this.location}) : this.api;
           const detail = typeof this.thread.inspect === "function" ? await this.thread.inspect(this, row) : await scoped.call("call", {index: this.index, n: Number(row.dataset.n)});
-          if (!row.isConnected || !box.isConnected) return;
+          if (!box.isConnected) return;
           clear(box); await renderer.renderInline(box, detail, scoped); row.dataset.inlineResult = "ready";
         } catch (error) {
           console.error("ark: could not draw", row.dataset.action, error);
@@ -731,6 +893,7 @@ class TurnView {
       this.agent.append(this.textEl);
       this.textBuf = "";
       this.keepWorkingLast();
+      this.foldSteps();
     }
     this.textBuf += text;
     this.apply({ type: "write" });
@@ -742,9 +905,31 @@ class TurnView {
       el.pending = true;
       requestAnimationFrame(() => {
         el.pending = false;
-        el.innerHTML = markdown(el._md);
+        patchHtml(el, markdown(el._md));
       });
     }
+  }
+
+  /// The text being written, whole. Text that does not go on from what is drawn is drawn in its
+  /// place.
+  write(text) {
+    this.goOnWriting();
+    const had = this.textEl ? this.textBuf : "";
+    if (text === had) return;
+    if (text.startsWith(had)) return this.stream(text.slice(had.length));
+    this.textBuf = this.textEl._md = text;
+    patchHtml(this.textEl, markdown(text));
+    if (text.trim()) return;
+    this.textEl.remove();
+    this.textEl = null;
+  }
+
+  /// A row that came while the text was written closed its element. The words had not ended, so
+  /// they go on there, not again under the row.
+  goOnWriting() {
+    if (this.textEl || !this.unstoppable || !this.lastStream?.isConnected || !this.lastStream.matches(".streaming")) return;
+    this.textEl = this.lastStream;
+    this.textBuf = this.textEl._md;
   }
 
   /// Text of a model call that failed and is tried again: it leaves the element it streamed
@@ -760,12 +945,14 @@ class TurnView {
     this.textBuf = this.textBuf.slice(0, end - text.length);
     el._md = this.textBuf;
     if (this.textBuf.trim()) {
-      el.innerHTML = markdown(this.textBuf);
+      patchHtml(el, markdown(this.textBuf));
       return;
     }
     el.remove();
     this.textEl = null;
     if (this.lastStream === el) this.lastStream = null;
+    // Its message is gone: the steps it had folded come back into sight.
+    this.foldSteps();
   }
 
   /// The streamed text was the answer. A row (a failed self-check, say) may have closed the
@@ -773,7 +960,7 @@ class TurnView {
   markAnswer() {
     const el = this.textEl || this.lastStream;
     if (el) {
-      el.innerHTML = markdown(el._md ?? this.textBuf);
+      patchHtml(el, markdown(el._md ?? this.textBuf));
       el.classList.remove("streaming");
       el.classList.add("answer");
     }
@@ -781,8 +968,15 @@ class TurnView {
 
   text(md, answer) {
     this.block = null;
-    const el = h("div.prose" + (answer ? ".answer" : ""), { html: markdown(md) });
-    this.agent.append(el);
+    this.goOnWriting();
+    // The words were already on the page as they were written: they stay there.
+    const written = this.unstoppable || md.trim().startsWith(this.textBuf.trim()) ? this.textEl : null;
+    const el = written || h("div.prose");
+    el._md = md;
+    patchHtml(el, markdown(md));
+    el.classList.remove("streaming");
+    el.classList.toggle("answer", !!answer);
+    if (!written) this.agent.append(el);
     this.textEl = null;
     this.keepWorkingLast();
   }
@@ -881,17 +1075,15 @@ class TurnView {
 
   done(msg) {
     this.state = turnNext(this.state, { type: "done", answered: isAnswered(msg) });
-    this.live = false;
     this.index = msg.index ?? this.index;
-    clearInterval(this.timer);
-    this.workEl?.remove();
-    this.workEl = null;
+    this.rest();
     // Text still streaming is the answer only if the turn finished; a stopped turn has none.
-    if (this.textEl && !msg.cancelled && !msg.error) this.markAnswer();
+    if (this.textEl && !msg.cancelled && !msg.error && !msg.waiting) this.markAnswer();
     else this.textEl?.classList.remove("streaming");
     this.closeBlocks();
     this.worked(msg.elapsed_ms);
-    if (msg.error) {
+    if (msg.waiting) this.waitsFor(msg.waiting);
+    else if (msg.error) {
       this.notice(msg.error, "error");
       // Out of credit: the provider's words, then what to do (the host words it).
       if (msg.out_of_credit) this.notice(msg.out_of_credit.hint, "muted");
@@ -905,6 +1097,25 @@ class TurnView {
       else card.remove();
     }
     if (msg.resume) this.resume();
+  }
+
+  /// A message accepted while the chat waits for a usage limit: it waits too.
+  hold(input, line) {
+    this.done({ waiting: line });
+    if (this.thread.live === this) this.thread.live = null;
+    this.el.dataset.held = input;
+  }
+
+  /// A usage limit: the chat goes on by itself at the reset. Stop is the way not to.
+  waitsFor(line) {
+    for (const n of this.thread.root.querySelectorAll(".notice.limit-wait")) n.remove();
+    const stop = () => {
+      this.api.cancel();
+      note.replaceWith(h("div.notice.tone-muted", "Stopped."));
+    };
+    const note = h("div.notice.tone-muted.limit-wait", line, " ", h("button.link.notice-action", { type: "button", onclick: stop }, "Stop"));
+    this.agent.append(note);
+    this.keepWorkingLast();
   }
 
   /// One way on for a turn that did not finish: it sends what a person would type.
@@ -1022,11 +1233,27 @@ function itemList(items) {
 /// agent and its task; the conversation's own has the keyboard hints. A request that lists what
 /// it changes (`items`) shows them as rows; one whose answers mark a `safe_default` has no key
 /// default but that answer. Escape inside a card that offers "no" answers it.
-/// A new question takes the keys on its safe answer (Not now) when it has one, else on Allow.
+/// A new question takes the keys on its safe answer (Not now) when it has one, else on Allow,
+/// but never from an open card that has them: a key meant for it would answer the new one.
 export function takeKeys(card) {
   // A password field never takes the keys on its own: what is being typed would land in it.
-  if (card.classList.contains("vault-card")) return;
+  if (card.classList.contains("vault-card") || document.activeElement?.closest(".approval:not(.decided)")) return;
   card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true });
+}
+
+/// A yes that started an install says so where it was pressed, then how it ended.
+export async function followInstall(call, toast, reply, runtime) {
+  if (!reply?.installing) return;
+  toast(reply.installing);
+  let end;
+  try {
+    do end = await call("install_outcome", { watch: reply.watch, runtime });
+    while (end.running);
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
+  toast(end.said);
 }
 
 export function approvalCard(msg, onDecide, api = window.ark) {

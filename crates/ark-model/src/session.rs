@@ -18,8 +18,8 @@
 //!   call. A lane found mid-call after a restart, or one whose last call failed, never
 //!   resumes: it rehydrates.
 //! - **Idle cleanup and limits.** [`SubscriptionRuntime::sweep_idle`] releases sessions idle
-//!   longer than [`SessionPolicy::idle_secs`], and an account never holds more open vendor
-//!   sessions than its [`Capacity::max_sessions`] (the least recently used idle one goes).
+//!   longer than [`SessionPolicy::idle_secs`], and while this computer is short of memory an
+//!   account releases the least recently used idle ones ([`ark_os::memory::room`]).
 //!
 //! ARK's state stays canonical: working state, evidence and the turn record live in the ARK
 //! store, so a vendor session can be thrown away at any time and the agent loses nothing.
@@ -32,7 +32,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::capacity::{rate_limit_wait, Capacity, CapacitySnapshot, Limiter};
+use crate::capacity::{Capacity, CapacitySnapshot, Limiter};
 use crate::{
     estimate_tokens, Completion, Message, Provider, ProviderError, Result, Role, TextSink, ToolDef,
     WebHit,
@@ -81,11 +81,6 @@ pub struct Base<'a> {
 /// A model reached through a session the vendor keeps.
 #[async_trait]
 pub trait SessionBackend: Send + Sync {
-    /// Native tools are disabled for every open, resume and stateless call.
-    fn host_controls_tools(&self) -> bool {
-        false
-    }
-
     /// Human description, e.g. "claude sonnet".
     fn label(&self) -> String;
     /// The model identifier, e.g. "claude:sonnet".
@@ -431,13 +426,18 @@ pub type SessionListener = Arc<dyn Fn(&SessionEvent) + Send + Sync>;
 /// The sessions of one account, which share its limits.
 struct Account {
     limiter: Arc<Limiter>,
+    room: ark_os::memory::Room,
     lanes: Mutex<Vec<Weak<ManagedSession>>>,
 }
 
 impl Account {
-    /// Release least recently used idle sessions until a new one fits.
+    /// While this computer lacks memory for one more, release the least recently used idle
+    /// sessions, as many as it is short.
     async fn make_room(&self, opening: &ManagedSession) {
-        let max = self.limiter.capacity().max_sessions.max(1);
+        let short = 1i64.saturating_sub((self.room)());
+        if short <= 0 {
+            return;
+        }
         let lanes: Vec<Arc<ManagedSession>> = {
             let mut l = self.lanes.lock().unwrap();
             l.retain(|w| w.strong_count() > 0);
@@ -446,28 +446,19 @@ impl Account {
                 .filter(|s| !std::ptr::eq(s.as_ref(), opening))
                 .collect()
         };
-        let mut open = 0;
         let mut idle: Vec<(u64, Arc<ManagedSession>)> = Vec::new();
         for s in lanes {
             let (is_open, busy, used) = {
                 let st = s.state.lock().unwrap();
                 (st.record.vendor.is_some(), st.busy, st.record.last_used_ms)
             };
-            if is_open {
-                open += 1;
-                if !busy {
-                    idle.push((used, s));
-                }
+            if is_open && !busy {
+                idle.push((used, s));
             }
         }
         idle.sort_by_key(|(t, _)| *t);
-        for (_, s) in idle {
-            if open < max {
-                break;
-            }
-            s.release("evicted: the account's session limit was reached")
-                .await;
-            open -= 1;
+        for (_, s) in idle.into_iter().take(short as usize) {
+            s.release("evicted: this computer is short of memory").await;
         }
     }
 }
@@ -718,6 +709,7 @@ impl ManagedSession {
             }
         };
         guard.finish();
+        self.account.limiter.answered(&result);
         let event = {
             let mut st = self.state.lock().unwrap();
             st.busy = false;
@@ -731,9 +723,6 @@ impl ManagedSession {
                     r.context_tokens = 0;
                     r.turns = 0;
                     r.seen.clear();
-                    if let Some(wait) = rate_limit_wait(e) {
-                        self.account.limiter.cool_down(wait);
-                    }
                     SessionEventKind::Failed {
                         error: e.to_string(),
                     }
@@ -822,9 +811,6 @@ impl ManagedSession {
 
 #[async_trait]
 impl Provider for ManagedSession {
-    fn host_controls_tools(&self) -> bool {
-        self.backend.host_controls_tools()
-    }
     fn connection_revision(&self) -> u64 {
         self.backend.account_revision()
     }
@@ -960,6 +946,7 @@ struct RuntimeInner {
     accounts: Mutex<HashMap<String, Arc<Account>>>,
     lanes: Mutex<HashMap<String, Arc<ManagedSession>>>,
     factory: BackendFactory,
+    room: ark_os::memory::Room,
 }
 
 impl Default for SubscriptionRuntime {
@@ -974,9 +961,15 @@ pub struct SubscriptionRuntimeBuilder {
     ledger: Arc<dyn SessionLedger>,
     capacities: HashMap<String, Capacity>,
     factory: BackendFactory,
+    room: ark_os::memory::Room,
 }
 
 impl SubscriptionRuntimeBuilder {
+    /// What says how many more sessions fit (default: [`ark_os::memory::room`]).
+    pub fn room(mut self, room: ark_os::memory::Room) -> Self {
+        self.room = room;
+        self
+    }
     pub fn policy(mut self, p: SessionPolicy) -> Self {
         self.policy = p;
         self
@@ -1005,6 +998,7 @@ impl SubscriptionRuntimeBuilder {
                 accounts: Mutex::new(HashMap::new()),
                 lanes: Mutex::new(HashMap::new()),
                 factory: self.factory,
+                room: self.room,
             }),
         }
     }
@@ -1017,6 +1011,7 @@ impl SubscriptionRuntime {
             ledger: Arc::new(MemoryLedger::default()),
             capacities: HashMap::new(),
             factory: Arc::new(crate::cli::session_backend),
+            room: Arc::new(ark_os::memory::room),
         }
     }
 
@@ -1067,6 +1062,7 @@ impl SubscriptionRuntime {
                     .unwrap_or_else(|| Capacity::for_provider(name));
                 Arc::new(Account {
                     limiter: Arc::new(Limiter::new(name, cap)),
+                    room: self.inner.room.clone(),
                     lanes: Mutex::new(Vec::new()),
                 })
             })
@@ -1253,9 +1249,6 @@ struct OneShot {
 
 #[async_trait]
 impl Provider for OneShot {
-    fn host_controls_tools(&self) -> bool {
-        self.backend.host_controls_tools()
-    }
     fn connection_revision(&self) -> u64 {
         self.backend.account_revision()
     }
@@ -1460,9 +1453,6 @@ pub mod mock {
 
     #[async_trait]
     impl SessionBackend for MockSessions {
-        fn host_controls_tools(&self) -> bool {
-            true
-        }
         fn label(&self) -> String {
             format!("mock-session {}", self.model)
         }
@@ -1958,9 +1948,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_session_limit_evicts_the_least_recently_used() {
+    async fn short_of_memory_the_least_recently_used_session_is_released() {
+        let room = Arc::new(std::sync::atomic::AtomicI64::new(100));
+        let now = room.clone();
         let rt = SubscriptionRuntime::builder()
-            .capacity("acct", Capacity::concurrent(2).with_max_sessions(2))
+            .room(Arc::new(move || {
+                now.load(std::sync::atomic::Ordering::SeqCst)
+            }))
             .build();
         let backend = Arc::new(MockSessions::new("m", "acct", vec![]));
         for _ in 0..3 {
@@ -1973,6 +1967,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(3)).await;
         b.complete("s", &[Message::user("b")], &[]).await.unwrap();
         tokio::time::sleep(Duration::from_millis(3)).await;
+        room.store(0, std::sync::atomic::Ordering::SeqCst);
         c.complete("s", &[Message::user("c")], &[]).await.unwrap();
         assert_eq!(a.snapshot().state, SessionState::Closed, "oldest released");
         assert_eq!(b.snapshot().state, SessionState::Idle);

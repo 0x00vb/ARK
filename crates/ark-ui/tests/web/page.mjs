@@ -217,7 +217,7 @@ const scenarios = {
     await page.getByRole('button', { name: 'Close part.stl', exact: true }).click();
     assert.equal(await page.evaluate(() => sessionStorage.getItem('ark-file-recovery')), null);
     await page.reload();
-    await page.locator('#input').waitFor();
+    await page.locator('#app.ready').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Retry', exact: true }).count(), 0);
     assert.equal(await page.evaluate(async () => {
       const { fileRecovery } = await import('/js/file.js');
@@ -556,7 +556,7 @@ const scenarios = {
       many[3] = { ...many[3], answer: `${many[3].answer}\n\nMore.` };
       view.render([...many]);
       const again = pane.querySelectorAll(".turn")[3];
-      const anchored = again !== target && Math.abs(again.offsetTop - scroller.scrollTop - offset) <= 1;
+      const anchored = again === target && again.textContent.includes("More.") && Math.abs(again.offsetTop - scroller.scrollTop - offset) <= 1;
       return {
         stored, notices, refused, anchored,
         same: JSON.stringify(chatShape) === JSON.stringify(viewShape), chat: chatShape, view: viewShape, drift, kept,
@@ -578,7 +578,7 @@ const scenarios = {
     assert.equal(result.stored, true, "after reset, turns do not rise in");
     assert.deepEqual(result.notices, ["notice tone-error: Provider unavailable", "notice tone-muted: Stopped.", "notice tone-muted: Paused"]);
     assert.deepEqual(result.refused, { placeholder: "Writer is paused", disabled: true, send: "none" });
-    assert.equal(result.anchored, true, "a redrawn turn in view keeps its place");
+    assert.equal(result.anchored, true, "a turn in view that changed is the node it was, in its place");
     await shot(page, "chat-view");
   },
 
@@ -1334,6 +1334,11 @@ async function board(page) {
   await page.waitForFunction(async () => (await window.ark.call("board")).items.some((w) => w.note === "Under 2,000 words."));
 
   // Given to an agent, the card moves to Done on its own, and the panel shows the answer.
+  // A menu closed before its first frame stays closed.
+  assert.equal(await page.evaluate(() => new Promise((done) => {
+    window.ark.popover(document.body, []).close();
+    requestAnimationFrame(() => done(document.querySelectorAll(".popover.open").length));
+  })), 0);
   await assignee.click();
   await page.locator(".popover.open").getByRole("menuitemradio", { name: /^writer/ }).click();
   await panel.getByRole("textbox", { name: "Message", exact: true }).fill("Draft chapter 3");
@@ -3503,34 +3508,6 @@ async function chatWorkspacePolish(page) {
 }
 scenarios["chat-workspace-polish"] = chatWorkspacePolish;
 
-// A detached page addresses its own chat. Opening another chat in that native-window mode does
-// not move the runtime-wide foreground that the original window owns.
-async function detachedChatWindow(page) {
-  const sessions = [await page.evaluate(() => window.ark.summary().session.id)];
-  for (let index = 0; index < 2; index++) {
-    await page.locator("#new-agent").click();
-    await page.waitForFunction((known) => !known.includes(window.ark.summary().session.id), sessions);
-    sessions.push(await page.evaluate(() => window.ark.summary().session.id));
-  }
-  const originalForeground = sessions[2];
-  const detached = new URL(page.url());
-  detached.searchParams.set("detached", sessions[0]);
-  detached.searchParams.set("window", "chat-page-test");
-  await rpcIdle();
-  await page.goto(detached.href);
-  await page.waitForFunction((session) => window.ark.summary()?.session?.id === session, sessions[0]);
-  await page.locator(`.chat-surface.secondary[data-session="${sessions[0]}"]`).waitFor();
-  assert.equal(await page.locator("#app").getAttribute("data-window"), "detached");
-  assert.equal((await page.evaluate(() => window.ark.windowCall("hello"))).summary.session.id, originalForeground);
-
-  await page.evaluate((session) => window.ark.openSession(session), sessions[1]);
-  await page.waitForFunction((session) => window.ark.summary()?.session?.id === session, sessions[1]);
-  assert.equal((await page.evaluate(() => window.ark.windowCall("hello"))).summary.session.id, originalForeground,
-    "a detached window does not move the original window's foreground");
-  await shot(page, "detached-chat-window");
-}
-scenarios["detached-chat-window"] = detachedChatWindow;
-
 // ADR 0041: a process start asks with its command and where, then runs beside the chat: the
 // Processes panel shows its output, its page opens in the Browser once ready, Stop ends it.
 async function processes(page) {
@@ -4329,7 +4306,15 @@ scenarios["section-excel"] = async (page) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await shot(page, "section-excel-dark");
   await page.emulateMedia({ colorScheme: "light" });
-  await bar.getByRole("button", { name: "Bring in 2" }).click();
+  // One that comes while the button is held down does not take the press away.
+  await bar.getByRole("button", { name: "Bring in 2" }).hover();
+  await page.mouse.down();
+  const again = page.waitForResponse((r) => r.request().postData()?.includes('"op":"rows"'));
+  await op("write", { key: "held", ops: [{ op: "add", section: products.id, row: "held-0", values: { name: { text: "Termo" } } }] });
+  await (await again).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.mouse.up();
+  await toast.getByText("2 added").waitFor();
   await row("Lámpara").waitFor();
 
   // The other sheet has the same codes, so it changes those rows, and one Undo takes that back.
@@ -4987,12 +4972,60 @@ scenarios["sections-es"] = async (page) => {
   for (const table of plugin.tables) table.fields = table.fields.filter((f) => f.kind !== "money"); // No currency to choose.
   ["Herramientas", "Préstamos"].forEach((tab, i) => { plugin.tables[i].tab = tab; });
   await es.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
-  await es.locator(".pl-sheet").getByRole("button", { name: "Add Lending desk" }).click();
+  // Its sheet, and the copy it is tried on, read in Spanish; a table is called as its tab will be.
+  const sheet = es.locator(".pl-sheet"), inSheet = (name) => sheet.getByRole("button", { name, exact: true });
+  // Light and dark, wide and on a phone.
+  const looks = async (name) => {
+    if (!process.env.ARK_UI_SHOTS) return;
+    for (const colorScheme of ["light", "dark"]) for (const width of [1180, 390]) {
+      await es.emulateMedia({ colorScheme });
+      await es.setViewportSize({ width, height: 800 });
+      await shot(es, `${name}-${colorScheme}-${width}`);
+    }
+    await es.emulateMedia({ colorScheme: "light" });
+    await es.setViewportSize({ width: 1180, height: 800 });
+  };
+  await inSheet("Agregar Lending desk").waitFor();
+  await inSheet("Cancelar").waitFor();
+  assert.deepEqual(await sheet.locator(".pl-what").allInnerTexts(), ["Herramientas", "Préstamos"]);
+  await sheet.getByText("Agrega y cambia").first().waitFor();
+  await looks("hoja");
+  await inSheet("Probar").click();
+  await says("Probándolo en una copia. No se guarda nada.");
+  await inSheet("Volver").click();
+  await inSheet("Agregar Lending desk").click();
   const tabs = es.locator(".pl-page:visible").getByRole("tablist");
   await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
   assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Herramientas", "Préstamos"]);
   await tabs.getByRole("tab", { name: "Herramientas", exact: true }).click();
-  await shot(es, "pestanas");
+  // Inside the plugin a list has one name, the one its tab shows.
+  const inside = es.locator(".pl-page:visible"), list = inside.locator(".pl-tab.sect:visible");
+  const press = (name) => list.getByRole("button", { name, exact: true }).first().click();
+  await says("Todavía no hay nada en Herramientas");
+  await looks("pestanas");
+  await press("Nuevo");
+  await list.getByRole("group", { name: "Nuevo en Herramientas" }).waitFor();
+  await es.keyboard.type("Taladro");
+  await press("Guardar");
+  await list.locator(".sect-row", { hasText: "Taladro" }).click();
+  await list.getByRole("button", { name: "Nuevo en Préstamos", exact: true }).waitFor();
+  await es.keyboard.press("Escape");
+  // Loans links to Tools, so Loans is the one that can go.
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).click();
+  await says("Todavía no hay nada en Préstamos");
+  await press("Más");
+  await es.getByRole("menuitem", { name: "Eliminar la lista", exact: true }).click();
+  await toast.getByText("Se eliminó Préstamos").waitFor();
+  await toast.getByRole("button", { name: "Deshacer" }).click();
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
+  // Its menu and its changes.
+  await inside.locator(".pl-head").getByRole("button", { name: "Más", exact: true }).click();
+  for (const name of ["Cambiar", "Cambios", "Listas que usa", "Ocultar de la barra lateral", "Eliminar Lending desk"]) await es.getByRole("menuitem", { name, exact: true }).waitFor();
+  await shot(es, "menu");
+  await es.getByRole("menuitem", { name: "Cambios", exact: true }).click();
+  await inside.getByRole("group", { name: "Cambios" }).getByText("Sin cambios en 30 días").waitFor();
+  await looks("cambios");
+  await inside.getByRole("button", { name: "Cerrar", exact: true }).click();
   const lists = (await op("list")).sections.map((s) => s.section);
   assert.ok(["Tools", "Loans"].every((title) => lists.some((l) => l.title === title)), "the lists keep their names");
   // One the person named says their name.
@@ -5036,6 +5069,7 @@ scenarios["plugin-offer"] = async (page) => {
   const who = inside.getByRole("textbox", { name: "Who" });
   await who.waitFor();
   assert.match(await by.innerText(), /on a copy\. Nothing is kept\./);
+  await thing(inside, "Ladder").waitFor();
   await inside.getByRole("textbox", { name: "Search" }).pressSequentially("dri");
   await thing(inside, "Ladder").waitFor({ state: "detached" });
   await who.fill("Ada");
@@ -5089,10 +5123,30 @@ scenarios["plugin-offer"] = async (page) => {
   await view.getByRole("textbox", { name: "Who" }).fill("Bo");
   await page.keyboard.press("Tab");
   await thing(view, "Ladder").click();
+  // Its answer is lost: what was typed stays, and trying again keeps one loan.
+  let lost = 0;
+  const lose = async (route) => { if (lost || !(route.request().postData() || "").includes('"op":"write"')) return route.continue(); lost++; await route.fetch(); await route.abort(); };
+  await page.route("**/*", lose);
   await view.getByRole("button", { name: "Lend" }).click();
+  await view.getByText("Not known if it was saved").waitFor();
+  assert.equal(await view.getByRole("textbox", { name: "Who" }).inputValue(), "Bo");
+  await page.unroute("**/*", lose);
+  await view.getByRole("button", { name: "Try again" }).click();
+  await view.getByRole("button", { name: "Lend" }).waitFor();
+  assert.equal(await lent(view, "Ladder").count(), 1, "kept once");
+  assert.equal(await view.getByText("Not known if it was saved").count(), 0);
   await lent(view, "Ladder").waitFor();
   await shot(page, "offer-added");
+  // The read after it is refused: it says so, and does not show the lists as empty.
+  const deaf = (route) => (/"op":"rows"/.test(route.request().postData() || "") ? route.abort() : route.continue());
+  await page.route("**/*", deaf);
   await view.getByRole("button", { name: /Remove/ }).click();
+  await view.getByText("Your lists could not be read").waitFor();
+  assert.equal(await view.getByText(/Nothing (is lent|to lend)/).count(), 0);
+  assert.equal(await view.getByRole("button", { name: "Add things" }).count(), 0);
+  await shot(page, "offer-unread");
+  await page.unroute("**/*", deaf);
+  await view.getByRole("button", { name: "Try again" }).click();
   await view.getByText("Nothing is lent").waitFor();
   await page.evaluate(() => window.ark.showConversation());
   await link("Lending").click();

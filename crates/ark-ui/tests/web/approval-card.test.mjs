@@ -58,7 +58,7 @@ window.toasts = [];
 window.decided = [];
 window.undoAnswer = () => ({ agents: ["redagro-cmo"], left: [] });
 window.stateAnswer = () => ({ changed: [], back: [] });
-const s = createChatSurface({ kind: "primary", session: "s" });
+const s = createChatSurface({ kind: "primary" });
 document.getElementById("leaf").append(s.surface);
 const thread = new Thread(s.threadEl, s.scroller, api);
 thread.begin("zzchange");
@@ -196,6 +196,25 @@ test("with two cards, Escape answers only the one that holds the focus", async (
   await page.locator('.approval[data-id="q2"] [data-decision="allow_once"]').focus();
   await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.decided), [["q1", "deny"], ["q2", "deny"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a question that arrives never takes the keys from a card that has them", async () => {
+  const { context, page, errors } = await open();
+  // The frames in which cards take the keys are held, so they run after the person is in the first.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    const held = [];
+    window.requestAnimationFrame = (run) => held.push(run);
+    window.release = () => { window.requestAnimationFrame = frame; for (const run of held.splice(0)) run(); };
+  });
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await ask(page, { items: [FIVE[0]], choices: CHOICES, line: "Put redagro-cmo in Auto" });
+  await page.locator('.approval[data-id="q1"] .approval-list').focus();
+  await page.evaluate(() => window.release());
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.decided), [["q1", "deny"]]);
   assert.deepEqual(errors, []);
   await context.close();
 });
@@ -411,6 +430,26 @@ test("the card in light and in dark", async () => {
   await context.close();
 });
 
+// The choices ark-interact gives a short command, and one written for one time.
+test("a one-off command's card has two answers, in light and in dark", async () => {
+  const short = "npm run dev";
+  const long = "cd web && npm install\nnode -e 'console.log(require(\"./package.json\").version)'\ngit status --short | head -20";
+  const always = { label: "Always allow this command", decision: "allow_always" };
+  for (const theme of ["light", "dark"]) {
+    for (const [name, line, choices] of [["short", short, [...CHOICES, always]], ["long", long, CHOICES]]) {
+      const { context, page, errors } = await open({ width: 520, height: 700 });
+      await page.evaluate((t) => window.theme(t), theme);
+      await ask(page, { items: [], choices, line });
+      await page.waitForTimeout(350);
+      assert.equal(await page.locator(".approval [data-decision]").count(), choices.length);
+      assert.equal(await page.locator(".approval .approval-always").count(), choices.length - 2, name);
+      await shot(page, `command-${name}-${theme}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  }
+});
+
 test("the line the change leaves has Undo, then Redo for a few seconds, and names what was left", async () => {
   const { context, page, errors } = await open();
   const output = { change: "ac-1", agents: ["redagro-cmo", "redagro-ceo"], left: [{ agent: "redagro-sales", kind: "changed", why: "x" }] };
@@ -502,6 +541,23 @@ test("a Vault card sends what it shows, asks before it replaces, and Cancel only
   await page.evaluate(() => window.vault("v2"));
   await page.locator('.vault-card[data-id="v2"]').getByRole("button", { name: "Cancel" }).click();
   assert.deepEqual(await page.evaluate(() => window.decided), [["v1", "allow_once"], ["v2", "allow_once"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a yes that started an install says so, then how it ended", async () => {
+  const { context, page, errors } = await open();
+  const asked = await page.evaluate(async () => {
+    const { followInstall } = await import("/js/conversation.js");
+    const ends = [{ running: true }, { ok: true, said: "Bun is installed on Mac." }];
+    const asked = [];
+    const call = async (method, params) => { asked.push([method, params.watch, params.runtime]); return ends.shift(); };
+    await followInstall(call, (said) => window.toasts.push(said), {}, "Mac");
+    await followInstall(call, (said) => window.toasts.push(said), { installing: "Installing Bun on Mac.", watch: 7 }, "Mac");
+    return asked;
+  });
+  assert.deepEqual(await page.evaluate(() => window.toasts), ["Installing Bun on Mac.", "Bun is installed on Mac."]);
+  assert.deepEqual(asked, [["install_outcome", 7, "Mac"], ["install_outcome", 7, "Mac"]]);
   assert.deepEqual(errors, []);
   await context.close();
 });

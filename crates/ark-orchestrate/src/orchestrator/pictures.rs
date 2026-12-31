@@ -53,7 +53,7 @@ impl Inner {
     ) -> Result<Vec<ark_model::Picture>, String> {
         let root = match task.submission {
             Some(_) => self
-                .persons(&ProjectId(scope.into()))
+                .persons_folder(&ProjectId(scope.into()))
                 .map_err(|error| error.to_string())?,
             None => folder,
         };
@@ -62,7 +62,10 @@ impl Inner {
     }
 
     /// The person's folder of `scope`.
-    pub(super) fn persons(&self, scope: &ProjectId) -> Result<std::path::PathBuf, OrchError> {
+    pub(super) fn persons_folder(
+        &self,
+        scope: &ProjectId,
+    ) -> Result<std::path::PathBuf, OrchError> {
         Ok(self.engine.home_dir(scope)?)
     }
 

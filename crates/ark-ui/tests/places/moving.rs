@@ -1164,6 +1164,12 @@ async fn a_move_that_is_refused_changes_nothing() {
     }
 
     // A schedule tied to something here cannot travel.
+    // A run reads as over before its end is written, and that write would undo the edit below.
+    until("the end of the last run to be written", async || {
+        let (_, row) = world.records(0, "orch_schedule").remove(0);
+        row["counted"] == row["last_task"]
+    })
+    .await;
     let store = ark_store::Store::open(world.dirs[0].path()).unwrap();
     let (id, mut row) = world.records(0, "orch_schedule").remove(0);
     let whole = row.clone();

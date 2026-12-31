@@ -24,15 +24,18 @@ No new work type. The task record carries what the work needs to continue.
 | Where a question lives | On its task: `TaskRecord::question` (`Question`: id, the `ApprovalRequest`, when asked, and an answer given after the run that asked was gone). While it is open the task is `Waiting` with `waiting_on: "your answer"`, its agent is `Waiting`, and its capacity is given back, as when it waits on tasks it delegated. Events `Asked` and `Answered` trace it |
 | Who answers | Any client. `Orchestrator::answer(task, decision)`: to the waiting run when there is one, else kept on the task. The window's `approve` takes a kept question's id (a string); `hello` lists kept questions beside live ones; the terminal's `/task answer <task> once\|session\|always\|deny`. Grants an answer gives are kept either way (`ApprovalGate::remember`) |
 | A question after a restart | The task waits for the answer, then runs again as a continuation. When its agent asks the same call again (same action, same input), the kept answer answers it: the person is not asked twice. Its brief says what was asked and answered |
-| What a restart does with open work | A process that is gone left each open task in one of these: a question open: it waits for the answer. A state-changing call the engine recorded as running and never finished (its invocation record; `INTERRUPTED_CALL`): failed with that call named, since the change may or may not have happened and only the person can tell; it reports to its chat and blocks its board item, and `retry` runs it again. Suspended: stays suspended. Anything else (pending, queued, running, waiting on tasks): runs again; one that had started continues from its working state, as a resume does. An app opens the orchestrators of every project with open work or schedules when it starts (`projects_with_work`), so this happens with no window |
+| What a restart does with open work | A process that is gone left each open task in one of these: a question open: it waits for the answer. Suspended: stays suspended. Anything else (pending, queued, running, waiting on tasks, cut in a call or not): runs again; one that had started continues from its working state, as a resume does. An app opens the orchestrators of every project with open work or schedules when it starts (`projects_with_work`), so this happens with no window |
 | A change made twice | A run that continues an interrupted one gets the state-changing calls the earlier run made since the task started (`Harness::done_before`, from the agent's invocations). An identical call (same digest) is not run or asked about again; the model gets the earlier result. The brief lists them: "you already did, do not do again". The same applies to a resume after a suspend |
 | What an agent is doing | `AgentNode::step`: the call it is making or made last in its current task, from its run's events. `ark_interact::orchestration::doing` words it once, from the graph alone: the question, what its task waits for, "Paused", or the call as the conversation words it. `/agents` shows it; the window's `graph` method adds it to each agent as `doing` |
 
 ## Consequences
 - The board's "Needs you" and ARK Desktop read questions from the tasks; nothing counts approval
   events in page memory.
-- A restart in the middle of a call that only reads runs it again; one that changes something
-  is never repeated on its own.
+- A restart in the middle of a call that only reads runs it again. One that changes something
+  is never repeated blindly (amended 2026-12-31; before, the task failed): the brief names it as
+  cut short, and an identical call is not run until the new run has read something
+  (`Harness::checks_cut_short`). An action that asks at every call or once a turn still asks
+  the person. That the agent read the right thing is not checked.
 - A changed call with a different input (a mail with other words) is not caught by the digest;
   the brief's list of what was done is the only guard. A chat turn (not a task) still ends with
   the process: the person sees its stored transcript and asks again.
@@ -42,7 +45,9 @@ No new work type. The task record carries what the work needs to continue.
 
 ## Check
 - `crates/ark-orchestrate/tests/orchestration.rs`: `work_a_stopped_process_left_open_continues_after_a_restart`,
-  `a_change_cut_short_by_a_restart_is_not_run_again_on_its_own`,
+  `a_command_cut_by_a_restart_goes_on_and_is_told_what_was_cut`,
+  `a_change_cut_by_a_restart_runs_again_only_after_the_agent_looked`,
+  `a_task_cut_while_it_waited_for_another_goes_on`,
   `a_change_made_before_a_restart_is_not_made_twice`,
   `a_task_waiting_for_the_person_shows_it_and_any_client_answers`,
   `a_question_survives_a_restart_and_its_answer_runs_the_call_once`,

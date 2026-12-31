@@ -56,7 +56,8 @@ impl Inner {
                 .collect::<Vec<_>>()
         };
         for agent in agents {
-            self.first_chat(&agent)?;
+            let chat = self.first_chat(&agent)?;
+            self.state.lock().unwrap().unopened.insert(chat);
         }
         Ok(())
     }
@@ -81,7 +82,7 @@ impl Inner {
 
     /// Choose the folder of task `id` and hold it until [`leave_folder`](Self::leave_folder).
     /// A folder that cannot be found fails the run itself.
-    pub(super) async fn place(&self, id: &str) {
+    pub(super) async fn choose_folder(&self, id: &str) {
         if self.engine.folder_of(id).is_some() {
             return;
         }

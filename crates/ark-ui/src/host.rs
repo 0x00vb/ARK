@@ -38,7 +38,10 @@ pub(crate) mod agent_conversations;
 mod answer;
 mod client_creation;
 mod client_ops;
-pub(crate) use client_ops::{ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES};
+mod client_turns;
+pub(crate) use client_ops::{
+    ClientBoard, ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES,
+};
 mod client_work;
 mod learn;
 
@@ -53,7 +56,7 @@ use crate::resource::{
     ResourceAuthority, ResourceKind, ResourceLocation, ResourceOperation, ResourceOperationKind,
     ResourceRef, ResourceSubscribers,
 };
-use agent_conversations::MessageInput;
+use agent_conversations::{AgentUnavailable, MessageInput};
 use answer::{Asked, Within};
 use ark_interact::activity::describe;
 use ark_interact::ark_orchestrate::{AgentSpec, Orchestrator, TaskSpec};
@@ -69,12 +72,16 @@ use ark_interact::{
 };
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld};
+use ark_sdk::prelude::ark_runtime::per_agent::{
+    owners_call, serving, serving_peer, started_by_owner, SignInHeld,
+};
 use ark_sdk::prelude::ark_runtime::{
-    instructions, learn::Signal, own_copy::Whose, Expect, Restored, STATE_DIGEST_ITEMS,
+    instructions, learn::Signal, own_copy::Whose, unsaid_project, Expect, Restored,
+    STATE_DIGEST_ITEMS,
 };
 use ark_sdk::prelude::*;
 use base64::Engine as _;
+pub(crate) use install::from_away;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -90,7 +97,10 @@ mod documents;
 mod groups;
 mod held;
 mod hub;
+mod install;
 mod lend;
+mod limit;
+mod links;
 mod lower;
 mod moving;
 mod own_copy;
@@ -226,16 +236,17 @@ fn write_dictation_chunk(
     Ok(upload.next)
 }
 
-fn orch_text(project: &str, task: &str, agent: &str, text: &str) -> Value {
-    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text })
+fn orch_text(project: &str, task: &str, agent: &str, text: &str, from: Option<usize>) -> Value {
+    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text, "from": from })
 }
 
 /// Pass the orchestrator's events to every window as `{kind: "orch", event, line, tone,
 /// activity}`: the line a task's timeline shows for it (none for events a timeline leaves
 /// out), and for an agent's runtime event the activity the conversation would show for it
 /// (none for bookkeeping such as steps and context reports). An agent's streamed text goes as
-/// `{kind: "orch_text", project, task, agent, text}`, live only: it is not numbered or kept,
-/// and a window that misses it reads the result from the graph.
+/// `{kind: "orch_text", project, task, agent, text, from}`, live only: it is not numbered or kept,
+/// and a window that misses some (`from` is past what it has) reads the graph's `writing`. What
+/// it said before an action is on that action's event (`event.said`), stored ones included.
 async fn forward_orchestration(
     feed: Arc<Feed>,
     labels: Labels,
@@ -252,7 +263,7 @@ async fn forward_orchestration(
                     event: HarnessEvent::TextDelta { text },
                 } = &ev.kind
                 {
-                    feed.send_live(orch_text(&ev.project, task, agent, text));
+                    feed.send_live(orch_text(&ev.project, task, agent, text, ev.text_from));
                     continue;
                 }
                 // A result posted into a chat: shown there live, like its turns.
@@ -307,7 +318,7 @@ async fn forward_attention(
                     .is_empty()
             {
                 host.feed
-                    .send_live(orch_text(&ev.project, task, agent, text));
+                    .send_live(orch_text(&ev.project, task, agent, text, ev.text_from));
             }
             continue;
         }
@@ -554,7 +565,17 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
         .flat_map(|work| work.tasks.iter())
         .filter_map(|id| o.task(id).map(|task| (id.clone(), task)))
         .collect();
-    board_json(o.boards(), items, tasks, o.colleagues())
+    let mut shown = board_json(o.boards(), items, tasks, o.colleagues());
+    if let Some(tasks) = shown["tasks"].as_object_mut() {
+        for (id, task) in tasks {
+            if let Some(words) = o.waits(id) {
+                task["view"]["word"] = json!(words);
+                task["view"]["tone"] = json!(ark_interact::report::Tone::Muted);
+                task["waits"] = json!(words);
+            }
+        }
+    }
+    shown
 }
 
 /// A board item as it is kept, and its `status`.
@@ -615,6 +636,49 @@ fn orch_event(
         _ => None,
     };
     json!({ "kind": "orch", "event": ev, "line": line, "tone": tone, "activity": activity })
+}
+
+/// The `task` call with `tasks`: the work of those tasks and, with `agent`, what the person sent
+/// that agent. One read of the log.
+fn chat_history(
+    o: &ark_interact::ark_orchestrate::Orchestrator,
+    labels: &Labels,
+    input: &Value,
+) -> anyhow::Result<Value> {
+    let found: Vec<_> = input["tasks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| o.task(id.as_str()?))
+        .collect();
+    let ids: Vec<&str> = found.iter().map(|task| task.id.as_str()).collect();
+    let (traces, messages) = o.histories(&ids, input["agent"].as_str())?;
+    let tasks: Vec<Value> = found
+        .iter()
+        .zip(traces)
+        .map(|(task, trace)| {
+            json!({ "task": task.id, "result": task.result, "feed": task_feed(labels, trace) })
+        })
+        .collect();
+    let names = HashMap::new();
+    let messages: Vec<Value> = messages
+        .into_iter()
+        .map(|event| orch_event(labels, &names, event))
+        .collect();
+    Ok(json!({ "tasks": tasks, "messages": messages }))
+}
+
+/// A task's events as windows get them live (`orch`), for an app that draws a task the live
+/// stream has passed. Bookkeeping stays out; the last ones are kept.
+fn task_feed(labels: &Labels, trace: Vec<ark_interact::ark_orchestrate::OrchEvent>) -> Vec<Value> {
+    let names = HashMap::new();
+    let mut feed: Vec<Value> = trace
+        .into_iter()
+        .map(|event| orch_event(labels, &names, event))
+        .filter(|m| !m["line"].is_null() || !m["activity"].is_null())
+        .collect();
+    feed.drain(..feed.len().saturating_sub(TASK_FEED));
+    feed
 }
 
 /// A consumer's project backend method. It is reachable only through a validated resource
@@ -983,6 +1047,11 @@ pub struct Host {
     read_places: Mutex<std::collections::HashSet<String>>,
     /// One listing at a time decides which computers to read; none waits for them under it.
     planning: tokio::sync::Mutex<()>,
+    /// Counts what the person did to placed agents (kept or forgotten): a computer asked
+    /// before the latest of them answers with something older.
+    placed_changes: std::sync::atomic::AtomicU64,
+    /// The links each computer last said its agents have (`hub_agents`), by computer.
+    place_links: Mutex<HashMap<String, Vec<ark_protocol::AgentLink>>>,
     /// One at a time per agent for its moves.
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A move was left waiting: it is tried again soon.
@@ -1017,6 +1086,7 @@ pub struct Host {
     feed: Arc<Feed>,
     approvals: Mutex<HashMap<u64, (Value, oneshot::Sender<ApprovalDecision>)>>,
     next_id: AtomicU64,
+    installing: install::Installing,
     snapshot: Mutex<Snapshot>,
     handlers: HashMap<String, Handler>,
     transcription: Option<Arc<dyn crate::transcription::TranscriptionProvider>>,
@@ -1156,18 +1226,6 @@ impl From<anyhow::Error> for ClientResultError {
 impl From<anyhow::Error> for ClientChatCreateError {
     fn from(error: anyhow::Error) -> Self {
         Self::Store(error)
-    }
-}
-
-impl ClientChatCreateError {
-    fn into_anyhow(self) -> anyhow::Error {
-        match self {
-            Self::RequestConflict => {
-                anyhow::anyhow!("that creation request belongs to another project")
-            }
-            Self::ModelUnavailable => anyhow::anyhow!("that model is unavailable"),
-            Self::Store(error) => error,
-        }
     }
 }
 
@@ -1555,6 +1613,11 @@ impl Host {
     pub async fn stop(&self, grace: std::time::Duration) -> bool {
         self.closing(Closing::Quit);
         self.engine.stop_soon();
+        // A change under way still finishes; the wait for a command does not: it is stopped
+        // below either way.
+        if let Some(p) = &self.processes {
+            p.closing();
+        }
         let settled = async {
             self.engine.runs_ended().await;
             // A run that stopped is saved as waiting for the next process just after.
@@ -1653,6 +1716,8 @@ impl Host {
             reading: Mutex::new(Default::default()),
             read_places: Mutex::new(Default::default()),
             planning: tokio::sync::Mutex::new(()),
+            placed_changes: Default::default(),
+            place_links: Default::default(),
             moving: Mutex::new(Default::default()),
             move_waits: Arc::default(),
             home_waits: Arc::default(),
@@ -1679,6 +1744,7 @@ impl Host {
             feed: Feed::new(),
             approvals: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
+            installing: Default::default(),
             snapshot: Mutex::new(Snapshot::default()),
             handlers,
             transcription,
@@ -2117,7 +2183,7 @@ impl Host {
                         .get_session(&request.target)
                         .map_err(|error| ClientMutationError::Store(error.into()))?
                         .is_some(),
-                    Err(error) if error.is::<agent_conversations::AgentUnavailable>() => false,
+                    Err(error) if error.is::<AgentUnavailable>() => false,
                     Err(error) => return Err(ClientMutationError::Store(error)),
                 };
                 if regular_session
@@ -2223,7 +2289,7 @@ impl Host {
         // What a command answered: a receipt says it instead of a fixed line.
         let mut said = None;
         let (status, display) = match request.operation.as_str() {
-            "project.create" | "agent.create" => {
+            "project.create" | "agent.create" | "task.create" => {
                 let result = self.apply_client_creation(&record_id, request).await?;
                 resource_id = result.2;
                 (result.0, result.1)
@@ -2250,41 +2316,9 @@ impl Host {
                 self.apply_client_op(request).await?
             }
             "attention.answer" => {
-                let id = request
-                    .target
-                    .parse::<u64>()
-                    .map(Value::from)
-                    .unwrap_or_else(|_| Value::String(request.target.clone()));
-                match self
-                    .call(
-                        "approve",
-                        json!({ "id": id, "decision": request.input["choiceId"] }),
-                    )
-                    .await
-                {
-                    Ok(_) => ("completed", "Recorded"),
-                    Err(error)
-                        if error.chain().any(|cause| {
-                            cause.is::<ark_store::StoreError>()
-                                || cause.is::<serde_json::Error>()
-                                || cause
-                                    .downcast_ref::<ark_interact::ark_orchestrate::OrchError>()
-                                    .is_some_and(|error| {
-                                        matches!(
-                                            error,
-                                            ark_interact::ark_orchestrate::OrchError::Store(_)
-                                                | ark_interact::ark_orchestrate::OrchError::Json(_)
-                                        )
-                                    })
-                        }) =>
-                    {
-                        return Err(ClientMutationError::Store(error))
-                    }
-                    Err(error) => {
-                        tracing::info!(%error, "approval answer was no longer applicable");
-                        ("no_longer_applicable", "Nothing changed")
-                    }
-                }
+                let (status, display, why) = self.client_attention_answer(request).await?;
+                said = why;
+                (status, display)
             }
             "chat.model" => {
                 let input: ark_protocol::ChatModelInput =
@@ -2435,7 +2469,7 @@ impl Host {
                     .await
             }
             Ok(None) => {}
-            Err(error) if error.is::<agent_conversations::AgentUnavailable>() => {
+            Err(error) if error.is::<AgentUnavailable>() => {
                 return Ok(("no_longer_applicable", "Nothing changed"))
             }
             Err(error) => return Err(ClientMutationError::Store(error)),
@@ -2532,7 +2566,7 @@ impl Host {
         };
         match self.send_message(conv.clone(), message).await {
             Ok(send::Sent::Started) => {}
-            Ok(send::Sent::Queued) => {
+            Ok(send::Sent::Queued | send::Sent::Held(_)) => {
                 return self
                     .client_queue_send(record_id, device, conv, &body, record)
                     .await
@@ -2633,7 +2667,9 @@ impl Host {
                     .to_string(),
                 input: record["input"].clone(),
             };
-            let _ = self.apply_client_mutation(device, &request).await;
+            // Only a device the owner signed in leaves one (`serve::handle`).
+            let change = Box::pin(self.apply_client_mutation(device, &request));
+            let _ = started_by_owner(true, change).await;
         }
         Ok(())
     }
@@ -2724,6 +2760,14 @@ impl Host {
 
     /// What `task` waits for now: the words every client shows, and since when.
     pub(crate) fn waiting_of(&self, task: &str) -> Option<Value> {
+        // A usage limit says when it ends, so its line counts no minutes.
+        let limited = self.orchs.list().iter().find_map(|o| {
+            let limited = o.task(task)?.limited_by.is_some();
+            limited.then(|| o.waits(task)).flatten()
+        });
+        if let Some(words) = limited {
+            return Some(json!({ "words": words }));
+        }
         let step = self.orchs.list().iter().find_map(|o| o.step(task))?;
         let words = self.labels.waiting(&step.action, &step.input)?;
         Some(json!({ "words": words, "since_ms": step.since_ms }))
@@ -2741,9 +2785,11 @@ impl Host {
     }
 
     /// The graph, each agent with `doing`: what it does now in words, as the terminal's
-    /// `/agents` shows it (`ark_interact::orchestration::doing`).
+    /// `/agents` shows it (`ark_interact::orchestration::doing`); and `links`, who works
+    /// with whom.
     fn graph_with_doing(&self, g: &ark_interact::ark_orchestrate::Graph) -> anyhow::Result<Value> {
         let mut v = serde_json::to_value(g)?;
+        v["links"] = json!(links::graph_links(g));
         if let Some(agents) = v["agents"].as_array_mut() {
             for (a, node) in agents.iter_mut().zip(&g.agents) {
                 a["doing"] = json!(ark_interact::orchestration::doing(g, node, &self.labels));
@@ -2838,7 +2884,6 @@ impl Host {
     }
 
     /// Where this runtime keeps its store.
-    #[cfg(feature = "desktop")]
     pub(crate) fn store_root(&self) -> std::path::PathBuf {
         self.engine.store.root().to_path_buf()
     }
@@ -3484,11 +3529,7 @@ impl Host {
         let project = if let Some(conv) = self.conv_of(&r.location.session) {
             conv.about.lock().unwrap().project.clone()
         } else {
-            self.engine
-                .store
-                .get_session(&r.location.session)?
-                .and_then(|v| v["project"].as_str().map(str::to_string))
-                .ok_or_else(|| anyhow::anyhow!("there is no chat `{}` here", r.location.session))?
+            self.chat_project(&r.location.session)?.0
         };
         anyhow::ensure!(
             project == r.location.project
@@ -3823,6 +3864,7 @@ impl Host {
         value["place"] = json!(place);
         value["project"] = json!({ "id": project.id, "name": project.name });
         value["refused"] = sent["refused"].clone();
+        value["keys_stayed"] = sent["keys_stayed"].clone();
         Ok(value)
     }
 
@@ -4424,6 +4466,11 @@ impl Host {
                 let o = self.resource_orchestrator(&r).await?;
                 Ok(serde_json::to_value(o.task_trace(&s("task"))?)?)
             }
+            // A chat's history in one call: the tasks of a page of it, and what the person sent.
+            O::Task if input["tasks"].is_array() => {
+                let o = self.resource_orchestrator(&r).await?;
+                chat_history(&o, &self.labels, &input)
+            }
             O::Task => {
                 let o = self.resource_orchestrator(&r).await?;
                 let id = s("task");
@@ -4442,15 +4489,7 @@ impl Host {
                         }))
                     })
                     .collect();
-                // The task's events as windows get them live (`orch`), for an app that draws a
-                // task the live stream has passed. Bookkeeping stays out; the last ones are kept.
-                let names = HashMap::new();
-                let mut feed: Vec<Value> = trace
-                    .into_iter()
-                    .map(|event| orch_event(&self.labels, &names, event))
-                    .filter(|m| !m["line"].is_null() || !m["activity"].is_null())
-                    .collect();
-                feed.drain(..feed.len().saturating_sub(TASK_FEED));
+                let feed = task_feed(&self.labels, trace);
                 Ok(json!({ "task": task, "end": task.end(), "timeline": timeline, "feed": feed }))
             }
             O::TaskCall => {
@@ -4794,7 +4833,7 @@ impl Host {
                         }
                     }
                 }
-                let page = ark_interact::work::project(page, &self.labels, &questions);
+                let page = self.work_page(&o, page, &questions);
                 if kind == O::WorkGet {
                     let mut item = page
                         .items
@@ -5567,15 +5606,11 @@ impl Host {
             .map_err(anyhow::Error::msg)?;
         let size =
             |key: &str, default: u64| params[key].as_u64().unwrap_or(default).clamp(2, 1000) as u16;
-        let record = self
-            .engine
-            .store
-            .get_session(session)?
-            .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
+        let project = self.chat_project(session)?;
         let reference = ResourceRef {
             location: ResourceLocation {
                 runtime: ark_interact::held::runtime_id(&self.engine),
-                project: record["project"].as_str().unwrap_or_default().to_string(),
+                project: project.as_str().to_string(),
                 session: session.to_string(),
             },
             kind: ResourceKind::Terminal,
@@ -6141,19 +6176,12 @@ impl Host {
                 }
             }
             "cancel" => {
-                stop_turn(&self.conv_for(params)).await?;
+                self.stop_turn_or_wait(&self.conv_for(params)).await?;
                 Ok(json!({}))
             }
             // What waits for the person in any project (ADR 0043): the same list as `/waiting`.
             // `done: true` adds what was done and read (ADR 0183).
-            "attention" => {
-                let (engine, labels) = (&self.engine, &self.labels);
-                Ok(serde_json::to_value(if params["done"] == true {
-                    ark_interact::attention::try_done(engine, labels)?
-                } else {
-                    ark_interact::attention::try_list(engine, labels)?
-                })?)
-            }
+            "attention" => self.attention_list(params["done"] == true),
             // Notifications to this device (ADR 0047). `_by` and `_origin` come from the server:
             // the token or session that asked, and the address the page has.
             "push_key" => Ok(json!({ "key": self.notifier.public_key() })),
@@ -6194,6 +6222,7 @@ impl Host {
                     ark_interact::attention::try_everywhere(engine, labels, &links)?
                 };
                 self.once_or_no_from_joined(&mut items);
+                self.with_installs(&mut items);
                 Ok(json!({
                     "items": items,
                     "notes": ark_interact::attention::link_notes(&links, false),
@@ -6204,11 +6233,10 @@ impl Host {
             "attention_answer" => {
                 let decision: ApprovalDecision =
                     serde_json::from_value(params["decision"].clone())?;
-                self.links()
-                    .answer(&s("runtime"), &s("id"), decision)
-                    .await?;
-                Ok(json!({ "ok": true }))
+                let (links, runtime, id) = (self.links(), s("runtime"), s("id"));
+                links.answer(&runtime, &id, decision).await
             }
+            "install_outcome" => self.install_ended(params).await,
             // Opening an item where it is, in this window: that runtime's page, on the item. Only
             // a window can; a browser shows the item's words instead (`attention_open`).
             "attention_go" => {
@@ -6278,8 +6306,8 @@ impl Host {
                     Some(question) => Asked::Kept(question),
                     None => Asked::Live(n("id").unwrap_or(0)),
                 };
-                self.answer_approval(asked, Within::Anywhere, decision)?;
-                Ok(json!({}))
+                let started = self.answer_approval(asked, Within::Anywhere, decision)?;
+                Ok(started.unwrap_or_else(|| json!({})))
             }
             "command" => {
                 let line = s("line");
@@ -6307,13 +6335,7 @@ impl Host {
             // now says `working: true`.
             "agent_contacts" => {
                 let project = s("project");
-                anyhow::ensure!(
-                    self.engine
-                        .store
-                        .get_project(&ProjectId(project.clone()))?
-                        .is_some(),
-                    "there is no project `{project}` here"
-                );
+                self.known_project(&project)?;
                 Ok(serde_json::to_value(
                     ark_interact::ark_orchestrate::agent_contacts(&self.engine.store, &project)?,
                 )?)
@@ -6329,13 +6351,7 @@ impl Host {
             // a chat's lines, and the messages between two agents.
             "exchange_lines" | "exchange_talk" => {
                 let project = s("project");
-                anyhow::ensure!(
-                    self.engine
-                        .store
-                        .get_project(&ProjectId(project.clone()))?
-                        .is_some(),
-                    "there is no project `{project}` here"
-                );
+                self.known_project(&project)?;
                 if method == "exchange_lines" {
                     let chat = Some(s("session")).filter(|c| !c.is_empty());
                     Ok(serde_json::to_value(ark_interact::exchanges::lines(
@@ -6530,6 +6546,7 @@ impl Host {
                 let o = self.siblings.project_orchestrator(&top.id)?;
                 self.agent_folder_of(&o, &agent, Some(path))
             }
+            "session_agent" => self.session_agent(&s("session")),
             "sessions" if params["general"].as_bool() == Some(true) => {
                 Ok(serde_json::to_value(self.general_sessions()?)?)
             }
@@ -6575,12 +6592,7 @@ impl Host {
                 if !held.is_empty() {
                     let rows = v.as_array_mut().expect("a list");
                     rows.extend(held);
-                    rows.sort_by(|a, b| {
-                        b["updated_at"]
-                            .as_str()
-                            .unwrap_or("")
-                            .cmp(a["updated_at"].as_str().unwrap_or(""))
-                    });
+                    crate::client::newest_first(rows, "updated_at");
                 }
                 Ok(v)
             }
@@ -6662,24 +6674,6 @@ impl Host {
             )?),
             // Moving to another chat never waits for a turn: a running one goes on in the
             // background (see `switch`).
-            // A detached native window creates an addressed chat without changing any window's
-            // runtime-wide foreground. It immediately opens that chat through `chat_read`.
-            "window_new_session" => {
-                let project = s("project");
-                let project = if project.is_empty() {
-                    self.project()?.id.as_str().to_string()
-                } else {
-                    project
-                };
-                self.create_client_chat(
-                    "desktop-window",
-                    &project,
-                    &uuid::Uuid::new_v4().to_string(),
-                    None,
-                )
-                .await
-                .map_err(ClientChatCreateError::into_anyhow)
-            }
             "new_session" => {
                 let project = s("project");
                 self.switch(Target::Change, move |ix| {
@@ -7181,6 +7175,38 @@ impl Host {
         ix.context_view().await
     }
 
+    fn known_project(&self, project: &str) -> anyhow::Result<()> {
+        let found = self.engine.store.get_project(&ProjectId(project.into()))?;
+        anyhow::ensure!(found.is_some(), "there is no project `{project}` here");
+        Ok(())
+    }
+
+    /// The agent a stored chat belongs to; null for a chat of before every chat had one.
+    fn session_agent(&self, id: &str) -> anyhow::Result<Value> {
+        let entry = match self.client_agent(id) {
+            Err(error) if error.is::<AgentUnavailable>() => None,
+            entry => entry?,
+        };
+        Ok(entry.map_or(Value::Null, |entry| {
+            json!({
+                "agent": entry.agent.name,
+                "project": entry.project.id,
+                "default": entry.agent.session.as_deref() == Some(id),
+            })
+        }))
+    }
+
+    /// The project of a chat of this runtime, one nobody has said anything in included.
+    fn chat_project(&self, session: &str) -> anyhow::Result<ProjectId> {
+        let project = match self.engine.store.get_session(session)? {
+            Some(record) => record["project"].as_str().unwrap_or_default().to_string(),
+            None => unsaid_project(session)
+                .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?
+                .to_string(),
+        };
+        Ok(ProjectId(project))
+    }
+
     /// The live conversation of a chat another runtime reaches by name (`chat_*`): the one open
     /// here already, else opened beside the windows' without moving them.
     /// `model`: the chat's model as the other runtime keeps it, put back on a conversation
@@ -7197,13 +7223,7 @@ impl Host {
         if let Some(c) = self.conv_of(session) {
             return Ok(c);
         }
-        let rec = self
-            .engine
-            .store
-            .get_session(session)?
-            .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
-        let project = ProjectId(rec["project"].as_str().unwrap_or_default().to_string());
-        let conv = self.open_sibling(Some(session), &project)?;
+        let conv = self.open_sibling(Some(session), &self.chat_project(session)?)?;
         if !model.is_empty() {
             let mut ix = conv.ix.lock().await;
             // A chat only read still opens when its model is gone here (on this computer's
@@ -7227,6 +7247,7 @@ impl Host {
     fn summary_of(&self, conv: &Arc<Conv>) -> Value {
         let mut v = conv.about.lock().unwrap().summary.clone();
         v["running"] = json!(conv.is_running());
+        v["waiting"] = json!(self.limit_line(&conv.session()));
         v["location"] = json!(self.location_of(conv));
         if let (Some(project), Some(session)) =
             (v["project"]["id"].as_str(), v["session"]["id"].as_str())
@@ -7744,7 +7765,7 @@ impl Host {
                     r.ctl.steer.push(s("text"));
                     Ok(json!({ "queued": true }))
                 } else {
-                    anyhow::ensure!(stop_turn(&conv).await?, "no turn is running");
+                    anyhow::ensure!(self.stop_turn_or_wait(&conv).await?, "no turn is running");
                     Ok(json!({}))
                 }
             }
@@ -7753,13 +7774,7 @@ impl Host {
                 let conv = self.chat_conv(&session, &s("model"), false).await?;
                 let before = params["before"].as_u64().map(|b| b as u32);
                 let limit = params["limit"].as_u64().unwrap_or(30) as usize;
-                let transcript = ark_interact::interaction::transcript(
-                    &self.engine,
-                    &self.labels,
-                    &session,
-                    before,
-                    limit,
-                )?;
+                let transcript = self.chat_transcript(&session, before, limit)?;
                 let running = conv
                     .running
                     .lock()
@@ -7853,15 +7868,11 @@ impl Host {
                 })?;
                 let home = ark_os::dirs::home().unwrap_or_else(std::env::temp_dir);
                 let size = |k: &str, d: u64| params[k].as_u64().unwrap_or(d).clamp(2, 1000) as u16;
-                let record = self
-                    .engine
-                    .store
-                    .get_session(&session)?
-                    .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
+                let project = self.chat_project(&session)?;
                 let reference = ResourceRef {
                     location: ResourceLocation {
                         runtime: ark_interact::held::runtime_id(&self.engine),
-                        project: record["project"].as_str().unwrap_or_default().to_string(),
+                        project: project.as_str().to_string(),
                         session: session.clone(),
                     },
                     kind: ResourceKind::Terminal,
@@ -8085,12 +8096,15 @@ impl Host {
             });
         }
         let host = self.clone();
-        let peer = serving_peer();
+        let (peer, owners) = (serving_peer(), owners_call());
         tokio::spawn(async move {
-            let turn = tokio::spawn(serving(
-                peer,
-                host.clone()
-                    .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
+            let turn = tokio::spawn(started_by_owner(
+                owners,
+                serving(
+                    peer,
+                    host.clone()
+                        .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
+                ),
             ));
             if let Err(e) = turn.await {
                 host.turn_crashed(&conv, &ctl, &state, &e.to_string()).await;
@@ -8263,6 +8277,11 @@ impl Host {
             let ix = conv.ix.lock().await;
             self.refresh_with(&ix).await;
         }
+        let limit = (!cancelled)
+            .then(|| end.result.as_ref().err().and_then(limit::limited))
+            .flatten();
+        let waiting = self.limit_turn_ended(&conv, &input, ctl.ask, end.index.is_some(), limit);
+        let error = error.filter(|_| waiting.is_none());
         let released = turn::end(
             &state,
             turn::TurnEvent::Release,
@@ -8276,7 +8295,7 @@ impl Host {
             refused.report(&session);
         }
         self.close_turn_approvals(&session);
-        if !cancelled {
+        if !cancelled && waiting.is_none() {
             if self
                 .notifier
                 .native
@@ -8296,14 +8315,15 @@ impl Host {
             "ok": ok,
             "cancelled": cancelled,
             "error": error,
+            "waiting": waiting,
             "out_of_credit": end.out_of_credit(),
             "model_away": end.model_away(),
             "answer": answer,
             "steps": steps,
             "footer": end.footer,
             "index": end.index,
-            // It failed and is stored: the person can continue it (ADR 0048).
-            "resume": error.is_some() && end.index.is_some(),
+            // It failed or was stopped, and is stored: the person can continue it (ADR 0048).
+            "resume": (error.is_some() || cancelled) && end.index.is_some(),
             "elapsed_ms": end.elapsed_ms,
             "undelivered": end.undelivered,
             "summary": current.then(|| self.summary()),

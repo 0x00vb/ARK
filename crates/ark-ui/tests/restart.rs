@@ -264,3 +264,110 @@ async fn raw(port: u16, request: String) -> String {
     socket.read_to_string(&mut out).await.unwrap();
     out
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_does_not_wait_for_the_command_an_agent_waits_for() {
+    use ark_sdk::prelude::ark_model::ToolCall;
+    use ark_sdk::prelude::ark_proc::{Processes, Shell, State};
+
+    let _turn = TURN.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let shell = Shell::fixed("/bin/sh", vec![("PATH".into(), path)]);
+    let processes = Processes::with_shell(dir.path().join("processes"), shell).unwrap();
+    let call = Completion {
+        content: "Running it.".into(),
+        tool_calls: vec![ToolCall {
+            id: "c".into(),
+            name: "process.start".into(),
+            arguments: json!({ "command": "sleep 60", "wait": 90 }),
+        }],
+        usage: Usage::default(),
+    };
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(Arc::new(MockProvider::new("m", vec![call])))
+        .processes_with(processes.clone())
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let seen: Arc<Mutex<Option<Orchestrator>>> = Arc::new(Mutex::new(None));
+    let kept = seen.clone();
+    let app = App::new("Test")
+        .ark(ark)
+        .orchestrate(move |ark, project, gate| {
+            let orch = Orchestrator::builder(ark, project)
+                .approvals(gate)
+                .build()?;
+            *kept.lock().unwrap() = Some(orch.clone());
+            Ok(orch)
+        });
+    let host = ArkUi::new(app).open().await.unwrap().0;
+    let orch = seen.lock().unwrap().clone().unwrap();
+    let spec = serde_json::from_value(
+        json!({ "name": "nora", "tools": ["process.*"], "allow_mutate": true }),
+    )
+    .unwrap();
+    orch.spawn(spec).await.unwrap();
+    orch.submit("nora", TaskSpec::new("run the inventory"))
+        .unwrap();
+    until(|| processes.list().iter().any(|p| p.state == State::Running)).await;
+
+    let closed = std::time::Instant::now();
+    assert!(host.stop(Duration::from_secs(25)).await, "a run was left");
+    assert!(
+        closed.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        closed.elapsed()
+    );
+    assert!(processes.list().iter().all(|p| p.state == State::Stopped));
+    let task = orch.tasks().remove(0);
+    assert!(
+        !task.state.is_final(),
+        "it goes on after the restart: {:?}",
+        task.state
+    );
+
+    // Opened again, it goes on in the same chat, and what cut it is then history.
+    drop(host);
+    drop(orch);
+    seen.lock().unwrap().take();
+    let done = Completion {
+        content: "Done after all.".into(),
+        tool_calls: vec![],
+        usage: Usage::default(),
+    };
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(Arc::new(MockProvider::new("m", vec![done])))
+        .processes_with(processes.clone())
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let engine = ark.engine().clone();
+    let again: Arc<Mutex<Option<Orchestrator>>> = Arc::new(Mutex::new(None));
+    let kept = again.clone();
+    let app = App::new("Test")
+        .ark(ark)
+        .orchestrate(move |ark, project, gate| {
+            let orch = Orchestrator::builder(ark, project)
+                .approvals(gate)
+                .build()?;
+            *kept.lock().unwrap() = Some(orch.clone());
+            Ok(orch)
+        });
+    let _host = ArkUi::new(app).open().await.unwrap().0;
+    let orch = again.lock().unwrap().clone().unwrap();
+    until(|| orch.tasks()[0].state.is_final()).await;
+    let session = orch.agent("nora").unwrap().session.unwrap();
+    let labels = ark_interact::Labels::default();
+    let turns =
+        ark_interact::interaction::transcript(&engine, &labels, &session, None, 10).unwrap();
+    let said: Vec<&str> = turns.iter().map(|t| t.input.as_str()).collect();
+    assert_eq!(said, ["run the inventory", ""], "the message is there once");
+    let cut = &turns[0];
+    assert!(cut.unfinished.is_none() && !cut.interrupted && !cut.resume);
+}

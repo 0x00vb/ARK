@@ -1,12 +1,23 @@
-# An agent has its own copy of the folder while another works there (branch `agent-worktrees`) (2026-12-31)
+# A chat has its own copy of the folder while another works there (branch `agent-worktrees`, for 0.91) (2026-12-31)
 
 | Item | State |
 |---|---|
-| Where | Branch `agent-worktrees`, with next-90 (dfd70c17) merged in. Not merged, not pushed. Card 835783be |
-| Change | ADR 0190, `CHANGELOG.md` `[Unreleased]`. Plan `../board/evidence/daily-use-20261231/WORKTREES.md` |
-| Second review | Failed with five ways to lose work. Fixed: `own_copy/bring.rs` puts a cut Bring back, joined means the default branch, only `git branch -d` deletes. Tests `crates/ark-runtime/tests/own_copy.rs` |
-| Limits | Folders with several repositories stay shared; two chats of one agent share its folder; turns with ARK outside an agent's chat are not counted; a branch merged by squash keeps its copy; no iPhone screen |
-| Not verified | A live model, Desktop's own window and its Changes panel, a linked computer, a very large repository |
+| Asked | Two agents at once in one git repository must not step on each other |
+| Change | ADR 0190, `CHANGELOG.md` `[Unreleased]`. A copy belongs to a chat (`own_copy::Whose`); plan `../board/evidence/nothing-loose-20261231/PLAN.md`, section 2 |
+| Checks | `crates/ark-runtime/tests/own_copy.rs`, `crates/ark-orchestrate/tests/own_copy.rs`, `crates/ark-ui/tests/web/agent-copy.test.mjs`. Two earlier reviews failed; it ships only when an independent review passes |
+| Limits | Folders with several repositories stay shared; turns with ARK outside an agent's chat are not counted; a branch merged by squash keeps its copy; the copy of a deleted chat stays on disk; no tickets, Accept or Discard; no iPhone screen |
+| Not verified | A live model, Desktop's own window, a linked computer, a very large repository |
+
+# Core 0.90.0: one sign-in of an AI serves all your computers, an agent says what it does, work goes on after a restart (2026-12-31)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.90.0 (2026-12-31), over v0.89.1 |
+| Asked | The owner: one login for every machine, see the agent talk while it works, messages that never go away, no run left hanging |
+| Change | `CHANGELOG.md` 0.90.0, ADR 0131 amended, protocol 1.18 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit; three independent security reviews of the shared sign-in; bench baseline made again (+3.8% tokens, +6.3% cost per task in the simulated runs, from the instruction to say what it does and its reminder) |
+| Limits | The first command often has no purpose, so its row stays general; the phone does not list the plain chats of other computers yet; a reload of a very long chat settles in about 1.4 s |
+| Not verified | A real iPhone on protocol 1.18, a real usage limit of a subscription, models other than Claude |
 
 # Core 0.89.1: a row of Now opens its work with the ticket and what the agent says, a question closes alone, tasks of every computer on the phone (2026-12-30)
 
@@ -535,7 +546,7 @@
 | Gates | qa (haiku) on each step; commit 10 failed once (a stored Work parent of an automation would stop a store from opening), fixed with `a_store_with_automation_records_opens_and_runs_only_plain_schedules` |
 | Release commit | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` here, run past failures (1374 s): fmt, protocol, docs, hygiene, version, macOS 11, clippy pass; Rust tests 2310 passed, 0 failed, 19 ignored (722 s); real-host page suite 70 of 70 (the two scenarios failing since v0.35.0 pass now); node 57 of 57; WebKit 381 of 383, 1 skipped, the one failure `agent-sidebar` "⌘N, the tile menu and /new" (5 s timeout under load, known since v0.48.0) passes 3 of 3 alone; release build; simulated bench no regression. Logs `../board/evidence/clean-core-20261227/ark-0.72.0-ci.log`, `ark-0.72.0-cmdN-rerun.log` |
 | Consumers | Desktop drops `ClientListener::webhook_origin` in the pin bump. The client protocol schema is unchanged |
-| Next | S3 learning (branch `learn`: signals, lessons, review fixes, reflect in progress, bench); `CallGuard` has only a test implementor |
+| Next | S3 learning (branch `learn`: signals, lessons, review fixes, reflect in progress, bench) |
 
 # Core 0.71.0: one plan, one place for every computer, a team run from outside (2026-12-27)
 

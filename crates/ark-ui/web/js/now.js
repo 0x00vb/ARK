@@ -4,9 +4,10 @@
 // answered here. A row opens its work beside Now, in the panel Tasks uses: its ticket, else what
 // the run says (ADR 0183). Reading a row does not take it away; only Clear does.
 
+import { askedWords } from "./plan-store.js";
 import { h, icon, clip, duration, agentFace, waitingWords } from "./dom.js";
 import { waitOf } from "./sidebar.js";
-import { approvalCard } from "./conversation.js";
+import { approvalCard, followInstall } from "./conversation.js";
 import { emptyState } from "./empty.js";
 import { dayFrom, dueWords } from "./due.js";
 import { plainFailure } from "./failure.js";
@@ -49,7 +50,7 @@ export const nameIn = (agents, n) => agentOf(agents, n)?.title || n.who || n.age
 
 export function openItemChat(ark, waiting, agents, n) {
   // The chat it ran in, else the one its result was posted to.
-  const a = agentOf(agents, n), chat = n.done?.chat || n.chat;
+  const a = agentOf(agents, n), chat = n.done && a ? n.done.chat : n.chat;
   if (n.runtime && !a?.session) return void waiting.go(n);
   if (a) void openWork(ark, a, { conversation: chat, fallback: chat });
   else if (chat) void ark.openSession(chat);
@@ -80,6 +81,11 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
     const a = agents.find((x) => x.name === name && (!project || x.project === project));
     return h("span.now-face", name ? agentFace(name, 36, a?.look || "") : icon("check"));
   };
+  // A ticket that waits shows who asked and why.
+  const waitRow = (w) => line({
+    id: w.id, task: true, title: w.title, sub: askedWords(w), open: () => showTicket(w),
+    mark: agents.some((a) => a.name === w.by && a.project === w.project) ? face(w.project, w.by) : h("span.now-face", icon("alert")),
+  });
   // Under the work: what its agent waits for, then who it is, unless the title says it.
   const saidOf = ({ agent, title }) => {
     const who = agent.title || agent.name, wait = waitOf(agent);
@@ -93,7 +99,10 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
     ...waiting.questions.map((q) => ({
       id: `${q.runtime}:${q.id}`, agent: q.agent, where: q.runtime, away: waiting.away.has(q.runtime),
       msg: { id: q.id, title: null, line: q.title, choices: q.choices, request: { agent: q.agent || q.runtime } },
-      answer: (decision) => ark.call("attention_answer", { runtime: q.runtime, id: q.id, decision }),
+      answer: async (decision) => {
+        const reply = await ark.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
+        followInstall((m, p) => ark.call(m, p), (said) => ark.toast(said), reply, q.runtime);
+      },
     })),
   ];
 
@@ -285,7 +294,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
   function draw() {
     const v = read();
     panel.draw();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title, waitOf(w.agent)]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked, w.note, w.by]), v.working.map((w) => [w.id, w.title, w.agent.title, waitOf(w.agent)]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return mark(v.working);
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -299,7 +308,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
     // A question being read or answered is not drawn again under the person.
     section("ask", "Needs you", [
       ...v.asked.map((q) => (kept.get(q.id)?.dataset.drawn === drawnAs(q) && kept.get(q.id)) || questionRow(q)),
-      ...v.waits.map((w) => line({ id: w.id, task: true, mark: h("span.now-face", icon("alert")), title: w.title, sub: w.blocked, open: () => showTicket(w) })),
+      ...v.waits.map(waitRow),
       ...v.failed.map((n) => doneRow(n)),
     ]);
     section("work", "Working", v.working.map((row) => line({

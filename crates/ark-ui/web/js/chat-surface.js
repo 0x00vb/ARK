@@ -16,7 +16,7 @@ export function watchAsks(tray) {
   }).observe(tray);
 }
 
-export function createChatSurface({ kind = "secondary", session, capabilities = { files: true, model: true } } = {}) {
+export function createChatSurface({ kind, capabilities = { files: true, model: true } } = {}) {
   const primary = kind === "primary";
   const id = (name) => primary ? { id: name } : {};
   const scroller = h("section.scroller", id("scroller"));
@@ -42,7 +42,7 @@ export function createChatSurface({ kind = "secondary", session, capabilities = 
   const placeLine = primary ? h("div.place-line", { id: "place-line", role: "status", hidden: true }) : null;
   const plans = primary ? h("div.plans", { id: "plans" }) : null;
   const dock = h("div.dock", placeLine, plans, uploads, queue, slash, form);
-  const surface = h(`section.chat-surface.${kind}`, { "data-session": session, "data-active": String(primary) }, scroller, asks, dock);
+  const surface = h(`section.chat-surface.${kind}`, scroller, asks, dock);
   // The tray of questions docks on the composer, whatever its height (a long message, files, queued messages).
   const dockWatch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => surface.style.setProperty("--dock-h", `${Math.ceil(dock.getBoundingClientRect().height)}px`)) : null;
   dockWatch?.observe(dock);

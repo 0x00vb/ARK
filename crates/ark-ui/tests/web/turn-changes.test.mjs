@@ -49,11 +49,11 @@ function folder(results) {
   return { now, fail, restore };
 }
 
-async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The total counts quantities now.", width = 1280, theme = "light" } = {}) {
+async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The total counts quantities now.", width = 1280, theme = "light", ended = {} } = {}) {
   const project = { id: "a", name: "Shop", workspace: "/shop" };
   const location = { runtime: "fixture", project: "a", session: "chat-a" };
   const summary = { name: "Shop", tagline: "", model: "mock", grants: [], project, session: { id: "chat-a", title: "Totals", project: "a", turns: 1 }, location, execution_mode: "auto", execution_mode_revision: 0 };
-  const turns = [{ index: 0, input: "Count quantities in the total and add a test.", answer, activity: rows(results) }];
+  const turns = [{ index: 0, input: "Count quantities in the total and add a test.", answer, activity: rows(results), ...ended }];
   const errors = [], calls = [];
   const disk = folder(results);
   const rpc = async (method, params) => {
@@ -149,6 +149,26 @@ for (const theme of ["light", "dark"]) test(`changed files are one line that ope
   assert.deepEqual(wide, [true, 80, true]);
   await shot(page, `changes-open-${theme}`);
 }, { theme }));
+
+for (const theme of ["light", "dark"]) test(`a stopped chat goes on with one press (${theme})`, () => fixture(async (page, { calls }) => {
+  const go = page.getByRole("button", { name: "Continue", exact: true });
+  assert.equal(await page.getByText("Stopped.", { exact: true }).count(), 1);
+  assert.equal(await go.count(), 1);
+  await shot(page, `continue-after-stop-${theme}`);
+  await go.click();
+  await go.waitFor({ state: "detached" });
+  assert.deepEqual(calls.filter((c) => c.method === "send").map((c) => c.params.text), ["Continue"]);
+}, { theme, results: [EDIT], answer: "The total counts quantities now.", ended: { cancelled: true, resume: true, activity: [...rows([EDIT]), { kind: "stopped", label: "Stopped.", tone: "warning" }] } }));
+
+for (const theme of ["light", "dark"]) test(`a run a restart cut says so with its steps folded (${theme})`, () => fixture(async (page) => {
+  assert.equal(await page.locator(".work-summary").innerText(), "Interrupted before it finished.");
+  assert.equal(await page.locator('.work[data-open="true"]').count(), 0);
+  await shot(page, `interrupted-then-done-${theme}`);
+}, { theme, results: [EDIT], answer: "The total counts quantities now.", ended: { activity: [{ kind: "stopped", label: "Interrupted before it finished.", tone: "warning" }, ...rows([EDIT])] } }));
+
+test("a chat that cannot go on offers no Continue", () => fixture(async (page) => {
+  assert.equal(await page.getByRole("button", { name: "Continue", exact: true }).count(), 0);
+}, { results: [EDIT] }));
 
 const restores = (calls) => resources(calls, "file_restore").map((c) => c.params.operation.input).filter((i) => !i.check);
 const button = (page, name) => page.getByRole("button", { name, exact: true });

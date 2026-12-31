@@ -90,3 +90,8 @@ provider test creates and starts a colleague through real engine calls, repeats 
 checks that the sender's private input is absent, and continues the same receiving session.
 Host tests query equal agent names in different projects without navigating. WebKit tests
 exercise production sidebar and search modules, including delayed navigation and stale routes.
+
+## Amendment, 2026-12-31: no small fixed number
+
+A request may create and start as many agents as it needs: the eight is gone. Without a
+`max_delegations` budget only a guard against a loop holds, 1,000 (the 8 of 0126 and 0152 too).

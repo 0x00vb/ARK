@@ -41,3 +41,22 @@ app leave the agents of folders removed from the sidebar out of its own lists.
 ## Amendment (2026-11-16): the agent's chats read and write files in its folder
 
 "The agent's chats stay where they are" meant its past files. The window's file calls (open, list, upload, thumbnails) now resolve a chat of the agent in the agent's own folder, not the project's. [0124](0124-an-agent-chats-files-are-in-the-agents-folder.md).
+
+## Amendment (2026-12-31): no chat without an agent
+
+The owner: "there should be no plain chats; a thread always belongs to an agent". With
+`assistant: false`, until now, the window still stood on a chat of the assistant and drew it at
+start, when its project changed under an agent's chat, while an agent on another computer opened,
+when a view closed, and for words another screen wrote. Every start also stored an empty one.
+
+| Part | Decision |
+|---|---|
+| What the window shows | A view, an agent's chat, an old chat being read, or the first screen. When there is none yet, the empty canvas; when it could not open, one line and Try again. The chat the runtime stands on is never drawn |
+| Nothing asked for | One function (`goBack`): the agents' chat under the view that closed, else the agent shown last (what `beside.js` keeps per runtime), else the latest one, else the first screen |
+| A chat by its id | `ark.openSession(id)` asks `session_agent { session }` which agent it belongs to and opens it as that agent's. A finished task that was reported to a chat with no agent opens the chat of the agent that did it |
+| Words for the person | `ark.compose` writes in the box of the agent in view, else of the agent shown last |
+| New chat in a folder | A new agent there |
+| The chat to stand on | `Session::unsaid`: kept in memory until its first turn, with an id made from its project, so a place means the same after a restart. Every window uses it (`App::unsaid`); the terminal does not. "New chat" still stores one. A project's files with no chat of its own, and the anchor of a joined computer (`Session::unsaid_anchor`, apart from any window's), stand on such a chat too |
+| Old chats with no agent | Kept. Search lists those with messages under their own title, and they are read without a box to write in. Empty ones are listed nowhere |
+
+An app with the built-in assistant shows the same screens as before.

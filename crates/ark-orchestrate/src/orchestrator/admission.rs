@@ -51,6 +51,8 @@ pub(super) struct ScheduleAdmission<'a> {
     pub slot: u64,
     pub now: u64,
     pub due: bool,
+    /// Whether the run may be the owner's, when the schedule is.
+    pub owners: bool,
     pub request: Option<&'a str>,
 }
 
@@ -201,27 +203,10 @@ impl Orchestrator {
                     step: None,
                 }
             });
-        state.tasks.entry(task.id.clone()).or_insert_with(|| {
-            let (done, _) = watch::channel(task.state.is_final());
-            TaskRt {
-                handed_before: Vec::new(),
-                execution_lease: None,
-                execution_model: None,
-                acts_alone: false,
-                record: task.clone(),
-                cancel: CancelToken::new(),
-                stop: None,
-                done,
-                slots: Default::default(),
-                waiting_for: Vec::new(),
-                delegations: 0,
-                answer: None,
-                answered: Default::default(),
-                recovering: false,
-                steering: None,
-                active: tokio::time::Instant::now(),
-            }
-        });
+        state
+            .tasks
+            .entry(task.id.clone())
+            .or_insert_with(|| TaskRt::new(task.clone()));
         drop(state);
         self.inner.start(&task.id)?;
         Ok(submission.receipt)
@@ -487,7 +472,7 @@ impl Inner {
         let scope = agent
             .as_ref()
             .map_or_else(|| self.project.id.clone(), |a| ProjectId(a.scope.clone()));
-        let images = self.admit_images(&spec, &Origin::External, || self.persons(&scope))?;
+        let images = self.admit_images(&spec, &Origin::External, || self.persons_folder(&scope))?;
         let expect = self.admit_expect(&spec, &scope)?;
         if matches!(target, WorkTarget::General { .. })
             && (!spec.after.is_empty()
@@ -744,7 +729,7 @@ impl Inner {
                         current.admission_error = None; current.admission_retry_ms = None; current.admission_failures = 0;
                         if schedule.due { current.admission_slot_ms = None; }
                         current.apply(ScheduleEvent::Start)?;
-                        task.schedule = Some(current.id.clone()); task.slot = Some(schedule.slot);
+                        task.schedule = Some(current.id.clone()); task.slot = Some(schedule.slot); task.started_by = StartedBy::of(schedule.owners && current.task.owners());
                         current.runs = current.runs.saturating_add(1); current.last_ms = Some(schedule.now); current.last_task = Some(task.id.clone());
                         if schedule.due { current.advance(schedule.slot, admitted_at)?; }
                         current.version = current.version.checked_add(1).ok_or_else(|| OrchError::NotAllowed("the schedule version limit was reached".into()))?;
@@ -828,28 +813,9 @@ impl Inner {
                 });
             }
             if let Some(task) = task {
-                let (done, _) = watch::channel(false);
-                state.tasks.insert(
-                    task.id.clone(),
-                    TaskRt {
-                        handed_before: Vec::new(),
-                        execution_lease: None,
-                        execution_model: None,
-                        acts_alone: false,
-                        record: task.clone(),
-                        cancel: CancelToken::new(),
-                        stop: None,
-                        done,
-                        slots: Default::default(),
-                        waiting_for: Vec::new(),
-                        delegations: 0,
-                        answer: None,
-                        answered: Default::default(),
-                        recovering: false,
-                        steering: None,
-                        active: tokio::time::Instant::now(),
-                    },
-                );
+                state
+                    .tasks
+                    .insert(task.id.clone(), TaskRt::new(task.clone()));
                 self.emit(EventKind::TaskCreated {
                     task: task.id.clone(),
                     owner: task.owner,

@@ -20,7 +20,7 @@ struct Script {
     during: Mutex<Option<(usize, Act)>>,
 }
 
-type Act = Box<dyn FnOnce() + Send>;
+type Act = Box<dyn FnOnce() -> tokio::task::JoinHandle<()> + Send>;
 
 fn calls(plan: Vec<(&str, Value)>) -> Completion {
     Completion {
@@ -55,11 +55,15 @@ impl Provider for Script {
         _: &[ToolDef],
     ) -> ark_model::Result<Completion> {
         let left = self.replies.lock().unwrap().len();
-        let mut during = self.during.lock().unwrap();
-        if during.as_ref().is_some_and(|(at, _)| *at == left) {
-            during.take().unwrap().1();
+        let act = self
+            .during
+            .lock()
+            .unwrap()
+            .take_if(|(at, _)| *at == left)
+            .map(|(_, act)| act());
+        if let Some(saved) = act {
+            saved.await.unwrap();
         }
-        drop(during);
         if let Some(last) = messages.iter().rev().find(|m| m.tool_name.is_some()) {
             self.results.lock().unwrap().push(last.content.clone());
         }
@@ -220,7 +224,7 @@ async fn an_agent_set_to_ask_first_while_its_run_goes_asks_from_the_next_call() 
     let o = w.o.clone();
     let act: Act = Box::new(move || {
         let spec = o.agent("alfred").unwrap().spec.allow_mutate(false);
-        tokio::spawn(async move { o.spawn(spec).await.unwrap() });
+        tokio::spawn(async move { drop(o.spawn(spec).await.unwrap()) })
     });
     *w.script.during.lock().unwrap() = Some((3, act));
     w.scheduled_run().await;
@@ -379,7 +383,7 @@ async fn work_from_an_auto_chat_asks_once_the_agent_doing_it_is_set_to_ask_first
     let o = w.o.clone();
     let act: Act = Box::new(move || {
         let spec = o.agent("alfred").unwrap().spec.allow_mutate(false);
-        tokio::spawn(async move { o.spawn(spec).await.unwrap() });
+        tokio::spawn(async move { drop(o.spawn(spec).await.unwrap()) })
     });
     *w.script.during.lock().unwrap() = Some((4, act));
     let chat = w.o.start_thread("lead").unwrap();

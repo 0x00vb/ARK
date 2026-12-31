@@ -233,42 +233,4 @@ impl Inner {
                 Ok(())
             })
     }
-
-    pub(super) fn check_work_recovery(&self, id: &str) -> Result<(), OrchError> {
-        let (task, scope) = {
-            let state = self.state.lock().unwrap();
-            let task = state
-                .tasks
-                .get(id)
-                .ok_or_else(|| OrchError::UnknownTask(id.into()))?
-                .record
-                .clone();
-            let scope = state
-                .agents
-                .get(&task.owner)
-                .map(|agent| ProjectId(agent.record.scope.clone()))
-                .ok_or_else(|| OrchError::UnknownAgent(task.owner.clone()))?;
-            let scope = task
-                .execution_scope
-                .as_ref()
-                .map(|scope| ProjectId(scope.clone()))
-                .unwrap_or(scope);
-            (task, scope)
-        };
-        if task.submission.is_none() || task.attempts == 0 {
-            return Ok(());
-        }
-        let calls = self.engine.work_calls(&scope, id)?;
-        if let Some(call) = calls.iter().find(|call| {
-            call.risk == ark_core::RiskTier::Mutate
-                && (call.status == ark_core::InvocationStatus::Running
-                    || call.error.as_deref() == Some(ark_runtime::engine::INTERRUPTED_CALL))
-        }) {
-            return Err(OrchError::NotAllowed(format!(
-                "{} may already have happened; check its result before continuing this work",
-                call.action
-            )));
-        }
-        Ok(())
-    }
 }

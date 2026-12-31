@@ -7,6 +7,7 @@
 import { h } from "./dom.js";
 import { runPlugin } from "./plugin-run.js";
 import { pluginScreen } from "./plugin-screen.js";
+import { t } from "./words.js";
 
 /// How long the code may take to hear something before it reads as not responding.
 const HEARS = 5000;
@@ -15,7 +16,7 @@ const KEPT = 64 * 1024;
 const MISTAKES = new Set(["name_field", "wrong_kind", "unknown_field", "unknown_option", "unknown_table", "unknown_name", "read_only", "unreadable", "id", "row_id"]);
 /// Those that repeat what was sent, which may be what the person typed.
 const REPEATS = new Set(["unknown_option", "unknown_name"]);
-const WORDS = { failed: "This stopped working.", "too much": "This stopped working.", silent: "Not responding" };
+const WORDS = { failed: t("This stopped working."), "too much": t("This stopped working."), silent: t("Not responding") };
 
 /// What a pick or a field said, put in a value again: `{ text: { text: "Ana" } }` is `{ text: "Ana" }`.
 const once = (value) => {
@@ -43,9 +44,9 @@ const plain = (input, shapes) => ({
 /// `{ element, changed, stop, restart }`: `changed()` says that rows it may show are others now.
 export function livePlugin({ open, call, kept, refused, list, fix = null, shows = null }) {
   const screenEl = h("div.pl-screen");
-  const again = h("button.btn.small", { type: "button", onclick: () => void start() }, "Reopen");
+  const again = h("button.btn.small", { type: "button", onclick: () => void start() }, t("Reopen"));
   let because = "";
-  const mend = fix && h("button.btn.primary.small", { type: "button", onclick: () => fix(because) }, "Ask to fix it");
+  const mend = fix && h("button.btn.primary.small", { type: "button", onclick: () => fix(because) }, t("Ask to fix it"));
   const words = h("span");
   const line = h("div.pl-over", { role: "status", hidden: true }, words, again, mend);
   const element = h("div.pl", screenEl, line);
@@ -54,7 +55,7 @@ export function livePlugin({ open, call, kept, refused, list, fix = null, shows 
     const about = refused.about === undefined || REPEATS.has(refused.code) ? "" : ` ${JSON.stringify(refused.about)}`;
     const asked = op === "write" ? (Array.isArray(input?.ops) ? input.ops : []).slice(0, 5).map((o) => `${o?.op} ${o?.role || "row"} { ${Object.keys(o?.values || {}).join(", ")} }`).join("; ") : `role ${input?.role}`;
     because = `ARK refused its ${op}: ${refused.code}${about}. It sent: ${asked}`.slice(0, 500);
-    words.textContent = op === "write" ? "It could not save this." : "It could not read a list.";
+    words.textContent = op === "write" ? t("It could not save this.") : t("It could not read a list.");
     again.hidden = true;
     line.hidden = false;
   };

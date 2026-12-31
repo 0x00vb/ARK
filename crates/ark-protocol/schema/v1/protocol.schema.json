@@ -144,6 +144,44 @@
       ],
       "type": "object"
     },
+    "AgentFlow": {
+      "description": "`live`: work handed over is still going. `past`: a message, or a handover that ended.",
+      "enum": [
+        "none",
+        "past",
+        "live"
+      ],
+      "type": "string"
+    },
+    "AgentLink": {
+      "description": "`from` asks, `to` works. Both are agents of `project`.",
+      "properties": {
+        "flow": {
+          "$ref": "#/$defs/AgentFlow"
+        },
+        "from": {
+          "type": "string"
+        },
+        "may": {
+          "description": "`from` is allowed to hand work to `to`, by name (not as one that reaches every agent).",
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "from",
+        "to",
+        "may",
+        "flow"
+      ],
+      "type": "object"
+    },
     "AgentRow": {
       "description": "One agent as `GET /client/v1/agents` lists it. Field names are the runtime's own, not camelCase.",
       "properties": {
@@ -298,6 +336,16 @@
             "$ref": "#/$defs/AgentRow"
           },
           "type": "array"
+        },
+        "links": {
+          "description": "Who works with whom, among `agents`. Older runtimes leave it out; empty: nobody does.",
+          "items": {
+            "$ref": "#/$defs/AgentLink"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -332,6 +380,13 @@
     },
     "AttentionItem": {
       "properties": {
+        "chatId": {
+          "description": "On Home, the chat the question waits in, to open as any chat. Absent for one on a\nlinked computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "choices": {
           "items": {
             "$ref": "#/$defs/ApprovalChoice"
@@ -393,6 +448,75 @@
       "required": [
         "protocols",
         "runtimeVersion"
+      ],
+      "type": "object"
+    },
+    "ChangedFile": {
+      "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Why a version has no text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "description": "`new`, `changed` or `removed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ChangedTurn": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ChatChanges": {
+      "properties": {
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/ChangedTurn"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "turns"
       ],
       "type": "object"
     },
@@ -674,6 +798,13 @@
             "$ref": "#/$defs/ResultSummary"
           },
           "type": "array"
+        },
+        "turns": {
+          "description": "What each turn said and did. Absent from an older runtime.",
+          "items": {
+            "$ref": "#/$defs/ConversationTurn"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -681,6 +812,42 @@
         "messages",
         "approvals",
         "results"
+      ],
+      "type": "object"
+    },
+    "ConversationTurn": {
+      "properties": {
+        "after": {
+          "description": "The message the turn is drawn after; absent: it comes first.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/TurnPart"
+          },
+          "type": "array"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "writing": {
+          "description": "The words no action has ended yet.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "parts",
+        "running"
       ],
       "type": "object"
     },
@@ -820,6 +987,17 @@
         },
         "type": {
           "type": "string"
+        },
+        "words": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LiveWords"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only on a stream opened with `words=1`."
         }
       },
       "required": [
@@ -965,6 +1143,26 @@
         "uploadBytes",
         "terminalWriteBytes",
         "terminalReplayBytes"
+      ],
+      "type": "object"
+    },
+    "LiveWords": {
+      "description": "All the words a turn has written since its last action.",
+      "properties": {
+        "chat": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "turn",
+        "text"
       ],
       "type": "object"
     },
@@ -1292,6 +1490,162 @@
       },
       "required": [
         "project"
+      ],
+      "type": "object"
+    },
+    "NoteDecision": {
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "teammate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskId",
+        "title",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "NoteDetail": {
+      "properties": {
+        "body": {
+          "description": "Markdown.",
+          "type": "string"
+        },
+        "createdMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/NoteDecision"
+          },
+          "type": "array"
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "description": "Why `body` is empty when the page has text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/TaskRow"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "folder",
+        "done",
+        "total",
+        "createdMs",
+        "body",
+        "tasks",
+        "decisions"
+      ],
+      "type": "object"
+    },
+    "NoteList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/NoteRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "NoteRow": {
+      "properties": {
+        "createdMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "done": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "folder": {
+          "description": "Empty for none.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "folder",
+        "done",
+        "total",
+        "createdMs"
       ],
       "type": "object"
     },
@@ -1909,6 +2263,34 @@
       ],
       "type": "object"
     },
+    "TurnPart": {
+      "description": "What an agent said since its last action, and the actions that followed.",
+      "properties": {
+        "said": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stepCount": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "The last labels of the steps; `step_count` counts them all.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps",
+        "stepCount"
+      ],
+      "type": "object"
+    },
     "UploadPart": {
       "properties": {
         "data": {
@@ -2035,6 +2417,9 @@
     "bootstrap": {
       "$ref": "#/$defs/Bootstrap"
     },
+    "changes": {
+      "$ref": "#/$defs/ChatChanges"
+    },
     "chat_model_input": {
       "$ref": "#/$defs/ChatModelInput"
     },
@@ -2109,6 +2494,12 @@
     },
     "new_chat": {
       "$ref": "#/$defs/NewChatRequest"
+    },
+    "note": {
+      "$ref": "#/$defs/NoteDetail"
+    },
+    "notes": {
+      "$ref": "#/$defs/NoteList"
     },
     "pair_request": {
       "$ref": "#/$defs/PairRequest"
@@ -2211,6 +2602,9 @@
     "agent_conversations",
     "done",
     "tasks",
+    "notes",
+    "note",
+    "changes",
     "home",
     "chats",
     "conversation",

@@ -781,6 +781,29 @@ async fn a_project_where_nobody_chatted_shows_its_documents_and_opens_them() {
     let found = host.call("folder_documents", ask).await.unwrap();
     assert_eq!(found["documents"][0]["path"], "offer.md", "{found}");
     assert_eq!(found["documents"][0]["session"], chat, "one chat, not two");
+    let ark = Ark::builder().store_root(&store).provider(model()).build();
+    let stored = ark.unwrap().engine().store.list_sessions(None).unwrap();
+    assert_eq!(stored, Vec::<Value>::new(), "nothing was said, no chat");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_asked_for_by_its_id_names_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(&dir.path().join("store")).await;
+    let first = agent_chat(&host, "Mia", None).await;
+    let whose = |id: Value| {
+        let host = host.clone();
+        async move {
+            host.call("session_agent", json!({ "session": id }))
+                .await
+                .unwrap()
+        }
+    };
+    let mia = whose(first["session"].clone()).await;
+    assert_eq!(mia["agent"], "Mia");
+    assert_eq!(mia["project"], first["project"]);
+    let plain = host.call("new_session", json!({})).await.unwrap()["session"]["id"].clone();
+    assert_eq!(whose(plain).await, Value::Null);
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {

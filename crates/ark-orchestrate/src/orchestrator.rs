@@ -10,8 +10,8 @@
 //!
 //! | Rule | Why |
 //! |---|---|
-//! | One task at a time per chat of an agent | a chat has one context and one vendor session |
-//! | At most `max_parallel` running tasks | a bound on local work. What an account allows is counted per request ([`ark_model::capacity::Limiter`]): a task that waits for a command asks nothing of it |
+//! | One task at a time per chat of an agent, the oldest first | a chat has one context and one vendor session |
+//! | A task starts while this computer has memory for it (`places`); the person's own turn at once | what each one holds is memory, not a count. What an account allows is counted per request ([`ark_model::capacity::Limiter`]): a task that waits for a command asks nothing of it |
 //! | A task waiting on tasks it delegated gives back its capacity | a parent never blocks its own children |
 //! | Delegating up the chain that is waiting is refused | it would wait on itself |
 
@@ -31,7 +31,7 @@ use ark_runtime::{
 };
 use ark_sdk::Ark;
 use ark_tools::{action_matches, Registry};
-use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{broadcast, watch};
 
 use crate::board::{
     self, calm, described, rank_before, shown, Board, WorkChange, WorkEvent, WorkItem, WorkState,
@@ -50,7 +50,7 @@ use crate::schedule::{
     Count, IfMissed, Partial, ScheduleChange, ScheduleEvent, ScheduleRecord, ScheduleRefused, When,
     SCHEDULE,
 };
-use crate::spec::{AgentSpec, TaskSpec};
+use crate::spec::{AgentSpec, StartedBy, TaskSpec};
 use crate::tools::{self, AgentTools};
 use crate::OrchError;
 
@@ -66,8 +66,10 @@ pub use general::{GeneralWorkResult, GeneralWorkStart, GeneralWorkState};
 pub use groups::GroupChange;
 mod ownership;
 mod pictures;
+mod places;
 mod placing;
 mod resolution;
+pub(crate) use threads::own_thread;
 mod results;
 pub use resolution::{WorkFailure, WorkRunRef};
 mod threads;
@@ -77,8 +79,9 @@ mod unanswered;
 pub use exchange::{known, said, Known, Said};
 pub use threads::{
     agent_chat_scope, agent_threads, agent_threads_with, latest_thread_preview, person_tasks,
-    persons_own, project_tasks, AgentThread, PartState, ThreadPart,
+    persons_own, project_handoffs, project_tasks, AgentThread, PartState, ThreadPart,
 };
+pub(crate) mod words;
 mod work;
 mod work_snapshot;
 pub use moving::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
@@ -104,7 +107,7 @@ pub struct OrchestratorBuilder<'a> {
     models: Option<Arc<dyn ModelResolver>>,
     configure: Option<Box<dyn FnOnce(ModelsBuilder) -> ModelsBuilder + 'a>>,
     approvals: Option<Arc<ApprovalGate>>,
-    max_parallel: usize,
+    room: ark_os::memory::Room,
     daily_tokens: u64,
     profiles: Vec<NamedProfile>,
 }
@@ -154,10 +157,9 @@ impl<'a> OrchestratorBuilder<'a> {
         });
         self
     }
-    /// Tasks running at once across all accounts
-    /// (default [`ark_model::capacity::tasks_at_once`]).
-    pub fn max_parallel(mut self, n: usize) -> Self {
-        self.max_parallel = n.max(1);
+    /// What says how many more tasks fit (default [`ark_os::memory::room`]).
+    pub fn room(mut self, room: ark_os::memory::Room) -> Self {
+        self.room = room;
         self
     }
     /// Tokens one agent's scheduled runs may spend in a local day (default
@@ -207,11 +209,11 @@ impl<'a> OrchestratorBuilder<'a> {
             per_agent: self.ark.per_agent().to_vec(),
             workers: self.ark.workers().cloned(),
             computer: self.ark.computer().cloned(),
+            processes: self.ark.processes().cloned(),
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
-            processes: self.ark.processes().cloned(),
             daily_tokens: self.daily_tokens,
-            global: Arc::new(Semaphore::new(self.max_parallel)),
+            places: places::Places::new(self.room),
             chat_waits: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
             events,
@@ -357,6 +359,9 @@ const RUNS_KEPT: usize = 50;
 const MAX_FAILURES: u32 = 3;
 
 /// Tokens one agent's scheduled runs may spend in a local day (ADR 0154).
+/// Only against a program that loops: far above what one request asks for.
+const STARTS_GUARD: u32 = 1_000;
+
 pub const UNATTENDED_TOKENS_PER_DAY: u64 = 20_000_000;
 
 impl Orchestrator {
@@ -370,7 +375,7 @@ impl Orchestrator {
             models: None,
             configure: None,
             approvals: None,
-            max_parallel: ark_model::capacity::tasks_at_once(),
+            room: Arc::new(ark_os::memory::room),
             daily_tokens: UNATTENDED_TOKENS_PER_DAY,
             profiles: Vec::new(),
         }
@@ -420,6 +425,12 @@ impl Orchestrator {
         self.inner.spawn_made_by(spec, task, root).await
     }
 
+    /// Whether the person may choose another model for `name`: it runs nothing, or all it
+    /// runs waits for a usage limit, which another model ends at once.
+    pub fn may_change_model(&self, name: &str) -> bool {
+        may_change_model(&self.inner.state.lock().unwrap(), name)
+    }
+
     /// Change only an idle agent's model without racing task admission or other edits.
     pub async fn select_idle_model(
         &self,
@@ -448,7 +459,7 @@ impl Orchestrator {
             }
             return Ok(record);
         }
-        if record.state != AgentState::Idle {
+        if !self.may_change_model(name) {
             return Err(OrchError::NotAllowed("the agent is busy".into()));
         }
         let mut spec = record.spec;
@@ -942,6 +953,13 @@ impl Orchestrator {
         st.tasks.get(id).map(|t| t.record.clone())
     }
 
+    /// Why task `id` has not started, in the person's words; `None` when the words of its
+    /// state stand.
+    pub fn waits(&self, id: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap();
+        crate::graph::waits_of(&st, &st.tasks.get(id)?.record)
+    }
+
     /// Open tasks waiting for the person to answer their question, longest waiting first. Each
     /// task's `question` says what it asks (ADR 0036).
     pub fn questions(&self) -> Vec<TaskRecord> {
@@ -996,7 +1014,14 @@ impl Orchestrator {
         let asks_it = card["action"] == q.request.action.as_str();
         let same_call = match &q.request.invocation {
             Some(i) => serde_json::to_value(i).is_ok_and(|i| i == card["invocation"]),
-            None => card["invocation"].is_null() && asks_it && card["input"] == q.request.input,
+            None => {
+                // An install asked again says what failed; it is still the same question.
+                let mut input = card["input"].clone();
+                if let Some(input) = input.as_object_mut() {
+                    input.remove("failed");
+                }
+                card["invocation"].is_null() && asks_it && input == q.request.input
+            }
         };
         if !same_call || (elsewhere && !q.open()) {
             return false;
@@ -1054,6 +1079,9 @@ impl Orchestrator {
             if !q.open() {
                 return Err(OrchError::AlreadyAnswered);
             }
+            q.request
+                .check_answer(decision)
+                .map_err(|why| OrchError::NotAllowed(why.into()))?;
             // A window answers its card instead, and its yes starts the work (`answer_card`).
             if let Yes::Here(line) = &q.yes {
                 if decision.allows() {
@@ -1251,21 +1279,53 @@ impl Orchestrator {
 
     /// Stored events after `seq`, oldest first.
     pub fn events(&self, after: u64, limit: usize) -> Result<Vec<OrchEvent>, OrchError> {
-        self.inner.events_after(after, limit)
+        let mut out = self.inner.events_after(after, limit)?;
+        self.inner.recall_words(&mut out)?;
+        Ok(out)
     }
 
     /// Every stored event of one task: its lifecycle, its agent's runtime events, the
     /// delegations it made.
     pub fn task_trace(&self, task: &str) -> Result<Vec<OrchEvent>, OrchError> {
-        let mut out = Vec::new();
-        let mut after = 0;
-        loop {
-            let batch = self.inner.events_after(after, 1000)?;
-            let Some(last) = batch.last() else { break };
-            after = last.seq;
-            out.extend(batch.into_iter().filter(|e| e.kind.concerns_task(task)));
-        }
+        self.tasks_trace(&[task])
+    }
+
+    /// [`task_trace`](Self::task_trace) of several tasks, read once.
+    pub fn tasks_trace(&self, tasks: &[&str]) -> Result<Vec<OrchEvent>, OrchError> {
+        let store = &self.inner.engine.store;
+        let mut out = read_events(store.list_task_events(&self.inner.stream, tasks)?)?;
+        self.inner.recall_words(&mut out)?;
         Ok(out)
+    }
+
+    /// A chat's history: the traces of `tasks`, in their order, and the messages the person
+    /// sent `agent`. Both are found by index.
+    pub fn histories(
+        &self,
+        tasks: &[&str],
+        agent: Option<&str>,
+    ) -> Result<(Vec<Vec<OrchEvent>>, Vec<OrchEvent>), OrchError> {
+        let mut traces = vec![Vec::new(); tasks.len()];
+        for event in self.tasks_trace(tasks)? {
+            for (task, trace) in tasks.iter().zip(&mut traces) {
+                if event.kind.concerns_task(task) {
+                    trace.push(event.clone());
+                }
+            }
+        }
+        let mut messages = Vec::new();
+        if let Some(agent) = agent {
+            let store = &self.inner.engine.store;
+            messages = read_events(store.list_person_events(&self.inner.stream, agent)?)?;
+            messages.retain(|e| matches!(e.kind, EventKind::Message { .. }));
+        }
+        Ok((traces, messages))
+    }
+
+    /// What `task` has written since its last action, when it is one of this orchestrator's.
+    pub fn writing(&self, task: &str) -> Option<String> {
+        let st = self.inner.state.lock().unwrap();
+        st.tasks.get(task).map(|t| t.writing.text().to_string())
     }
 
     /// The rule sets in the store; bind them to the project, an agent or a task.
@@ -1386,6 +1446,9 @@ impl Orchestrator {
             task.expect = expect.clone();
         }
         task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
+        // A start kept from another person's computer stays theirs, whoever moves it.
+        let theirs = task.from_computer && task.started_by != StartedBy::Owner;
+        task.started_by = StartedBy::of(ark_runtime::per_agent::owners_call() && !theirs);
         task.from_computer |= ark_runtime::per_agent::serving_peer();
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
         if rec.next_ms().is_none() {
@@ -1490,9 +1553,14 @@ impl Orchestrator {
     }
 
     /// Run a paused schedule again from its next time; the times missed while it was paused do
-    /// not run.
+    /// not run. The owner's runs on what is lent to them, so only they start it again (ADR 0149).
     pub fn resume_schedule(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
         self.inner.change(id, |s| {
+            if s.task.owners() && !ark_runtime::per_agent::owners_call() {
+                return Err(OrchError::NotAllowed(
+                    "only the person who made this schedule can start it again".into(),
+                ));
+            }
             s.admission_error = None;
             s.admission_failures = 0;
             s.admission_retry_ms = None;
@@ -1537,6 +1605,8 @@ impl Orchestrator {
             None => None,
         };
         self.inner.change(id, |s| {
+            let owners = ark_runtime::per_agent::owners_call() && s.task.owners();
+            s.task.started_by = StartedBy::of(owners);
             s.task.from_computer |= ark_runtime::per_agent::serving_peer();
             if let Some(patterns) = &expect {
                 s.task.expect = patterns.clone();
@@ -1812,7 +1882,7 @@ pub(crate) enum Stop {
 
 #[derive(Default)]
 struct Slots {
-    global: Option<OwnedSemaphorePermit>,
+    place: Option<places::Place>,
     /// Delegation waits in progress; capacity is given back while any runs.
     waiters: usize,
 }
@@ -1856,6 +1926,31 @@ pub(crate) struct TaskRt {
     steering: Option<Steering>,
     /// When its run, or one of a task it delegated, last did something.
     active: tokio::time::Instant,
+    pub writing: words::Writing,
+}
+
+impl TaskRt {
+    fn new(record: TaskRecord) -> Self {
+        TaskRt {
+            execution_lease: None,
+            execution_model: None,
+            acts_alone: false,
+            cancel: CancelToken::new(),
+            stop: None,
+            done: watch::channel(record.state.is_final()).0,
+            slots: Default::default(),
+            waiting_for: Vec::new(),
+            delegations: 0,
+            answer: None,
+            answered: Default::default(),
+            recovering: false,
+            handed_before: Vec::new(),
+            steering: None,
+            active: tokio::time::Instant::now(),
+            writing: Default::default(),
+            record,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -1867,6 +1962,8 @@ pub(crate) struct State {
     /// The project's boards and their items.
     pub boards: HashMap<String, Board>,
     pub work: HashMap<String, WorkItem>,
+    /// First chats made before their first run, to name its folder (ADR 0190).
+    unopened: std::collections::HashSet<String>,
 }
 
 /// Whether `agent` may use `action` on the person's agents on `task` (ADR 0175): only on the
@@ -1919,15 +2016,15 @@ pub(crate) struct Inner {
     workers: Option<Arc<dyn ark_runtime::worker::Workers>>,
     /// The Computer this app offers, for the checks a run nobody watches makes first (ADR 0157).
     computer: Option<Arc<ark_sdk::prelude::ark_computer::ComputerService>>,
+    /// The project processes, to tell a run which of its agent's commands stopped with ARK.
+    processes: Option<ark_sdk::prelude::ark_proc::Processes>,
     /// One agent program at a time in a project folder: what changed there is that task's.
     folders: Mutex<HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// The folder each such task holds, from its first run until it ends (a pause included).
     holding: Mutex<HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
-    /// The commands agents started: a copy of a folder stays while one runs in it.
-    processes: Option<ark_sdk::prelude::ark_proc::Processes>,
     /// See [`OrchestratorBuilder::unattended_tokens_per_day`].
     daily_tokens: u64,
-    global: Arc<Semaphore>,
+    places: Arc<places::Places>,
     pub state: Mutex<State>,
     events: broadcast::Sender<OrchEvent>,
     stream: String,
@@ -1993,6 +2090,94 @@ impl Drop for ChatWait {
     }
 }
 
+/// The changes a run finished, a line each for the next brief.
+fn changes_made(calls: &[ark_core::Invocation]) -> Vec<String> {
+    calls
+        .iter()
+        .filter(|i| {
+            i.risk == ark_core::RiskTier::Mutate && i.status == ark_core::InvocationStatus::Ok
+        })
+        .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
+        .collect()
+}
+
+/// The calls of a run that stopped, with each command as it ended: its call answers while the
+/// command goes on, and the command stops with ARK. One that had not ended was cut short, and one
+/// that failed may run again (the tests after a fix). Only one that ended well is done.
+fn as_they_ended(mut calls: Vec<ark_core::Invocation>) -> Vec<ark_core::Invocation> {
+    use ark_core::InvocationStatus as Status;
+    use ark_sdk::prelude::ark_proc;
+    for call in calls
+        .iter_mut()
+        .filter(|i| i.action == ark_proc::START && i.status == Status::Ok)
+    {
+        call.status = match ark_proc::state_of(&call.output) {
+            Some(ark_proc::State::Exited) if call.output["code"] == 0 => Status::Ok,
+            Some(ark_proc::State::Exited) => Status::Failed,
+            _ => Status::Running,
+        };
+    }
+    calls
+}
+
+/// What a run's stored turn holds: what people read (the chat, its title, search), so the request
+/// and never the brief, which is for the model alone. Nobody wrote a continuation: it has none
+/// (ADR 0126).
+fn stored_request(task: &TaskRecord) -> String {
+    if task.continues.is_some() {
+        String::new()
+    } else if task.context.trim().is_empty() {
+        task.objective.clone()
+    } else {
+        format!("{}\n\n{}", task.objective, task.context)
+    }
+}
+
+/// `request`, or nothing when this run follows a restart and the turn that was cut holds it.
+fn not_yet_stored(session: &mut Session, engine: &Engine, attempt: u32, request: String) -> String {
+    let held = attempt > 1 && session.take_up_cut_turn(engine, &request).unwrap_or(false);
+    if held {
+        String::new()
+    } else {
+        request
+    }
+}
+
+/// What a run's brief repeats of these calls: the changes made and, after a restart, the words.
+fn already(calls: &[ark_core::Invocation], resumed: bool) -> (Vec<String>, Vec<String>) {
+    let said = said_to_the_person(if resumed { calls } else { &[] });
+    (changes_made(calls), said)
+}
+
+/// The sentences these calls came with, each once: the person has read them.
+fn said_to_the_person(calls: &[ark_core::Invocation]) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    for words in calls.iter().filter_map(|i| i.narration.as_deref()) {
+        let words = clip(words.trim(), 300);
+        if !words.is_empty() && !said.contains(&words) {
+            said.push(words);
+        }
+    }
+    said
+}
+
+/// The changes a resumed run had under way when it stopped, and a line each for its brief.
+fn cut_by_restart(
+    calls: &[ark_core::Invocation],
+    resumed: bool,
+) -> (Vec<ark_core::Invocation>, Vec<String>) {
+    let cut: Vec<_> = calls
+        .iter()
+        .filter(|i| resumed && ark_runtime::engine::may_have_happened(i))
+        .cloned()
+        .collect();
+    let lines = cut
+        .iter()
+        .map(|i| format!("{} {}", i.action, clip(&i.input.to_string(), 300)))
+        .collect();
+    (cut, lines)
+}
+
 /// Calls a stopped run left open did not finish there.
 fn close_open_calls(t: &mut TaskRecord) {
     for c in t.tool_calls.iter_mut().filter(|c| c.ok.is_none()) {
@@ -2003,13 +2188,15 @@ fn close_open_calls(t: &mut TaskRecord) {
 
 /// A run's failure that trying again cannot fix: no credit left, a project or action that is not
 /// there. Anything else (the model unreachable or overloaded, a reply it could not get right, a
-/// store or tool error) may pass, so a task with attempts left tries again.
+/// store or tool error) may pass, so a task with attempts left tries again. A lent sign-in
+/// refused to work that is not the owner's stays refused.
 fn final_error(e: &ark_runtime::AgentError) -> bool {
     use ark_runtime::AgentError as E;
-    matches!(
-        e,
-        E::OutOfCredit { .. } | E::ProjectNotFound(_) | E::UnknownAction(_) | E::Plugin(_)
-    )
+    match e {
+        E::ModelAway { .. } => !ark_runtime::per_agent::owners_call(),
+        E::OutOfCredit { .. } | E::ProjectNotFound(_) | E::UnknownAction(_) | E::Plugin(_) => true,
+        _ => false,
+    }
 }
 
 /// What a finished task reports to its chat: (ok, text). Nothing for one that was cancelled
@@ -2029,6 +2216,18 @@ fn reports(t: &TaskRecord) -> Option<(bool, String)> {
 /// their turn runs in (`Harness`).
 const CHANGES_FREE: &str = "You make changes without asking.";
 
+fn may_change_model(st: &State, agent: &str) -> bool {
+    st.agents.get(agent).is_some_and(|a| match a.record.state {
+        AgentState::Idle => true,
+        AgentState::Suspended | AgentState::Terminated => false,
+        AgentState::Running | AgentState::Waiting => a.record.running.iter().all(|id| {
+            st.tasks
+                .get(id)
+                .is_some_and(|t| t.record.limited_by.is_some())
+        }),
+    })
+}
+
 /// Why [`Inner::try_move`] changed nothing.
 enum NotMoved {
     Unknown,
@@ -2046,6 +2245,60 @@ enum Attempt {
     Failed(String),
     /// A failure trying again cannot fix (the account is out of credit).
     Fatal(String),
+    /// The account's usage limit is reached: the task waits for it and goes on.
+    Limited(Limited),
+}
+
+struct Limited {
+    provider: String,
+    words: String,
+    resets_at_ms: Option<u64>,
+}
+
+/// How an attempt that ended with `e` is taken.
+fn failed_attempt(e: ark_runtime::AgentError) -> Attempt {
+    match e {
+        ark_runtime::AgentError::UsageLimit {
+            provider,
+            message,
+            resets_at_ms,
+        } => Attempt::Limited(Limited {
+            provider,
+            words: message,
+            resets_at_ms,
+        }),
+        e if final_error(&e) => Attempt::Fatal(e.to_string()),
+        e => Attempt::Failed(e.to_string()),
+    }
+}
+
+/// How often a usage limit that names no reset time is asked about again before the task
+/// fails: after 5, 10, 20 and 40 minutes, then every hour, about nine hours in all.
+const LIMIT_ASKS: u32 = 12;
+
+/// When a task a usage limit stopped runs again; `None`: it has waited long enough.
+pub fn limit_retry_at(resets_at_ms: Option<u64>, waits: u32, now: u64) -> Option<u64> {
+    match resets_at_ms {
+        // A reset already past (a wrong clock, a stale answer) is not asked about at once.
+        Some(at) => Some(at.max(now + 60_000)),
+        None => (waits <= LIMIT_ASKS)
+            .then(|| now + (300_000u64 << waits.saturating_sub(1).min(4)).min(3_600_000)),
+    }
+}
+
+/// What a task waiting for a usage limit says it waits for: `Claude, until 03:20`.
+pub fn limit_wait(provider: &str, at: u64) -> String {
+    let mut name = provider.to_string();
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let label = crate::schedule::local_label(at);
+    // Within a day the hour says it all; `local_label` starts with the week day.
+    let until = match label.split_once(' ') {
+        Some((_, hour)) if at.saturating_sub(now_ms()) < 24 * 3600 * 1000 => hour,
+        _ => label.as_str(),
+    };
+    format!("{name}, until {until}")
 }
 
 struct Final {
@@ -2132,10 +2385,16 @@ impl Inner {
     // ---- persistence and events --------------------------------------------------
 
     pub(crate) fn emit(&self, kind: EventKind) {
+        self.emit_words(kind, None, None);
+    }
+
+    fn emit_words(&self, kind: EventKind, said: Option<String>, text_from: Option<usize>) {
         let mut ev = OrchEvent {
             seq: 0,
             at_ms: now_ms(),
             project: self.project.id.to_string(),
+            said,
+            text_from,
             kind,
         };
         if ev.kind.stored() {
@@ -2482,6 +2741,14 @@ impl Inner {
         };
         spec.max_attempts = Some(1 + s.retries);
         spec.retry_delay_ms = Some(crate::schedule::RETRY_DELAY_MS);
+        // A run asked for now is of whoever asks, and one that carries on is of whom it was for.
+        let owners = match earlier {
+            Some(c) => {
+                spec.from_computer |= from_elsewhere(&self.state.lock().unwrap(), &c.run);
+                self.owners_work(&c.run)
+            }
+            None => due || ark_runtime::per_agent::owners_call(),
+        };
         let request_key = if let Some(request) = request {
             crate::schedule::manual_receipt_id(self.project.id.as_str(), &s.id, request)?
         } else if due {
@@ -2502,6 +2769,7 @@ impl Inner {
                     slot,
                     now,
                     due,
+                    owners,
                     request,
                 }),
                 None,
@@ -3125,13 +3393,10 @@ impl Inner {
     }
 
     /// Load the project's agents and tasks. Work a process that is gone left open is picked up
-    /// again (ADR 0036): it is returned, for [`Inner::recover`] to run. A task that stopped
-    /// during a state-changing call is failed instead: that change may or may not have
-    /// happened, and only the person can tell.
+    /// again (ADR 0036): it is returned, for [`Inner::recover`] to run.
     fn load(&self) -> Result<Vec<String>, OrchError> {
         let store = &self.engine.store;
         let pid = std::process::id();
-        let mut interrupted = Vec::new();
         let mut recover = Vec::new();
         let mut late = Vec::new();
         let mut retired_leases = Vec::new();
@@ -3248,63 +3513,29 @@ impl Inner {
                         close_open_calls(&mut r);
                         carry_decisions(&mut r);
                         let asking = r.asking();
-                        let scope = st.agents.get(&r.owner).map(|a| a.record.scope.clone());
-                        let unsure = match (scope, r.started_ms) {
-                            (Some(scope), Some(started)) if !asking && !pending_result => {
-                                self.change_cut_short(&ProjectId(scope), started)
-                            }
-                            _ => None,
-                        };
-                        if let Some(action) = unsure {
-                            if let Err(refused) = r.apply(TaskEvent::End(Outcome::Failed)) {
-                                refused.report(&r.id);
-                            }
-                            r.error = Some(format!(
-                                "{INTERRUPTED} during {action}, which may or may not have \
-                                 happened. Check, then run the task again"
-                            ));
-                            r.waiting_on = None;
-                            r.question = None;
-                            r.finished_ms = Some(now_ms());
-                            interrupted.push(r.clone());
-                        } else {
-                            // It had started a run: the next one continues it.
-                            recovering = r.attempts > 0 && r.state != TaskState::Pending;
-                            if let Err(refused) = r.apply(TaskEvent::Restart { asking }) {
-                                refused.report(&r.id);
-                            }
-                            if asking {
-                                r.waiting_on = Some(WAITING_PERSON.into());
-                            } else if r.state != TaskState::Suspended {
-                                r.waiting_on = Some(RESTARTED.into());
-                            }
-                            recover.push(r.id.clone());
+                        // It had started a run: the next one continues it, told of a change
+                        // the process stopped in.
+                        recovering = r.attempts > 0 && r.state != TaskState::Pending;
+                        if let Err(refused) = r.apply(TaskEvent::Restart { asking }) {
+                            refused.report(&r.id);
                         }
+                        if asking {
+                            r.waiting_on = Some(WAITING_PERSON.into());
+                        } else if r.state != TaskState::Suspended && r.limited_by.is_none() {
+                            r.waiting_on = Some(RESTARTED.into());
+                        }
+                        recover.push(r.id.clone());
                     }
                 }
                 if r.state.is_final() {
                     retired_leases.extend(execution_lease.take());
                 }
-                let (done, _) = watch::channel(r.state.is_final());
                 st.tasks.insert(
                     r.id.clone(),
                     TaskRt {
                         execution_lease,
-                        execution_model: None,
-                        acts_alone: false,
-                        record: r,
-                        cancel: CancelToken::new(),
-                        stop: None,
-                        done,
-                        slots: Default::default(),
-                        waiting_for: Vec::new(),
-                        delegations: 0,
-                        answer: None,
-                        answered: Default::default(),
                         recovering,
-                        handed_before: Vec::new(),
-                        steering: None,
-                        active: tokio::time::Instant::now(),
+                        ..TaskRt::new(r)
                     },
                 );
             }
@@ -3374,19 +3605,6 @@ impl Inner {
             if let Some(t) = st.tasks.get(id) {
                 self.save_task(&t.record);
             }
-        }
-        for r in interrupted {
-            self.save_task(&r);
-            self.emit(EventKind::TaskFinished {
-                task: r.id.clone(),
-                state: r.state,
-                result: None,
-                error: r.error.clone(),
-                usage: r.usage,
-                run_ms: r.run_ms,
-            });
-            self.work_follows(&r)?;
-            self.report_back(&r);
         }
         for id in late {
             self.report_late(&id);
@@ -3648,12 +3866,7 @@ impl Inner {
         };
         let publication = (|| -> Result<(), OrchError> {
             let mut st = self.state.lock().unwrap();
-            if model_request.is_some()
-                && !st
-                    .agents
-                    .get(&spec.name)
-                    .is_some_and(|a| a.record.state == AgentState::Idle)
-            {
+            if model_request.is_some() && !may_change_model(&st, &spec.name) {
                 return Err(OrchError::NotAllowed("the agent is busy".into()));
             }
             if let Some(Creation { task, .. }) = creation.as_ref().filter(|c| c.checked_here) {
@@ -3970,6 +4183,7 @@ impl Inner {
         }
         // Held until the task is saved, so two tasks sent at once do not take the same free chat.
         let _choosing = self.choosing.lock().unwrap();
+        let spec = self.on_the_stopped_ticket(&agent, spec, &origin);
         let mut spec = self.mark_outside(&agent, spec, &origin)?;
         // A colleague's work does not wait behind the agent's first chat: it takes a free one.
         // Work that waits for other work, and an agent with one conversation, stay as they are.
@@ -4088,28 +4302,7 @@ impl Inner {
             if let Some((board, by)) = made_board {
                 self.emit(EventKind::Board { board, by });
             }
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                id.clone(),
-                TaskRt {
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record: record.clone(),
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    handed_before: Vec::new(),
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(id.clone(), TaskRt::new(record.clone()));
             if let Some(parent) = parent.and_then(|p| st.tasks.get_mut(p)) {
                 parent.record.children.push(id.clone());
                 self.save_task(&parent.record);
@@ -4130,6 +4323,13 @@ impl Inner {
             });
         }
         Ok(id)
+    }
+
+    /// Whether the owner started `id` here ([`TaskRecord::started_by_owner`]).
+    fn owners_work(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        let task = st.tasks.get(id);
+        task.is_some_and(|t| threads::owners_work(&st, &t.record))
     }
 
     fn start(&self, id: &str) -> Result<(), OrchError> {
@@ -4163,14 +4363,20 @@ impl Inner {
             let _lease = lease;
             let f = match me.restore_work_result(&id) {
                 Ok(Some(result)) => result,
-                Ok(None) => match me.check_work_recovery(&id) {
-                    Ok(()) => me.drive(&id).await,
-                    Err(error) => Final::failed(error.to_string()),
-                },
+                Ok(None) => {
+                    let own = me.owners_work(&id);
+                    ark_runtime::per_agent::started_by_owner(own, me.drive(&id)).await
+                }
                 Err(error) => Final::failed(format!("could not read the retained result: {error}")),
             };
             let ended = f.end.is_some();
             if ended {
+                // What is left of its words is its answer.
+                if f.result.is_some() {
+                    if let Some(t) = me.state.lock().unwrap().tasks.get_mut(&id) {
+                        t.writing.clear();
+                    }
+                }
                 me.end_work(&id).await;
             }
             let task = me
@@ -4288,6 +4494,31 @@ impl Inner {
         }
     }
 
+    /// Wait for the tasks `id` runs after; how it ends when one of them did not finish.
+    async fn wait_for_after(self: &Arc<Self>, id: &str, after: &[String]) -> Option<Final> {
+        self.queued(id, TaskEvent::Block, format!("tasks {}", after.join(", ")));
+        for d in after {
+            let cancel = self.cancel_token(id);
+            let rec = tokio::select! {
+                r = self.wait_record(d) => match r {
+                    Ok(record) => record,
+                    Err(error) => return Some(Final::failed(error.to_string())),
+                },
+                _ = cancel.cancelled() => return Some(self.stopped_before_start(id)),
+            };
+            if rec.state == TaskState::Failed && rec.stopped_early().is_some() {
+                return Some(Final::failed(format!("{WAITED_FOR_STOPPED}{d}")));
+            }
+            if rec.state != TaskState::Done {
+                return Some(Final::failed(format!(
+                    "task {d}, which this task runs after, is {}",
+                    rec.state.as_str()
+                )));
+            }
+        }
+        None
+    }
+
     /// Run a task to its end: dependencies, queueing, attempts, suspends.
     async fn drive(self: &Arc<Self>, id: &str) -> Final {
         let (owner, after) = {
@@ -4295,24 +4526,15 @@ impl Inner {
             let t = &st.tasks[id].record;
             (t.owner.clone(), t.after.clone())
         };
+        // Read before anything says what it waits for now.
+        let came_back = self.came_back(id);
         if !after.is_empty() {
-            self.queued(id, TaskEvent::Block, format!("tasks {}", after.join(", ")));
-            for d in &after {
-                let cancel = self.cancel_token(id);
-                let rec = tokio::select! {
-                    r = self.wait_record(d) => match r { Ok(record) => record, Err(error) => return Final::failed(error.to_string()) },
-                    _ = cancel.cancelled() => return self.stopped_before_start(id),
-                };
-                if rec.state == TaskState::Failed && rec.stopped_early().is_some() {
-                    return Final::failed(format!("{WAITED_FOR_STOPPED}{d}"));
-                }
-                if rec.state != TaskState::Done {
-                    return Final::failed(format!(
-                        "task {d}, which this task runs after, is {}",
-                        rec.state.as_str()
-                    ));
-                }
+            if let Some(end) = self.wait_for_after(id, &after).await {
+                return end;
             }
+        }
+        // One that has not started takes a free chat rather than wait for a busy one.
+        if !after.is_empty() || came_back {
             if let Err(error) = self.chat_when_ready(id) {
                 return Final::failed(error.to_string());
             }
@@ -4359,7 +4581,12 @@ impl Inner {
                     }
                 }
             }
-            // One task at a time per conversation of an agent.
+            // One task at a time per conversation of an agent, the oldest first: after a
+            // restart each comes back on its own, in no order.
+            if !self.engine.is_stopping() && self.older_coming_back(id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            }
             let lock = match self.agent_execution_lock(&owner, &self.task_lane(id)) {
                 Ok(lock) => lock,
                 Err(error) => return Final::failed(error.to_string()),
@@ -4382,7 +4609,7 @@ impl Inner {
                 drop(guard);
                 continue;
             }
-            self.place(id).await;
+            self.choose_folder(id).await;
             match self.take_folder(id).await {
                 Ok(()) => {}
                 Err(Stop::Suspend) => {
@@ -4414,7 +4641,12 @@ impl Inner {
                 }
                 return Final::left().holding(guard);
             }
-            let attempt = self.attempt(id, &owner, &models, resumed).await;
+            let run = self.attempt(id, &owner, &models, resumed);
+            let attempt = if self.persons(id) {
+                run.await
+            } else {
+                ark_model::capacity::behind(run).await
+            };
             if let Some(thread) = &thread {
                 self.close_thread_models(&owner, thread).await;
             }
@@ -4441,12 +4673,18 @@ impl Inner {
                     return Final::failed(limit_error(&l)).holding(guard)
                 }
                 Attempt::Fatal(e) => return Final::failed(e).holding(guard),
+                Attempt::Limited(limit) => {
+                    if !self.note_limit(id, limit.provider, limit.resets_at_ms) {
+                        return Final::failed(limit.words).holding(guard);
+                    }
+                    drop(guard);
+                    if !self.wait_to_retry(id).await {
+                        return self.stopped_before_start(id);
+                    }
+                    resumed = true;
+                }
                 Attempt::Failed(e) => {
-                    let (attempts, max, base) = {
-                        let st = self.state.lock().unwrap();
-                        let t = &st.tasks[id].record;
-                        (t.attempts, t.max_attempts, t.retry_delay_ms)
-                    };
+                    let (attempts, max, base) = self.attempts_of(id);
                     if attempts >= max {
                         return Final::failed(e).holding(guard);
                     }
@@ -4481,18 +4719,63 @@ impl Inner {
         }
     }
 
+    /// The attempts `id` made (a wait for a usage limit is none), how many it has, and the
+    /// first delay between them.
+    fn attempts_of(&self, id: &str) -> (u32, u32, Option<u64>) {
+        let st = self.state.lock().unwrap();
+        let t = &st.tasks[id].record;
+        (t.attempts - t.limit_waits, t.max_attempts, t.retry_delay_ms)
+    }
+
+    /// Saves until when `id` waits for a usage limit. False: it has waited long enough.
+    fn note_limit(&self, id: &str, provider: String, resets_at_ms: Option<u64>) -> bool {
+        let waits = self.state.lock().unwrap().tasks[id].record.limit_waits + 1;
+        let Some(at) = limit_retry_at(resets_at_ms, waits, now_ms()) else {
+            return false;
+        };
+        self.update_task(id, |t| {
+            t.limit_waits = waits;
+            t.limited_by = Some(provider);
+            t.retry_at_ms = Some(at);
+        });
+        true
+    }
+
     /// Wait until the task's saved time to try again, queued with that time as the reason.
     /// False when it was cancelled meanwhile.
     async fn wait_to_retry(&self, id: &str) -> bool {
-        let at = {
+        let (at, limit) = {
             let st = self.state.lock().unwrap();
-            st.tasks.get(id).and_then(|t| t.record.retry_at_ms)
+            let Some(t) = st.tasks.get(id).map(|t| &t.record) else {
+                return true;
+            };
+            let limit = t.limited_by.clone().map(|provider| {
+                // At the reset the ones a person waits for start first.
+                let waited = t.report_to.is_some()
+                    || (matches!(t.origin, Origin::External) && t.schedule.is_none());
+                (provider, t.owner.clone(), if waited { 0 } else { 2_000 })
+            });
+            (t.retry_at_ms, limit)
         };
         let Some(at) = at else { return true };
-        let wait = at.saturating_sub(now_ms());
+        let behind = limit.as_ref().map_or(0, |l| l.2);
+        let wait = (at + behind).saturating_sub(now_ms());
         if wait > 0 {
-            let label = crate::schedule::local_label(at);
-            self.queued(id, TaskEvent::Queue, format!("trying again at {label}"));
+            // The person choosing another model ends a wait for the old one's limit.
+            let model_of = |owner: &str| {
+                let st = self.state.lock().unwrap();
+                let own = st
+                    .agents
+                    .get(owner)
+                    .and_then(|a| a.record.spec.model.clone());
+                (own, self.models.default_version())
+            };
+            let had = limit.as_ref().map(|l| model_of(&l.1));
+            let reason = match &limit {
+                Some((provider, ..)) => limit_wait(provider, at),
+                None => format!("trying again at {}", crate::schedule::local_label(at)),
+            };
+            self.queued(id, TaskEvent::Queue, reason);
             let cancel = self.cancel_token(id);
             let deadline = tokio::time::sleep(Duration::from_millis(wait));
             tokio::pin!(deadline);
@@ -4502,6 +4785,9 @@ impl Inner {
                     _ = &mut deadline => break,
                     _ = cancel.cancelled() => return false,
                     _ = poll.tick() => {
+                        if limit.as_ref().map(|l| model_of(&l.1)) != had {
+                            break;
+                        }
                         let schedule = self.state.lock().unwrap().tasks.get(id).and_then(|task| task.record.schedule.clone());
                         if let Some(schedule) = schedule {
                             match self.engine.store.get_record(SCHEDULE, &schedule).and_then(|value| value.map(serde_json::from_value::<ScheduleRecord>).transpose().map_err(Into::into)) {
@@ -4514,32 +4800,16 @@ impl Inner {
                 }
             }
         }
-        self.update_task(id, |t| t.retry_at_ms = None);
+        self.update_task(id, |t| {
+            t.retry_at_ms = None;
+            t.limited_by = None;
+        });
         true
     }
 
     fn agent_state(&self, agent: &str) -> Option<AgentState> {
         let st = self.state.lock().unwrap();
         st.agents.get(agent).map(|a| a.record.state)
-    }
-
-    /// A state-changing call of an agent, since `started_ms`, that a stopped process left
-    /// running (the engine marks those when it opens). Whether it happened is unknown.
-    fn change_cut_short(&self, scope: &ProjectId, started_ms: u64) -> Option<String> {
-        self.engine
-            .store
-            .list_invocations(scope)
-            .ok()?
-            .into_iter()
-            .filter(|i| i.created_at.unix_timestamp_nanos() / 1_000_000 >= started_ms as i128)
-            .find(|i| {
-                let left_running = i.status == ark_core::InvocationStatus::Running
-                    && !i.pid.is_some_and(|p| process::writer_alive(p, i.pid_start));
-                i.risk == ark_core::RiskTier::Mutate
-                    && (left_running
-                        || i.error.as_deref() == Some(ark_runtime::engine::INTERRUPTED_CALL))
-            })
-            .map(|i| i.action)
     }
 
     /// Run again the work [`Inner::load`] picked up after a restart.
@@ -4575,6 +4845,8 @@ impl Inner {
             }
             if let Err(error) = self.start(id) {
                 tracing::error!(task = %id, %error, "could not recover work execution");
+                // It is not on its way: its chat does not wait for it.
+                self.update_task(id, |t| t.waiting_on = None);
             }
         }
     }
@@ -4804,18 +5076,34 @@ impl Inner {
         };
         let mut s = slots.lock().await;
         let cancel = self.cancel_token(id);
-        let global = match self.global.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => {
-                self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
-                tokio::select! {
-                    p = self.global.clone().acquire_owned() => p.expect("never closed"),
-                    _ = cancel.cancelled() => return false,
-                }
-            }
+        let Some(place) = self.place(id, &cancel).await else {
+            return false;
         };
-        s.global = Some(global);
+        s.place = Some(place);
         true
+    }
+
+    /// Whether the person waits on `id`: their own turn in a chat, or its continuation.
+    fn persons(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(id)
+            .is_some_and(|t| threads::persons_turn(&st, &t.record))
+    }
+
+    /// A place for `id` to run in, saying that it waits while there is none. None: cancelled.
+    async fn place(&self, id: &str, cancel: &CancelToken) -> Option<places::Place> {
+        if self.persons(id) {
+            return Some(self.places.take_now());
+        }
+        if let Some(place) = self.places.try_take() {
+            return Some(place);
+        }
+        self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
+        tokio::select! {
+            place = self.places.take() => Some(place),
+            _ = cancel.cancelled() => None,
+        }
     }
 
     async fn release(&self, id: &str) {
@@ -4827,7 +5115,7 @@ impl Inner {
             t.slots.clone()
         };
         let mut s = slots.lock().await;
-        s.global = None;
+        s.place = None;
         s.waiters = 0;
     }
 
@@ -4957,6 +5245,13 @@ impl Inner {
         }
     }
 
+    /// What a run is told of its chat and, once, which of its agent's commands stopped with ARK.
+    fn told(&self, session: &Session, owner: &str) -> Option<String> {
+        let lost = self.processes.as_ref().and_then(|p| p.take_lost(owner));
+        let told = [session.conversation_digest(), lost].into_iter().flatten();
+        told.reduce(|a, b| format!("{a}\n{b}"))
+    }
+
     /// One harness turn for the task in the agent's project.
     async fn attempt(
         self: &Arc<Self>,
@@ -4967,6 +5262,7 @@ impl Inner {
     ) -> Attempt {
         let worker;
         let thread;
+        let owner_only = ark_runtime::per_agent::owners_call() && models.router.may_be_lent();
         if let Some(t) = self.state.lock().unwrap().tasks.get_mut(id) {
             t.handed_before = if resumed {
                 t.record.children.clone()
@@ -5004,23 +5300,7 @@ impl Inner {
             let a = st.agents.get_mut(owner).expect("the owner exists");
             let session = a.record.session.clone();
             thread = threads::own_thread(&task, session.as_deref()).map(str::to_string);
-            let inbox = if task.conversation.is_some() {
-                Vec::new()
-            } else {
-                // Only the mail of its own conversation.
-                let (mine, rest) =
-                    std::mem::take(&mut a.record.inbox)
-                        .into_iter()
-                        .partition(|m: &Mail| {
-                            threads::same_thread(
-                                m.thread.as_deref(),
-                                thread.as_deref(),
-                                session.as_deref(),
-                            )
-                        });
-                a.record.inbox = rest;
-                mine
-            };
+            let inbox = threads::take_mail(&mut a.record, &task, owner_only);
             worker = if task.conversation.is_some() {
                 None
             } else {
@@ -5370,7 +5650,7 @@ impl Inner {
         } else {
             self.engine.scoped_for(&scope, registry)
         }
-        .owned_by(owner_name)
+        .for_task(&owner_name, id)
         .working_in(&scope, folder.clone());
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
@@ -5413,11 +5693,11 @@ impl Inner {
         // not make them twice.
         let mut done = if resumed && task.submission.is_some() {
             match self.engine.work_calls(&scope, id) {
-                Ok(calls) => calls,
+                Ok(calls) => as_they_ended(calls),
                 Err(error) => return Attempt::Fatal(error.to_string()),
             }
         } else if resumed {
-            self.done_before(id, &scope)
+            as_they_ended(self.done_before(id, &scope))
         } else {
             Vec::new()
         };
@@ -5434,24 +5714,16 @@ impl Inner {
             .iter()
             .flat_map(|id| self.done_before(id, &scope))
             .collect();
-        let changes = |calls: &[ark_core::Invocation]| -> Vec<String> {
-            calls
-                .iter()
-                .filter(|i| {
-                    i.risk == ark_core::RiskTier::Mutate
-                        && i.status == ark_core::InvocationStatus::Ok
-                })
-                .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
-                .collect()
-        };
-        let done_lines = changes(&done);
-        let earlier_lines = changes(&earlier);
-        let dep_refs: Vec<&TaskRecord> = deps.iter().collect();
+        let (cut, cut_lines) = cut_by_restart(&done, resumed);
+        let (done_lines, said) = already(&done, resumed);
+        let earlier_lines = changes_made(&earlier);
         let brief = Brief {
             done: &done_lines,
+            said: &said,
+            cut: &cut_lines,
             earlier: &earlier_lines,
             task: &task,
-            deps: dep_refs,
+            deps: deps.iter().collect(),
             children: children.iter().collect(),
             inbox: &inbox,
             resumed,
@@ -5460,7 +5732,7 @@ impl Inner {
         .render();
         let brief = self.with_folder_line(id, with_ticket_line(brief, comments));
         let brief_tokens = estimate_tokens(&brief);
-        let conversation_input = stored_input(&task);
+        let conversation_input = stored_request(&task);
 
         let mut session = if let Some(conversation) = &task.conversation {
             match Session::open(&self.engine, conversation) {
@@ -5498,7 +5770,7 @@ impl Inner {
                 },
             }
         };
-        let steer = Steering::new();
+        let steer = Steering::for_owner(owner_only);
         let Some(attempt_cancel) = cancel.child() else {
             return Attempt::Stopped(self.stop_reason(id).unwrap_or(Stop::Cancel));
         };
@@ -5554,7 +5826,7 @@ impl Inner {
             .cancel(Some(attempt_cancel.clone()))
             .stopping(Some(self.engine.stopping()))
             .steering(Some(steer.clone()))
-            .conversation(session.conversation_digest())
+            .conversation(self.told(&session, &owner_name))
             .lessons_from(agent.name.clone(), ProjectId(agent.project.clone()))
             .forgot(self.forget_at_start(&task, &agent))
             .chat(if task.conversation.is_some() || thread.is_some() {
@@ -5564,7 +5836,9 @@ impl Inner {
             })
             .rules(selection.clone())
             .skills(catalog)
-            .done_before(done);
+            .done_before(done)
+            .cut_short(cut)
+            .checks_cut_short();
 
         // Work nobody watches uses apps as the agent's setting says. A program outside ARK gets
         // none of that (ADR 0163), and a chat's own mode decides in it.
@@ -5639,6 +5913,8 @@ impl Inner {
             self.keep_late_inputs(id, owner, &steer, &task.thread);
             return ran;
         }
+        let conversation_input =
+            not_yet_stored(&mut session, &self.engine, attempt_no, conversation_input);
         let image_paths = task.images.iter().map(|i| i.path.clone()).collect();
         if let Err(e) =
             session.begin_turn_with(&self.engine, &conversation_input, None, image_paths)
@@ -5738,8 +6014,7 @@ impl Inner {
                 match self.stop_reason(id) {
                     Some(s) => Attempt::Stopped(s),
                     None if self.engine.is_stopping() => Attempt::Stopped(Stop::Restart),
-                    None if final_error(&e) => Attempt::Fatal(e.to_string()),
-                    None => Attempt::Failed(e.to_string()),
+                    None => failed_attempt(e),
                 }
             }
         }
@@ -5762,6 +6037,7 @@ impl Inner {
                     at_ms: now_ms(),
                     thread: thread.clone(),
                     result: false,
+                    by: StartedBy::of(input.owners),
                 });
             }
         }
@@ -5875,11 +6151,13 @@ impl Inner {
         // The task a part was split from, when what the part spends puts it over its limit.
         let mut parent_over = None;
         let mut unattended_tokens = 0u64;
+        let (mut said, mut from) = (None, None);
         {
             let mut st = self.state.lock().unwrap();
             parent = Self::split_from(&st, task);
             let scheduled = Self::is_scheduled(&st, task);
             if let Some(t) = st.tasks.get_mut(task) {
+                (said, from) = t.writing.hear(&ev);
                 let r = &mut t.record;
                 match &ev {
                     HarnessEvent::Step { .. } => r.usage.steps += 1,
@@ -6017,11 +6295,12 @@ impl Inner {
         if let Some(r) = save {
             self.save_task(&r);
         }
-        self.emit(EventKind::Agent {
+        let kind = EventKind::Agent {
             task: task.to_string(),
             agent: agent.to_string(),
             event: ev,
-        });
+        };
+        self.emit_words(kind, said, from);
         // First the task: at its limit it ends, and its parts with it.
         if let Some((limit, parent)) = parent_over {
             self.limit(&parent, limit);
@@ -6225,6 +6504,7 @@ impl Inner {
         };
         self.save_task(&rec);
         token.release_drained_children();
+        self.engine.task_ended(id, end == Outcome::Cancelled);
         let owner = rec.owner.clone();
         self.update_agent(&owner, |a| {
             a.stop_running(id);
@@ -6273,27 +6553,9 @@ impl Inner {
                 self.update_agent(agent, |_| {});
                 wake = Some((agent.clone(), parent_thread));
             } else if !parent_open {
-                let text = format!(
-                    "Task {} ({}) is {}: {}",
-                    rec.id,
-                    rec.owner,
-                    rec.state.as_str(),
-                    clip(
-                        rec.result.as_deref().or(rec.error.as_deref()).unwrap_or(""),
-                        600
-                    )
-                );
-                self.update_agent(agent, |a| {
-                    a.inbox.push(Mail {
-                        context: String::new(),
-                        from: rec.owner.clone(),
-                        text,
-                        task: Some(rec.id.clone()),
-                        at_ms: now_ms(),
-                        thread: parent_thread,
-                        result: false,
-                    })
-                });
+                let by = StartedBy::of(self.owners_work(&rec.id));
+                let mail = threads::ended_mail(&rec, parent_thread, by);
+                self.update_agent(agent, |a| a.inbox.push(mail));
             }
         }
         if end != Outcome::Done {
@@ -6474,6 +6736,16 @@ impl Inner {
         Err(OrchError::NotAllowed("cyclic conversation origin".into()))
     }
 
+    /// How many agents a request may make, and how many independent turns it may start: the
+    /// smaller of the budgets the person set on it, else only [`STARTS_GUARD`].
+    fn starts_allowed(st: &State, task: &TaskRt, root: &str) -> usize {
+        [&task.record, &st.tasks[root].record]
+            .iter()
+            .filter_map(|t| t.budget.max_delegations)
+            .min()
+            .unwrap_or(STARTS_GUARD) as usize
+    }
+
     /// How many independent turns the request `task` belongs to may start, and how many it has
     /// started: colleagues (`agents.start`) and chats opened on another model count together
     /// (ADR 0126, 0152).
@@ -6483,13 +6755,7 @@ impl Inner {
             .tasks
             .get(task)
             .ok_or_else(|| OrchError::UnknownTask(task.into()))?;
-        let limit = source
-            .record
-            .budget
-            .max_delegations
-            .unwrap_or(8)
-            .min(st.tasks[&root].record.budget.max_delegations.unwrap_or(8))
-            .min(8) as usize;
+        let limit = Self::starts_allowed(st, source, &root);
         let starts = st
             .tasks
             .values()
@@ -6721,6 +6987,38 @@ impl Inner {
         st.tasks
             .get(task)
             .is_some_and(|t| !t.record.outside.is_empty())
+    }
+
+    /// The person's "Continue" after a run of theirs that stopped goes on with that run's
+    /// ticket, as Continue on the ticket does.
+    fn on_the_stopped_ticket(
+        &self,
+        agent: &AgentRecord,
+        mut spec: TaskSpec,
+        origin: &Origin,
+    ) -> TaskSpec {
+        let asked = matches!(origin, Origin::External) && spec.objective == "Continue";
+        if !asked || spec.item.is_some() || spec.later || !spec.outside.is_empty() {
+            return spec;
+        }
+        let st = self.state.lock().unwrap();
+        let own =
+            |thread: &Option<String>| thread.clone().filter(|t| Some(t) != agent.session.as_ref());
+        let chat = own(&spec.thread);
+        spec.item = st
+            .tasks
+            .values()
+            .map(|t| &t.record)
+            .filter(|t| t.owner == agent.name && t.conversation.is_none() && own(&t.thread) == chat)
+            .max_by_key(|t| t.created_ms)
+            .filter(|t| t.goes_on())
+            .and_then(|t| t.item.clone())
+            .filter(|id| {
+                st.work.get(id).is_some_and(|w| {
+                    w.state() != WorkState::Done && w.owner.as_ref() == Some(&agent.name)
+                })
+            });
+        spec
     }
 
     /// `spec` marked as the board item it is for: a program's item is work from outside whoever
@@ -7065,13 +7363,7 @@ impl Inner {
             ));
         }
         let root = Self::conversation_root(st, task)?;
-        let limit = t
-            .record
-            .budget
-            .max_delegations
-            .unwrap_or(8)
-            .min(st.tasks[&root].record.budget.max_delegations.unwrap_or(8))
-            .min(8) as usize;
+        let limit = Self::starts_allowed(st, t, &root);
         let used = st
             .agents
             .values()
@@ -7439,28 +7731,7 @@ impl Inner {
             if let Some((board, by)) = made_board {
                 self.emit(EventKind::Board { board, by });
             }
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                id.clone(),
-                TaskRt {
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record: record.clone(),
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    handed_before: Vec::new(),
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(id.clone(), TaskRt::new(record.clone()));
             if let Some(w) = linked {
                 self.emit(EventKind::Work {
                     item: w,
@@ -7856,7 +8127,7 @@ impl Inner {
         let mut s = slots.lock().await;
         s.waiters += 1;
         if s.waiters == 1 {
-            s.global = None;
+            s.place = None;
         }
         let on = {
             let st = self.state.lock().unwrap();
@@ -7894,17 +8165,10 @@ impl Inner {
         if cancel.is_cancelled() {
             return;
         }
-        let global = match self.global.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => {
-                self.queued(parent, TaskEvent::Queue, WAITING_TURN.into());
-                tokio::select! {
-                    p = self.global.clone().acquire_owned() => p.expect("never closed"),
-                    _ = cancel.cancelled() => return,
-                }
-            }
+        let Some(place) = self.place(parent, &cancel).await else {
+            return;
         };
-        s.global = Some(global);
+        s.place = Some(place);
         self.move_task(parent, TaskEvent::Start, |t| t.waiting_on = None);
         self.sync_agent_state(&owner);
         self.emit(EventKind::TaskResumed {
@@ -7954,6 +8218,8 @@ impl Inner {
             ));
         }
         self.named_may_start(to)?;
+        let owners = ark_runtime::per_agent::owners_call();
+        let by = StartedBy::of(owners);
         let (delivered, went) = {
             let mut st = self.state.lock().unwrap();
             let st = &mut *st;
@@ -7974,10 +8240,17 @@ impl Inner {
                 .filter_map(|id| st.tasks.get(id))
                 .filter_map(|t| {
                     let own = threads::own_thread(&t.record, session.as_deref());
-                    t.steering.as_ref().map(|s| (own, s))
+                    let steering = t.steering.as_ref();
+                    steering.filter(|s| s.takes(owners)).map(|s| (own, s))
                 })
                 .collect();
-            let queued: usize = a.record.inbox.iter().map(|mail| mail.context.len()).sum();
+            // Only its own: what waits for another turn does not close the box to the owner.
+            let waiting = a
+                .record
+                .inbox
+                .iter()
+                .filter(|mail| !mail.result && mail.by == by);
+            let queued: usize = waiting.map(|mail| mail.context.len()).sum();
             let running: usize = steering.iter().map(|(_, s)| s.context_bytes()).sum();
             if queued.saturating_add(running).saturating_add(context.len())
                 > ark_runtime::steer::MAX_QUEUED_CONTEXT
@@ -8014,6 +8287,7 @@ impl Inner {
                         at_ms: now_ms(),
                         thread: lane.map(str::to_string),
                         result: false,
+                        by,
                     });
                     (false, lane.map(str::to_string))
                 }
@@ -8194,19 +8468,6 @@ fn may_comment(task: &TaskRecord, agent: &AgentRecord, board: &Registry) -> bool
     task.item.is_some() && !agent.on_program() && board.descriptor(tools::BOARD_UPDATE).is_some()
 }
 
-/// What a task's stored turn holds. Nobody wrote a continuation: its turn has no person's
-/// message (ADR 0126). The stored turn is what people read (the chat, its title, search), so it
-/// holds the request, never the brief: the model alone gets the brief.
-fn stored_input(task: &TaskRecord) -> String {
-    if task.continues.is_some() {
-        String::new()
-    } else if task.context.trim().is_empty() {
-        task.objective.clone()
-    } else {
-        format!("{}\n\n{}", task.objective, task.context)
-    }
-}
-
 fn with_ticket_line(brief: String, comments: bool) -> String {
     match comments {
         true => format!("{brief}\n\n{TICKET_LINE}"),
@@ -8362,6 +8623,17 @@ impl ark_runtime::AcquisitionProvider for Allowed {
     fn asks_a_person(&self, need: &str) -> bool {
         self.inner.asks_a_person(need)
     }
+}
+
+/// Stored events, each with its place in the log.
+fn read_events(stored: Vec<(u64, serde_json::Value)>) -> Result<Vec<OrchEvent>, OrchError> {
+    let mut out = Vec::with_capacity(stored.len());
+    for (seq, v) in stored {
+        let mut e: OrchEvent = serde_json::from_value(v)?;
+        e.seq = seq;
+        out.push(e);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

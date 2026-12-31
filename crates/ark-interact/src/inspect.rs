@@ -648,6 +648,9 @@ pub struct TranscriptTurn {
     /// window's Continue sends "Continue" as the person's message; the terminal's person types).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume: bool,
+    /// It goes on by itself at a usage limit's reset; `unfinished` says until when.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub at: OffsetDateTime,
     pub footer: Vec<String>,
@@ -680,6 +683,7 @@ impl TranscriptTurn {
             }),
             interrupted: t.incomplete() && t.error() == Some(INTERRUPTED),
             resume: false,
+            waiting: false,
             at: t.at,
             // A turn the app stopped kept no counts: nothing to sum up.
             footer: if t.incomplete() && t.metrics.total_model_calls() == 0 {

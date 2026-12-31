@@ -1,17 +1,19 @@
 //! Adapter from ARK's shared interaction meanings to external client protocol v1.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use std::cmp::Reverse;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat, ClientAgent};
-use crate::host::Host;
+use crate::host::{ClientBoard, Host};
 use crate::resource::{ResourceOperation, ResourceOperationKind};
 use ark_interact::ark_orchestrate::{
-    agent_threads, AgentState, AgentThread, TaskRecord, TaskState,
+    agent_threads, stored_turn_chat, AgentState, AgentThread, Origin, TaskRecord, TaskState,
 };
+use ark_sdk::prelude::ark_core::ProjectId;
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     let hello = host.call("hello", json!({})).await?;
@@ -19,11 +21,19 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     let sessions = all_chats(host).await?;
     let working = host.call("working", json!({})).await?;
 
+    let agents = host.client_agents()?;
+    let mut threads = HashMap::new();
     let mut needs = Vec::new();
     let mut recent = Vec::new();
     for item in attention["items"].as_array().into_iter().flatten() {
         match item["kind"].as_str().unwrap_or("") {
-            "question" => needs.push(attention_item(item)),
+            "question" => {
+                let mut row = attention_item(item);
+                if let Some(chat) = question_chat(host, &agents, &mut threads, item)? {
+                    row["chatId"] = json!(chat);
+                }
+                needs.push(row);
+            }
             "finished" | "failed" => recent.push(result_item(item)),
             _ => {}
         }
@@ -35,25 +45,23 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
         .flatten()
         .map(working_item)
         .collect::<Vec<_>>();
-    for entry in host
-        .client_agents()?
-        .into_iter()
-        .filter(|entry| entry.agent.is_colleague())
-    {
+    for entry in agents.iter().filter(|entry| entry.agent.is_colleague()) {
         for task in host
-            .client_agent_tasks(&entry, None)?
+            .client_agent_tasks(entry, None)?
             .iter()
             .filter(|task| !task.state.is_final() && task.state != TaskState::Suspended)
         {
             // The phone has no field to tick from, so its step says the minutes so far.
             let step = host.waiting_of(&task.id).map(|w| {
-                let now = OffsetDateTime::now_utc().unix_timestamp();
-                let min = (now - w["since_ms"].as_i64().unwrap_or(0) / 1000) / 60;
                 let words = w["words"].as_str().unwrap_or_default();
+                let Some(since) = w["since_ms"].as_i64() else {
+                    return words.to_string();
+                };
+                let min = (OffsetDateTime::now_utc().unix_timestamp() - since / 1000) / 60;
                 format!("{words}, {} min", min.max(0))
             });
             active.push(
-                json!({ "id": task.id, "title": task.objective, "step": step.as_deref().unwrap_or(task_display(task)),
+                json!({ "id": task.id, "title": task.objective, "step": step.or_else(|| host.waits_of(task)).as_deref().unwrap_or(task_display(task)),
                 "teammate": entry.agent.name, "computer": "This computer", "elapsedSeconds": 0,
                 "phase": "working", "chatId": entry.id() }),
             );
@@ -76,25 +84,155 @@ const TASKS: usize = 200;
 pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
     let (mut open, mut done) = (Vec::new(), Vec::new());
     for task in host.client_tasks().await? {
-        let item = &task.item;
-        // An older computer sends no status.
-        let status = item.get("status").unwrap_or(&item["state"]);
-        let row = json!({
-            "id": item["id"], "projectId": task.project, "project": task.project_name,
-            "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
-            "status": status, "owner": item["owner"], "blocked": item["blocked"],
-            "due": item["due"], "updatedMs": item["updated_ms"],
-        });
-        if item["state"] == "done" {
+        let row = task_row(&task.project, &task.project_name, &task.item);
+        if task.item["state"] == "done" {
             done.push(row);
         } else {
             open.push(row);
         }
     }
-    done.sort_by_key(|row| std::cmp::Reverse(row["updatedMs"].as_u64()));
+    done.sort_by_key(|row| Reverse(row["updatedMs"].as_u64()));
     open.extend(done);
     open.truncate(TASKS);
     Ok(json!({ "items": open }))
+}
+
+/// One board item as a phone's task.
+fn task_row(project: &str, project_name: &str, item: &Value) -> Value {
+    // An older computer sends no status.
+    let status = item.get("status").unwrap_or(&item["state"]);
+    json!({
+        "id": item["id"], "projectId": project, "project": project_name,
+        "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
+        "status": status, "owner": item["owner"], "blocked": item["blocked"],
+        "due": item["due"], "updatedMs": item["updated_ms"],
+    })
+}
+
+/// The board the page keeps loose tasks in: it is not a note.
+pub(crate) const TASK_LIST: &str = "Tasks";
+
+/// Every note as the Notes page has it, newest first: a board's page, its tasks and what the
+/// person decided on them. A note named like a file that holds keys stays on its computer.
+pub(crate) async fn notes(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
+    Ok(notes_of(&host.client_boards().await?))
+}
+
+/// The list's row of a note: without its page.
+pub(crate) fn note_row(mut note: Value) -> Value {
+    if let Some(fields) = note.as_object_mut() {
+        for page in ["body", "note", "tasks", "decisions"] {
+            fields.remove(page);
+        }
+    }
+    note
+}
+
+fn notes_of(boards: &[ClientBoard]) -> Vec<Value> {
+    let mut seen = HashSet::new();
+    let mut notes = Vec::new();
+    for part in boards {
+        for board in part.view["boards"].as_array().into_iter().flatten() {
+            let title = board["goal"].as_str().unwrap_or_default();
+            if title == TASK_LIST
+                || crate::copy::holds_keys(title)
+                || !seen.insert(board["id"].to_string())
+            {
+                continue;
+            }
+            let (mut tasks, mut decisions) = (Vec::new(), Vec::new());
+            let items = part.view["items"].as_array().into_iter().flatten();
+            for item in items.filter(|item| item["board"] == board["id"]) {
+                tasks.push(task_row(&part.project, &part.project_name, item));
+                let runs = item["tasks"].as_array().into_iter().flatten();
+                for run in runs.filter_map(|id| id.as_str()) {
+                    let run = &part.view["tasks"][run];
+                    let question = &run["question"];
+                    if !question["answer"].is_null() {
+                        decisions.push(json!({
+                            "taskId": item["id"],
+                            "title": question["title"].as_str()
+                                .or(question["line"].as_str())
+                                .unwrap_or(item["title"].as_str().unwrap_or_default()),
+                            "answer": answered(question),
+                            "teammate": run["owner"],
+                        }));
+                    }
+                }
+            }
+            let done = tasks.iter().filter(|t| t["status"] == "done").count();
+            let mut note = json!({
+                "id": board["id"], "projectId": part.project, "project": part.project_name,
+                "title": title, "folder": board["folder"].as_str().unwrap_or_default(),
+                "done": done, "total": tasks.len(), "createdMs": board["created_ms"],
+                "body": board["body"].as_str().unwrap_or_default(),
+                "tasks": tasks, "decisions": decisions,
+            });
+            // A linked computer's page is not held to this one's limit on writing.
+            if note["body"]
+                .as_str()
+                .is_some_and(|body| body.len() as u64 > VERSION_BYTES)
+            {
+                note["body"] = json!("");
+                note["note"] = json!("Too large to show here.");
+            }
+            notes.push(note);
+        }
+    }
+    notes.sort_by_key(|note| std::cmp::Reverse(note["createdMs"].as_u64()));
+    notes
+}
+
+/// An answer in the page's words (`answered` in `notes.js`).
+fn answered(question: &Value) -> &str {
+    let answer = &question["answer"];
+    let decision = answer.as_str().or(answer["decision"].as_str());
+    question["choices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|choice| choice["decision"].as_str() == decision)
+        .and_then(|choice| choice["label"].as_str())
+        .unwrap_or(if decision == Some("deny") {
+            "No"
+        } else {
+            "Yes"
+        })
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn a_note_counts_its_done_tasks_and_says_what_was_decided() {
+        let view = json!({
+            "boards": [
+                { "id": "b-1", "goal": "Launch", "created_ms": 1 },
+                { "id": "b-2", "goal": "Tasks", "created_ms": 2 },
+            ],
+            "items": [
+                { "id": "w-1", "board": "b-1", "title": "Publish", "state": "done", "tasks": ["t-1"] },
+                { "id": "w-2", "board": "b-1", "title": "Tell", "state": "todo" },
+            ],
+            "tasks": { "t-1": { "owner": "writer", "question": { "answer": "deny" } } },
+        });
+        let notes = notes_of(&[ClientBoard {
+            project: "p-1".into(),
+            project_name: "Website".into(),
+            place: String::new(),
+            view,
+        }]);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(
+            (&notes[0]["done"], &notes[0]["total"]),
+            (&json!(1), &json!(2))
+        );
+        assert_eq!(
+            notes[0]["decisions"],
+            json!([{ "taskId": "w-1", "title": "Publish", "answer": "No", "teammate": "writer" }])
+        );
+    }
 }
 
 /// At most this many items of finished work go to the phone.
@@ -111,7 +249,7 @@ pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
         .flatten()
         .filter(|item| item["done"].is_object())
         .collect::<Vec<_>>();
-    items.sort_by_key(|item| std::cmp::Reverse(item["at_ms"].as_u64()));
+    items.sort_by_key(|item| Reverse(item["at_ms"].as_u64()));
     let mut threads = HashMap::new();
     let items = items
         .into_iter()
@@ -121,9 +259,7 @@ pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
     Ok(json!({ "items": items }))
 }
 
-/// The chat as the phone opens it: the agent's own id for its default one, else the thread's.
-/// None for a chat on a linked computer, or one that is gone. `threads`: each agent's chats, read
-/// once for the whole list.
+/// The chat of a finished item. None for one on a linked computer.
 fn done_chat(
     host: &Host,
     agents: &[ClientAgent],
@@ -133,16 +269,63 @@ fn done_chat(
     if !item["runtime"].is_null() {
         return None;
     }
-    let entry = agents.iter().find(|entry| {
-        entry.project.id.as_str() == item["project"] && entry.agent.name == item["agent"]
-    })?;
+    let (project, agent) = (item["project"].as_str()?, item["agent"].as_str()?);
+    agent_chat(
+        host,
+        agents,
+        threads,
+        project,
+        agent,
+        item["done"]["chat"].as_str(),
+    )
+}
+
+/// The chat a question waits in: its task's. None for one on a linked computer, or of no task.
+fn question_chat(
+    host: &Host,
+    agents: &[ClientAgent],
+    threads: &mut HashMap<String, Vec<AgentThread>>,
+    item: &Value,
+) -> anyhow::Result<Option<String>> {
+    if !item["runtime"].is_null() {
+        return Ok(None);
+    }
+    let store = &host.engine_for_client().store;
+    let Some(id) = item["task"].as_str() else {
+        return Ok(None);
+    };
+    let Some(record) = store.get_record("orch_task", id)? else {
+        return Ok(None);
+    };
+    let task: TaskRecord = serde_json::from_value(record)?;
+    let chat = stored_turn_chat(store, &task);
+    Ok(agent_chat(
+        host,
+        agents,
+        threads,
+        &task.project,
+        &task.owner,
+        chat.as_deref(),
+    ))
+}
+
+/// An agent's chat as the phone opens it: the agent's own id for its default one, else the
+/// thread's. None for one that is gone. `threads`: each agent's chats, read once for a whole list.
+fn agent_chat(
+    host: &Host,
+    agents: &[ClientAgent],
+    threads: &mut HashMap<String, Vec<AgentThread>>,
+    project: &str,
+    agent: &str,
+    chat: Option<&str>,
+) -> Option<String> {
+    let entry = agents
+        .iter()
+        .find(|entry| entry.project.id.as_str() == project && entry.agent.name == agent)?;
     if entry.agent.state == AgentState::Terminated || !entry.agent.is_colleague() {
         return None;
     }
-    let Some(thread) = item["done"]["chat"]
-        .as_str()
-        .and_then(|chat| thread_of_chat(entry, chat))
-    else {
+    let Some(thread) = chat.and_then(|chat| thread_of_chat(entry, chat)) else {
         return Some(entry.id());
     };
     threads
@@ -202,6 +385,9 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
                 .as_str()
                 .is_some_and(|project| scopes.contains(project))
                 && !row["id"].as_str().is_some_and(|id| internal.contains(id))
+                // With agents, a chat of none where nobody said anything is a leftover: an older
+                // version stored one at every start.
+                && (agents.is_empty() || row["turns"].as_u64() != Some(0) || row["working"] == true)
         })
         .map(chat_item)
         .collect::<Vec<_>>();
@@ -232,8 +418,17 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
             }
         }
     }
-    rows.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+    newest_first(&mut rows, "updatedAt");
     Ok(rows)
+}
+
+/// Newest first by the RFC 3339 time under `key`, rows without one last. Compared as instants:
+/// as text, a time with its last zeros cut sorts after a later one.
+pub(crate) fn newest_first(rows: &mut [Value], key: &str) {
+    rows.sort_by_cached_key(|row| {
+        let at = row[key].as_str();
+        Reverse(at.and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok()))
+    });
 }
 
 fn agent_item(entry: &ClientAgent) -> Value {
@@ -311,6 +506,14 @@ async fn agent_conversation(
     };
     chat["agent"]["schedules"] = json!(schedules);
     let active = tasks.iter().find(|task| !task.state.is_final());
+    // A task of the person's that stopped is not in the chat's own transcript.
+    let stopped = active.is_none()
+        && tasks
+            .iter()
+            .max_by_key(|task| task.created_ms)
+            .is_some_and(|task| {
+                task.goes_on() && task.schedule.is_none() && matches!(task.origin, Origin::External)
+            });
     let goes_on = match thread.or(entry.agent.session.as_deref()) {
         Some(session) if active.is_none() => host
             .call("chat_read", json!({ "session": session, "limit": 1 }))
@@ -318,11 +521,35 @@ async fn agent_conversation(
             .is_ok_and(|read| can_continue(&read)),
         _ => false,
     };
-    Ok(
-        json!({ "chat": chat, "model": model, "messages": messages, "approvals": approvals,
+    // Words that cannot be read leave the chat readable without them.
+    let turns = host.client_turns(&entry, &tasks).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read the turns of an agent's chat");
+        Vec::new()
+    });
+    let mut body = json!({ "chat": chat, "model": model, "messages": messages, "approvals": approvals,
         "results": host.client_results(&entry.id()).map_err(|error| anyhow::anyhow!("could not read results: {error:?}"))?,
-        "activeTurnId": active.map(|task| &task.id), "canContinue": goes_on }),
-    )
+        "activeTurnId": active.map(|task| &task.id), "canContinue": stopped || goes_on });
+    if !turns.is_empty() {
+        body["turns"] = json!(turns);
+    }
+    Ok(body)
+}
+
+/// No chat or agent here has the id that was asked for.
+#[derive(Debug)]
+pub(crate) struct ChatMissing;
+
+impl std::fmt::Display for ChatMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("that chat no longer exists")
+    }
+}
+
+impl std::error::Error for ChatMissing {}
+
+/// Whether `error` says the id names nothing, rather than that reading it failed.
+pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
+    error.is::<ChatMissing>() || error.is::<crate::host::agent_conversations::AgentUnavailable>()
 }
 
 pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<Value> {
@@ -340,7 +567,7 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         .flatten()
         .find(|row| row["id"] == id)
         .map(chat_item)
-        .ok_or_else(|| anyhow::anyhow!("that chat no longer exists"))?;
+        .ok_or(ChatMissing)?;
     let read = host
         .call("chat_read", json!({ "session": id, "limit": 50 }))
         .await?;
@@ -388,6 +615,144 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         "canContinue": can_continue(&read),
         "model": model,
     }))
+}
+
+/// The most of one version a client is sent, as much as the window reads to compare it.
+const VERSION_BYTES: u64 = 512 * 1024;
+/// The turns of a chat one answer looks at, newest first.
+const CHANGED_TURNS: usize = 50;
+/// The most text one answer of changes carries.
+const CHANGES_BYTES: u64 = 4 * 1024 * 1024;
+/// Made to open or send, though no viewer reads them: the window's list (turn-changes.js).
+const PACKED: &[&str] = &[
+    "ppt", "pptx", "key", "odp", "odt", "ods", "rtf", "epub", "zip", "gz", "tar", "7z", "mp4",
+    "mov", "webm", "mp3", "wav", "m4a", "psd", "fig", "blend", "stl", "step", "dxf", "dwg",
+];
+
+/// A file the window shows as something to open, not as a change to read.
+fn deliverable(path: &str, new: bool) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let extension = name
+        .split('.')
+        .skip(1)
+        .last()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ark_sdk::prelude::ark_files::kind_of(path).as_str() {
+        "sheet" | "document" | "pdf" | "image" | "map" | "model" => true,
+        "markdown" if new => true,
+        _ => PACKED.contains(&extension.as_str()),
+    }
+}
+
+/// What each turn of a chat changed in its project's files, from the same records the window's
+/// changes view reads. `None` when there is no such chat.
+pub(crate) async fn changes(host: &Arc<Host>, id: &str) -> anyhow::Result<Option<Value>> {
+    let engine = host.engine_for_client();
+    // Each turn's number, the id of its message in the conversation, and the calls it made.
+    let mut turns_calls = Vec::new();
+    if let Some(entry) = host.client_agent(id)? {
+        // A teammate's turns are its tasks, as its conversation reads them.
+        let tasks = host.client_agent_tasks(&entry, thread_of_chat(&entry, id))?;
+        for (at, task) in tasks.into_iter().enumerate().rev().take(CHANGED_TURNS) {
+            let ended = task.state.is_final() || task.state == TaskState::Suspended;
+            let message = match ended || task.continues.is_some() {
+                true => format!("{}-answer", task.id),
+                false => format!("{}-input", task.id),
+            };
+            let project = ProjectId(task.execution_scope.unwrap_or(entry.agent.scope.clone()));
+            let mut calls = Vec::new();
+            for call in &task.tool_calls {
+                calls.extend(engine.store.get_invocation(&project, &call.invocation)?);
+            }
+            turns_calls.push((at as u64, message, project, calls));
+        }
+    } else {
+        let sessions = host.call("sessions", json!({ "all": true })).await?;
+        let mut rows = sessions.as_array().into_iter().flatten();
+        if !rows.any(|row| row["id"] == id) {
+            return Ok(None);
+        }
+        if let Some(opened) = ark_sdk::prelude::ark_runtime::Session::open(engine, id)? {
+            let project = opened.execution_project(engine)?;
+            for index in (0..opened.turn_count()).rev().take(CHANGED_TURNS) {
+                let calls = engine.work_calls(&project, &opened.work_of(index))?;
+                let message = format!("{id}-{index}-teammate");
+                turns_calls.push((u64::from(index), message, project.clone(), calls));
+            }
+        }
+    }
+    let mut left = CHANGES_BYTES;
+    let mut turns = Vec::new();
+    // Newest first, so the latest changes are the ones that keep their text.
+    for (index, message, project, calls) in turns_calls {
+        let (mut wrote, mut held) = (Vec::new(), Vec::new());
+        let (mut before, mut after) = (HashMap::new(), HashMap::new());
+        for call in calls {
+            let (mut kept, mut written) = (Vec::new(), HashSet::new());
+            for produced in &call.produced {
+                let Some(artifact) = engine.store.get_artifact(&project, produced)? else {
+                    continue;
+                };
+                let Some(path) = artifact.meta["path"].as_str().map(str::to_string) else {
+                    continue;
+                };
+                if artifact.meta["before"] == true {
+                    kept.push((path, artifact));
+                } else {
+                    if !wrote.contains(&path) {
+                        wrote.push(path.clone());
+                    }
+                    written.insert(path.clone());
+                    after.insert(path, artifact);
+                }
+            }
+            for (path, artifact) in kept {
+                // A version before with nothing written is a removal.
+                if !written.contains(&path) {
+                    after.remove(&path);
+                }
+                before.entry(path.clone()).or_insert_with(|| {
+                    held.push(path);
+                    artifact
+                });
+            }
+        }
+        held.retain(|path| !wrote.contains(path));
+        let mut files = Vec::new();
+        for path in wrote.into_iter().chain(held) {
+            let (old, new) = (before.get(&path), after.get(&path));
+            if crate::copy::names_keys(&path) || deliverable(&path, old.is_none()) {
+                continue;
+            }
+            let status = match (old, new) {
+                (None, _) => "new",
+                (Some(_), None) => "removed",
+                _ => "changed",
+            };
+            let mut file = json!({ "path": path, "status": status });
+            for (side, artifact) in [("before", old), ("after", new)] {
+                let Some(artifact) = artifact else { continue };
+                let text = (artifact.size <= VERSION_BYTES.min(left))
+                    .then(|| engine.store.read_blob(&artifact.id))
+                    .transpose()?
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+                match text {
+                    Some(text) => {
+                        left -= artifact.size;
+                        file[side] = json!(text);
+                    }
+                    None => file["note"] = json!("Too large or not text to compare."),
+                }
+            }
+            files.push(file);
+        }
+        if !files.is_empty() {
+            turns.push(json!({ "index": index, "messageId": message, "files": files }));
+        }
+    }
+    turns.reverse();
+    Ok(Some(json!({ "turns": turns })))
 }
 
 pub(crate) async fn create_chat(
@@ -804,6 +1169,61 @@ fn turn_messages(id: &str, at: &str, transcript: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same cases turn-changes.test.mjs asks the window: one answer to "is this a file to
+    /// open, or a change to read".
+    #[test]
+    fn a_file_to_open_is_told_as_the_window_tells_it() {
+        let shared: Value =
+            serde_json::from_str(include_str!("../tests/web/deliverable.json")).unwrap();
+        for (extension, kind) in shared["kinds"].as_object().unwrap() {
+            let ours = ark_sdk::prelude::ark_files::kind_of(&format!("a.{extension}"));
+            assert_eq!(ours.as_str(), kind.as_str().unwrap(), "{extension}");
+        }
+        for case in shared["cases"].as_array().unwrap() {
+            let (path, new) = (case[0].as_str().unwrap(), case[1].as_bool().unwrap());
+            assert_eq!(deliverable(path, new), case[2] == true, "{path} new={new}");
+        }
+    }
+
+    #[test]
+    fn a_page_too_long_to_send_says_so_and_has_no_text() {
+        let board = |id: &str, long: u64| json!({ "id": id, "goal": "Launch", "created_ms": 1, "body": "x".repeat(long as usize) });
+        let part = ClientBoard {
+            project: "p-1".into(),
+            project_name: "Website".into(),
+            place: String::new(),
+            view: json!({ "boards": [board("b-1", VERSION_BYTES), board("b-2", VERSION_BYTES + 1)] }),
+        };
+        let notes = notes_of(&[part]);
+        assert_eq!(
+            notes[0]["body"].as_str().unwrap().len() as u64,
+            VERSION_BYTES
+        );
+        assert!(notes[0].get("note").is_none());
+        assert_eq!(notes[1]["body"], "");
+        assert_eq!(notes[1]["note"], "Too large to show here.");
+        let typed: ark_protocol::NoteDetail = serde_json::from_value(notes[1].clone()).unwrap();
+        assert_eq!(json!(typed), notes[1]);
+    }
+
+    #[test]
+    fn chats_are_newest_first_when_a_time_has_its_last_zeros_cut() {
+        let mut rows = [
+            json!({ "updatedAt": "2026-12-31T12:00:00.12Z" }),
+            json!({}),
+            json!({ "updatedAt": "2026-12-31T12:00:00.120003Z" }),
+        ];
+        newest_first(&mut rows, "updatedAt");
+        assert_eq!(
+            rows.map(|row| row["updatedAt"].as_str().map(str::to_string)),
+            [
+                Some("2026-12-31T12:00:00.120003Z".into()),
+                Some("2026-12-31T12:00:00.12Z".into()),
+                None
+            ]
+        );
+    }
 
     #[test]
     fn a_hand_off_that_did_not_happen_reads_before_the_answer() {

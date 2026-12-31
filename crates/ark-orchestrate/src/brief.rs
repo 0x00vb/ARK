@@ -26,6 +26,10 @@ pub struct Brief<'a> {
     pub resumed: bool,
     /// Changes the stopped run already made, one line each (shown when it resumes).
     pub done: &'a [String],
+    /// What the stopped run already told the person (shown when it resumes).
+    pub said: &'a [String],
+    /// Changes it had under way when it stopped, one line each (shown when it resumes).
+    pub cut: &'a [String],
     /// Changes the chat's turns just before this one made before they stopped early.
     pub earlier: &'a [String],
     /// The board item it works on.
@@ -65,8 +69,19 @@ impl Brief<'_> {
             if !self.children.is_empty() {
                 s.push_str("agents.wait with a task's id gives its result.\n");
             }
+            for w in self.said {
+                let _ = writeln!(s, "- you already told the person, do not say it again: {w}");
+            }
             for d in self.done {
                 let _ = writeln!(s, "- you already did, do not do again: {d}");
+            }
+            for c in self.cut {
+                let _ = writeln!(s, "- cut short, it may or may not have happened: {c}");
+            }
+            if !self.cut.is_empty() {
+                s.push_str(
+                    "A restart stops the commands ARK was running. Check what each of these did before going on, and make it again only if it did not happen.\n",
+                );
             }
             if let Some(q) = t.question.as_ref().filter(|q| !q.open()) {
                 let answer = if q.answer.is_some_and(|a| a.allows()) {
@@ -234,6 +249,7 @@ mod tests {
             handoff_key: None,
             elsewhere: None,
             from_computer: false,
+            started_by: Default::default(),
             submission: None,
             run: None,
             execution_scope: None,
@@ -284,6 +300,8 @@ mod tests {
             slot: None,
             retry_delay_ms: None,
             retry_at_ms: None,
+            limited_by: None,
+            limit_waits: 0,
             item: None,
             report_to: None,
             reply: false,
@@ -319,6 +337,8 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
+            cut: &[],
             earlier: &[],
             item: None,
         }
@@ -348,6 +368,8 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
+            cut: &[],
             earlier: &[],
             item: None,
         }
@@ -364,6 +386,8 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
+            cut: &[],
             earlier: &[],
             item: None,
         }
@@ -388,6 +412,8 @@ mod tests {
                 inbox: &[],
                 resumed: false,
                 done: &[],
+                said: &[],
+                cut: &[],
                 earlier: &[],
                 item: Some(w),
             }
@@ -422,6 +448,8 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
+            cut: &[],
             earlier: &[],
             item: Some(&w),
         }

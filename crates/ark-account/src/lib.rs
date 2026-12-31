@@ -150,7 +150,8 @@ pub enum Access {
 pub enum AccountError {
     #[error("Not signed in.")]
     NotSignedIn,
-    #[error("ARK's account service could not be reached. Check the connection and try again.")]
+    /// The service did not answer, or failed: nothing for the person to fix.
+    #[error("Not available now")]
     Unreachable,
     #[error("The sign-in was not finished.")]
     Cancelled,
@@ -166,6 +167,10 @@ impl From<ConnectError> for AccountError {
             ConnectError::Cancelled(_) => AccountError::Cancelled,
             ConnectError::Secrets(s) => AccountError::Secrets(s),
             ConnectError::Http(_) | ConnectError::Io(_) => AccountError::Unreachable,
+            ConnectError::Provider(why) => {
+                tracing::warn!("account: {why}");
+                AccountError::Unreachable
+            }
             ConnectError::Refused(_) => AccountError::NotSignedIn,
             other => AccountError::Service(other.to_string()),
         }
@@ -454,9 +459,10 @@ impl Account {
                 self.0.state.lock().unwrap().access = None;
                 Err(AccountError::NotSignedIn)
             }
-            s => Err(AccountError::Service(format!(
-                "the account service answered {s}"
-            ))),
+            s => {
+                tracing::warn!("account: the account service answered {s}");
+                Err(AccountError::Unreachable)
+            }
         }
     }
 
@@ -469,10 +475,11 @@ impl Account {
         let url = format!("{}/.well-known/openid-configuration", s.issuer);
         let resp = self.0.http.get(&url).send().await?;
         if !resp.status().is_success() {
-            return Err(AccountError::Service(format!(
-                "the account service answered {} for its configuration",
+            tracing::warn!(
+                "account: the account service answered {} for its configuration",
                 resp.status()
-            )));
+            );
+            return Err(AccountError::Unreachable);
         }
         let d: serde_json::Value = resp.json().await?;
         // A document for another issuer is a misconfiguration or a mix-up: never sign in there.

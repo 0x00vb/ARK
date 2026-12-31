@@ -57,3 +57,7 @@ The time limit counts only silence: a run that works is not ended by the clock (
 ## Amendment 2026-12-30: a token limit counts new tokens
 
 The limits of a run and of a day count prompt tokens that did not come from the provider's cache, and completion tokens. A review of 82 steps was ended at 4,007,240 tokens, 3,155,480 of them cached. Model calls, steps, silence and repetition bound a run whose prompt is cached.
+
+## Amendment, 2026-12-31: no small fixed number
+
+`max_steps` is no longer 200: see the amendment of 2026-12-31 in 0125.

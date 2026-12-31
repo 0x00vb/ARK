@@ -54,7 +54,7 @@ const surface_html = `<!doctype html><link rel="stylesheet" href="/app.css">
 import { createChatSurface } from "/js/chat-surface.js";
 import { approvalCard } from "/js/conversation.js";
 const api = { call: async () => ({}), toast() {}, on() { return () => {}; }, openFile() {}, popover() {} };
-const s = createChatSurface({ kind: "primary", session: "s" });
+const s = createChatSurface({ kind: "primary" });
 document.getElementById("leaf").append(s.surface);
 s.threadEl.innerHTML = ${JSON.stringify(Array.from({ length: 40 }, (_, n) => `<p>Line ${n + 1} of the answer.</p>`).join(""))};
 s.scroller.scrollTop = s.scroller.scrollHeight;

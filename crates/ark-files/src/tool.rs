@@ -342,7 +342,13 @@ fn saved(root: &Path, file: File, what: String, was: Option<Vec<u8>>) -> ActionO
         ProducedArtifact::bytes(kind.clone(), file.name().to_string(), bytes).at(file.path.clone()),
     );
     if let Some(was) = was {
-        out = out.with_artifact(ProducedArtifact::before(kind, file.path.clone(), was));
+        // The write kept the file's permissions: what it says now is what it said before.
+        let runnable = crate::inside(root, &file.path)
+            .ok()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| ark_os::fs::runnable(&m));
+        let was = ProducedArtifact::before(kind, file.path.clone(), was).runnable(runnable);
+        out = out.with_artifact(was);
     }
     out
 }
@@ -1077,6 +1083,21 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(before(&out), vec![("notes.md".to_string(), second)]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let kept = |out: &ActionOutput| out.produced.iter().find(|a| a.before)?.runnable;
+            assert_eq!(kept(&out), Some(false));
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(root.join("notes.md"), mode).unwrap();
+            let over = run(root, WRITE, json!({"path": "notes.md", "text": "run"}))
+                .await
+                .unwrap();
+            assert_eq!(kept(&over), Some(true));
+            run(root, WRITE, json!({"path": "notes.md", "text": "three"}))
+                .await
+                .unwrap();
+        }
 
         let out = run(root, WRITE, json!({"path": "notes.md", "text": "three"}))
             .await

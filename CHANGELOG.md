@@ -4,30 +4,122 @@
 
 ### Added
 
-- Two agents at work in one git repository no longer share a checkout: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). A Bring that fails or is cut puts your folder back as it was, and a copy with anything not in the default branch stays. `Engine::workspace_dir` answers the copy while there is one and `Engine::home_dir` the person's folder; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
+- Two chats at work in one git repository no longer share a checkout, also two chats of one agent: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). A chat with unfinished work in your folder stays there. A Bring that fails or is cut puts your folder back as it was, and a copy with anything not in the default branch stays. `Engine::workspace_dir` answers the folder of the run and `Engine::chat_dir` that of a chat; `Orchestrator::agent_copy` and `bring_agent` take the chat; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
+
+## [0.90.0] - 2026-12-31
+
+### Breaking
+
+- `ark_orchestrate` `Brief` has a new field, `said`.
+- `ark_interact` `Activity` has a new field, `failed`.
+- `ark_runtime::session::Turn` has a new field, `goes_on`.
+- `ark_orchestrate::TaskNode` has a new field, `waits`.
+- `ark_tools::ProducedArtifact` has a new field, `runnable`.
+
+### Added
+
+- An agent's chat is read in one call: `task` takes `tasks` and `agent` and answers their work and what the person sent the agent (`Orchestrator::histories`, `Store::list_person_events`). A chat view can offer `Show earlier turns` (`render(turns, { earlier })`).
+- A phone can read what an agent says between its actions, with the steps under each, and the words it is writing (protocol 1.18: `turns` in a chat read, `words=1` on the events stream). `Orchestrator::tasks_trace` and `writing`, and `Store::list_task_events`, are new.
+- A phone is told who works with whom (protocol 1.18: `links` beside `agents` in `GET /client/v1/agents`), by the same rule the window draws, for this computer and the linked ones.
+- A question an agent leaves you as a ticket reads "Needs you", not "To do", and is listed in Now with its first line and the face of who asked. "Open chat" opens that agent's chat.
 - An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
-- On a computer in Spanish, lists, their add sheet and their empty states read in Spanish.
+- On a computer in Spanish, lists, their add sheet, their empty states, the add-plugin sheet and a plugin's More and Changes read in Spanish, and inside a plugin a list is called what its tab says.
 - A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
+- `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
+- A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
+- A paired phone can list notes and read one, with its tasks and what you decided (`GET /client/v1/notes`, protocol 1.18). A note named like a file that holds keys is not sent.
+- A paired phone can read what each turn of a chat changed, file by file, before and after (`GET /client/v1/chats/{id}/changes`, protocol 1.18). Files that hold keys are not sent. Of a linked computer's chats, only the changes of one it made for this computer are read; the others are not read yet.
+- A paired phone can add a task to a project, with a day or a time (`task.create`, protocol 1.18).
+- A paired phone can change or clear the day and time of a task (`task.change` with `due`, protocol 1.18).
+
+### Breaking
+
+- `ark_orchestrate::TaskSpec` and `TaskRecord` have a new field, `started_by` (`StartedBy`), `Mail` has `by`, and `ark_runtime::steer::SteeringInput` has `owners`.
+- `ark_model::Provider` has a new method, `may_be_lent`, false by default: a provider that wraps others forwards it.
+- `ark_ui::access::Tokens::computer_code` and `computer_code_named` are gone: use `computer_code_for`, which takes the name and the ARK Account.
+- An app that calls `Host::call` or an `Orchestrator` for its person says so with `per_agent::started_by_owner(true, ...)`; otherwise that work is not lent a sign-in.
 
 ### Changed
 
+- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account with `computers::invite_for`; a code from Settings, Computers names nobody. In a chat several people write in, the result of each person's work goes back to that person's turn. One that joined before is asked to join again and keeps its place.
+- A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends when it first dials with the new one. A join that fails, or whose answer is lost, leaves the place it had.
+- Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
+- Copies of a project now also leave out an untracked `credentials.json`, `.git-credentials` or `.aws/credentials`, as they do other files that hold keys.
+- A program that asks how a team stands (`team_status`) gets its unfinished tasks, the last 10 finished and a count of the older ones, not every task it ever sent. `get_result` still reads any one by its id.
+- For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
-- A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
+- ARK no longer runs at most 4 to 16 tasks at once: a task starts while this computer has memory for it, leaving you a share, and otherwise waits for its turn. Your own message never waits behind agents.
+- How many requests an account takes at once is no longer fixed: a subscription goes up while the provider answers and comes down when it refuses. An API key never goes above what it did before.
+- Work that progresses goes on: a turn no longer stops at 40 steps (200 unattended), and a request no longer stops at 8 agents created or started. Repeating itself, your budgets and Stop still end it.
+- After a restart, the tasks of one chat go on oldest first, and one that had not started takes a free chat instead of waiting behind a newer one.
+- A connected program can keep 1,000 unfinished tasks in a project, as many as one call may name (was 20): a guard against a program that loops, not a working limit.
 - The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
+- A question about a command written for one time (several lines or commands, a heredoc, an inline script) no longer offers "Always allow": the saved rule would never match again. Rules already saved stay.
 - Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
+- An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. One that starts with no words is asked for some along with its first results. While a turn runs, the steps fold under the message that started them.
+- A command's row says what it is for (`process.start` takes an optional `purpose`).
+- A long message to an agent shows its first 8 lines and a round arrow that opens it.
+- On the first screen, the third example asks for work that repeats every week.
+- A task that has not started says why, in grey: "Next, after …", "After <agent>: …" or "Starts when a place is free", instead of "Waiting to start" in amber.
+- An agent is no longer limited to 8 background commands (40 on a computer): one starts while this computer has memory for it, and a task keeps the results of its commands until it ends.
+- A phone's list of agents works out who works with whom without reading every past task (10,000 tasks: 95 ms to 1 ms for that part). `ark_orchestrate::project_handoffs` and `Store::one_task_per_handoff` are new.
 
 ### Fixed
 
+- A press on **Bring in** holds when a row of the list changes at that moment. It was lost, and nothing came in.
+- A menu closed as soon as it opens stays closed, and the next Escape does what it should.
+- Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
+- A message that was confirmed as sent no longer reads as "could not confirm", and lists no longer come out of order, when two times fall within the same second. The store reads time order in its indexes, which it replaces the first time it opens; stored rows do not change.
+- Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
+- Closing ARK no longer waits for a command an agent is waiting for: the command is stopped and the work goes on after the restart. A change under way still finishes first.
+- Work a restart cut, once it ended well, no longer shows "Interrupted before it finished." above its answer, and the request is not stored twice: the line is a step under "Worked for".
+- After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
+- A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.
+- A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.
+- Questions from agents show one at a time; Now lists them all.
+- After a restart, an agent is told what it already said to you, so it does not say it again.
+- A step the AI got wrong and tried again is no longer red: its words are in the step when you open it.
+- Continue after you stopped an agent's work stays on the same ticket, and the phone offers it too.
+- A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
+- Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).
+- What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).
+- When a command's result is cut, `get_evidence` on it now reads the missing lines for as long as the command is kept; after that the cut line says to run it again. Before, it only returned the cut text.
 - While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
-- The changes of an agent's chat open when the agent works in its own folder: the diff, a comment on a line and Restore work, not "Could not read the changes".
+- An agent that waits for a long command goes on the moment it ends: it can wait 15 minutes on the command itself, not 5.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
+- A deleted agent of another computer no longer comes back when that computer answers a question asked before the delete.
+- A new question no longer takes the keys from the question you are answering.
+- A ticket's history says "gave it to you", not "gave it to the person".
 - Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
 - An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
 - The phone's chat list no longer shows an empty chat for each project of another computer.
 - A phone gets where each agent lives from its own computer too, and `GET /client/v1/computers` lists the computers that joined, in `joined`.
 - Agents you make can hand work to each other from the start, older ones too unless you had set who works with whom; a hand-off that did not happen says so in the chat (ADR 0189; `Orchestrator::spawn_for_person`, `Activity::notice`).
+- The changes of an agent's chat open when the agent works in its own folder: the diff, a comment on a line and Restore work, not "Could not read the changes".
+- Sending a project to another computer names the files with keys it left behind (the first 3, then how many more), never what they hold.
+- After Undo or Redo of an agent's move, the chat that asked for it says which folder the agent works in, so its next answer no longer names the old one.
+- A Search result that is an agent's chat opens it as the agent's, with its name and its box writing to it, not to ARK.
+- In an app with only its agents the window never shows a chat that belongs to no agent: at start it opens the agent you were with, and it stays with your agents when a project changes, a computer does not answer or a screen closes. Old chats with no agent are in Search, to read.
+- Opening a window or a project no longer stores an empty chat.
+- The example of the guide keeps what it sends until it is answered: a second press, or one after a lost answer, writes it once.
+- The example of the guide says that the lists could not be read, instead of showing them as empty, and the guide shows how to read typed values, emptied numbers, cell edits and more than 200 rows.
+- What an agent run by another program writes while it works on a task it was given shows in ARK Desktop as it writes it, not only at the end. It is live only: after a reload the last message stays. The web page and the iPhone do not draw it.
+- A chat an app draws (`ark.chatView`) adds to a turn where it is. Before, every step drew the whole turn again, and a selection, an opened step or the place where the person was reading was lost. Text being written keeps its paragraphs, lists and code in place too.
+- `ark.chatView`: `working.waits` says a run waits, in its live line; `was` gives a turn the key it had before.
+- A scheduled task with a helper of its own no longer reads "its agent was deleted", and can be run now.
+- After ARK is closed or crashes, the next run is told which of its commands stopped with it, and the chat says it was interrupted without opening its steps.
+- A chat you stopped has a Continue button by "Stopped.", also on the phone: one press goes on with the work.
+- Work an update or restart cut in the middle of a command goes on by itself in the same chat: the agent is told what was cut and checks before doing it again, instead of the task failing.
+- A phone that asks for a chat this computer does not have is told the chat is no longer available, instead of losing the connection.
+- Closing what you opened from the Tasks calendar puts you back on its event, also when the calendar was read again meanwhile.
+- Work stopped by a provider's usage limit no longer fails: it says "Waiting for Claude, until 03:20" on Now, the ticket, the chat and the phone, and goes on by itself in the same chat at the reset, also after a restart. Stop, or another model, ends the wait at once.
+- Restoring a deleted script brings it back runnable (Mac and Linux). A restored deleted file is readable by you alone; versions kept by an older ARK restore as before.
+- A ticket open on the board stays as you are using it while agents work: an open menu, a press, the focused control, what you typed and the scroll place are no longer lost when it is read again.
+- A task just opened no longer takes the focus to its title after you already clicked into its description, so what you type stays where you put it.
+- When the account service is down or fails, `AccountError::Unreachable` says "Not available now": no status number, and no request to check the connection.
+- A follow-up sent from a phone to a chat started from Tasks, while the chat was still answering or just as it ended, waits and runs next. Before, the phone showed it as sent and it could stay without ever running.
 
 ## [0.89.1] - 2026-12-30
 
@@ -61,6 +153,7 @@
 
 ### Changed
 
+- A yes to Install from a phone or another computer installs on the computer that asked, says there how it ended, and the call goes on once it finished; a failed install asks again, saying what failed, with Try again (also on the phone), and the call does not run unless it installed. A yes to Connect says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A run that had a question close says first what did not run ("Not done: nobody answered in time"), and a scheduled run that fails that way no longer counts toward pausing its schedule.
 - A question nobody answers closes after 10 minutes, or 10 minutes after your last message in that chat; a scheduled run waits until its next time. Nothing runs and nothing is granted, the agent goes on with the rest, and a late tap says "This question closed. Nothing ran."
 - A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.

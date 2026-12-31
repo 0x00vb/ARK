@@ -880,6 +880,21 @@ kbd { font: 11px var(--font); color: var(--text-3); }
   font-size: 15px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* A long message shows its first lines; the round arrow at its end opens it and closes it. */
+.bubble.long { position: relative; }
+.bubble.long:not([data-open]) > .bubble-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+.bubble.long[data-more]:not([data-open]) > .bubble-words { -webkit-mask-image: linear-gradient(#000 calc(100% - 4.5em), transparent); mask-image: linear-gradient(#000 calc(100% - 4.5em), transparent); }
+.bubble.long[data-open] { padding-bottom: 40px; }
+.bubble-fold { position: absolute; right: 8px; bottom: 8px; display: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, var(--bubble)); color: var(--text-2); cursor: pointer; transition: transform 160ms var(--ease), color var(--dur-ui) var(--ease); }
+.bubble.long[data-more] > .bubble-fold { display: grid; }
+.bubble-fold .ico { width: 14px; height: 14px; transition: rotate 220ms var(--ease); }
+.bubble-fold[aria-expanded="true"] .ico { rotate: 180deg; }
+.bubble-fold:active { transform: scale(0.95); }
+.bubble-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bubble-fold::after { content: ""; position: absolute; inset: 0; }
+@media (hover: hover) { .bubble-fold:hover { color: var(--text); } }
+@media (pointer: coarse) { .bubble-fold::after { inset: -8px; } }
+@media (prefers-reduced-motion: reduce) { .bubble-fold, .bubble-fold .ico { transition: none; } }
 .user.steered { flex-direction: column; align-items: flex-end; margin: 4px 0; }
 .user.steered .bubble { font-size: 14px; padding: 7px 13px; }
 .user-note { font-size: 12px; color: var(--text-3); margin: 4px 6px 0; }
@@ -905,6 +920,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .prose h4, .prose h5 { font-size: 15px; }
 .prose ul, .prose ol { margin: 0 0 0.8em; padding-left: 1.35em; }
 .prose li { margin: 0.25em 0; }
+.prose li > :is(ul, ol) { margin-bottom: 0; }
 .prose li::marker { color: var(--text-3); }
 .prose code { font: 0.87em var(--mono); background: var(--code-bg); padding: 0.12em 0.4em; border-radius: 6px; }
 .prose pre.md-code {
@@ -956,7 +972,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* While the turn runs its last steps stay, quiet: the answer comes when it ends (ADR 0131). */
 .work[data-live] > .work-head { display: none; }
 .work[data-live] > .disclose { grid-template-rows: 1fr; opacity: 1; }
-.work[data-live] .act[data-status="ok"] .act-detail { display: none; }
+.work[data-live] .act[data-status="ok"] .act-detail, .work[data-live] .act[data-status="tried"] .act-detail { display: none; }
 .work[data-live] .work-rows { padding: 2px 0; }
 .act[hidden] { display: none; }
 .work-earlier { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-3); cursor: pointer; }
@@ -1143,6 +1159,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   max-height: calc(100% - var(--dock-h, 90px) - 50px); overflow-y: auto;
 }
 .asks:empty { display: none; }
+/* One question at a time; the next shows once it is answered. Now lists them all. */
+.asks > * ~ * { display: none; }
 /* While an agent uses the person's computer. */
 .computer-use {
   display: inline-flex; align-items: center; gap: 2px; margin-right: 6px;
@@ -3015,6 +3033,12 @@ button.ticket-property:disabled { cursor: default; }
 #stage:not([hidden]) ~ #no-agents { display: none !important; }
 .no-agents { display: none; }
 .app[data-no-agents="true"] .no-agents { display: grid; place-items: center; flex: 1; }
+/* Nothing to show yet (the agents load, a chat opens): the canvas, never a chat of no agent. */
+.app[data-nothing="true"] .main > :not(.topbar):not(#nothing-shown) { display: none; }
+.nothing-shown { display: none; }
+.app[data-nothing="true"] .nothing-shown { display: grid; place-items: center; flex: 1; }
+/* A chat from before every chat had an agent: read, never written. */
+.app[data-past="true"] .chat-workspace :is(.dock, .resume) { display: none; }
 /* The first screen: the pet and its question, the chat's own message box, three examples. */
 .first { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
 .first .empty { flex: none; height: auto; padding-bottom: 20px; }
@@ -3209,6 +3233,7 @@ button.ticket-property:disabled { cursor: default; }
 .task-meta { flex: none; text-align: right; white-space: nowrap; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .task-meta[data-late] { color: var(--err); }
 .task-meta[data-ask] { color: var(--warn); }
+.task-open > .task-why { grid-column: 1; margin-block: calc((20px - var(--row, 40px)) / 2) 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); }
 .task-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-3); }
 .task-face { display: grid; place-items: center; width: 24px; height: 24px; }
 /* A task's state as one shape: open, half done, a question, done. */

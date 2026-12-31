@@ -53,6 +53,7 @@ pub mod worker;
 
 mod blobs;
 mod loop_watch;
+mod one_off;
 
 pub use acquire::{AcquisitionProvider, AcquisitionResult, Sources};
 pub use agent::{Agent, AgentEvent, AgentOutcome};
@@ -69,7 +70,7 @@ pub use engine::{Engine, Expect, LastRestore, ReservedFolder, Restored};
 pub use error::{AgentError, UNUSABLE_REPLY};
 pub use harness::{
     reads_as_note, FileBefore, Harness, HarnessEvent, HarnessOutcome, DEFAULT_STEPS,
-    STATE_DIGEST_ITEMS, UNATTENDED_STEPS,
+    STATE_DIGEST_ITEMS,
 };
 pub use knowledge::{KnowledgeHit, KnowledgeProvider};
 pub use ledger::StoreLedger;
@@ -82,8 +83,8 @@ pub use profile::{AgentProfile, AgentProfileBuilder, Prompts};
 pub use router::{ModelRouter, Role};
 pub use rules::{ProjectInstructions, RuleBook, RuleSelection, RulesTool};
 pub use session::{
-    CarryPolicy, CompactReport, NewChat, Post, PostKind, Session, SessionRecord, SessionUsage,
-    Turn, POSTS_CARRIED,
+    unsaid_project, CarryPolicy, CompactReport, NewChat, Post, PostKind, Session, SessionRecord,
+    SessionUsage, Turn, POSTS_CARRIED,
 };
 pub use skills::{Skill, SkillCatalog, SkillScope, SkillsTool};
 pub use steer::Steering;

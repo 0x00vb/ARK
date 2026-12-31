@@ -533,3 +533,22 @@ async fn without_a_name_nothing_is_sent() {
     signed_in(&base, Arc::new(MemorySecrets::default())).await;
     assert!(!fake.lock().unwrap().seen.iter().any(|(m, _, _)| m == "PUT"));
 }
+
+#[tokio::test]
+async fn a_failing_service_shows_no_status_number() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let _ = sock.read(&mut [0u8; 4096]).await;
+            let reply = "HTTP/1.1 500 X\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    let secrets = Arc::new(MemorySecrets::default());
+    let saved = r#"{"refresh_token":"r","profile":{"id":"u","email":"a@b.c","name":"A"}}"#;
+    secrets.set(&format!("account:{base}"), saved).unwrap();
+    let account = Account::new(Service::new(&base, API, CLIENT), secrets);
+    let told = account.access_token().await.unwrap_err().to_string();
+    assert_eq!(told, "Not available now");
+}

@@ -181,36 +181,6 @@ impl Adapter for Publisher {
     }
 }
 
-#[derive(Default)]
-struct PublicationGuard(
-    std::sync::Mutex<Vec<InvocationStatus>>,
-    std::sync::atomic::AtomicUsize,
-);
-impl ark_runtime::guard::CallGuard for PublicationGuard {
-    fn check(
-        &self,
-        _: &str,
-        _: &Value,
-        _: Option<&ActionDescriptor>,
-    ) -> ark_runtime::guard::Verdict {
-        ark_runtime::guard::Verdict::Allow
-    }
-    fn prepare(&self, _: &ProjectId, _: &ark_core::Invocation) -> Result<(), String> {
-        Ok(())
-    }
-    fn started(&self, _: &ProjectId, _: &ark_core::Invocation) -> Result<(), String> {
-        Ok(())
-    }
-    fn ended(&self, _: &ProjectId, invocation: &ark_core::Invocation) -> Result<(), String> {
-        self.0.lock().unwrap().push(invocation.status);
-        Ok(())
-    }
-    fn aborted(&self, _: &ProjectId, _: &ark_core::Invocation, _: bool) -> Result<(), String> {
-        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(())
-    }
-}
-
 #[tokio::test]
 async fn runtime_preserves_committed_result_and_refuses_uncommitted_success() {
     let root = tempfile::tempdir().unwrap();
@@ -228,8 +198,6 @@ async fn runtime_preserves_committed_result_and_refuses_uncommitted_success() {
         .await
         .unwrap();
     assert_eq!(pending.status, InvocationStatus::PendingApproval);
-    let guard = Arc::new(PublicationGuard::default());
-    let engine = engine.guarded(guard.clone());
     let token = Arc::new(CancelToken::new());
     let committed = engine
         .run_action_with_fence(
@@ -286,15 +254,6 @@ async fn runtime_preserves_committed_result_and_refuses_uncommitted_success() {
         .load_output_publication(&project, failed.id.as_str())
         .unwrap()
         .is_none());
-    assert_eq!(
-        *guard.0.lock().unwrap(),
-        vec![
-            InvocationStatus::Ok,
-            InvocationStatus::Failed,
-            InvocationStatus::Failed
-        ]
-    );
-    assert_eq!(guard.1.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

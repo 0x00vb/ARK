@@ -115,7 +115,7 @@ pub fn scan(path: &Path, since: Option<OffsetDateTime>) -> Result<Scan> {
         steps(&db, since, &mut out)?;
     }
     out.findings
-        .sort_by(|a, b| (a.signature, &a.at).cmp(&(b.signature, &b.at)));
+        .sort_by_cached_key(|f| (f.signature, instant(&f.at)));
     Ok(out)
 }
 

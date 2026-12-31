@@ -102,7 +102,8 @@ async fn recordings_keep_their_computer_and_authenticated_owner_after_chat_switc
 
     // Before any remote chat exists, the pending computer already owns Begin.
     let begin = rpc(&url, &token, "dictation_begin", json!({"place":"vps"})).await;
-    let remote_id = begin["result"]["id"].as_str().expect("remote upload");
+    let remote_id = begin["result"]["id"].as_str();
+    let remote_id = remote_id.unwrap_or_else(|| panic!("no remote upload: {begin}"));
     let remote_runtime = begin["result"]["runtime"].as_str().unwrap();
     let here = rpc(&url, &token, "dictation_begin", json!({"place":""})).await;
     let local_id = here["result"]["id"]

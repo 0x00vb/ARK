@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
-use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
+use ark_sdk::prelude::ark_connect::{ConnectError, FileSecrets, MemorySecrets, Secrets};
 use ark_sdk::prelude::ark_model::{self, MockProvider};
 use ark_sdk::prelude::*;
-use ark_ui::access::{CredentialScope, Tokens};
+use ark_ui::access::{ComputerCheck, CredentialScope, Tokens};
 use ark_ui::computers::ComputerSetup;
 use ark_ui::remote::Client;
 use ark_ui::{Access, ArkUi, Host};
@@ -53,10 +53,26 @@ fn app(dir: &Path) -> App {
     let ark = Ark::builder()
         .store_root(dir)
         .provider(Arc::new(Fails(
-            MockProvider::new("m", vec![]).with_fallback(|_| {
+            MockProvider::new("m", vec![]).with_fallback(|req| {
+                let look = req.messages.iter().all(|m| m.tool_call_id.is_none())
+                    && req
+                        .messages
+                        .iter()
+                        .any(|m| m.content.contains("Look around."));
+                let (content, tool_calls) = match look {
+                    true => (
+                        "Looking first.",
+                        vec![ark_sdk::prelude::ark_model::ToolCall {
+                            id: "c".into(),
+                            name: "search_evidence".into(),
+                            arguments: json!({ "query": "logs" }),
+                        }],
+                    ),
+                    false => ("Answered on the laptop.", vec![]),
+                };
                 ark_sdk::prelude::ark_model::Completion {
-                    content: "Answered on the laptop.".into(),
-                    tool_calls: vec![],
+                    content: content.into(),
+                    tool_calls,
                     usage: ark_sdk::prelude::ark_model::Usage::default(),
                 }
             }),
@@ -112,10 +128,15 @@ struct Hub {
 }
 
 async fn hub(dir: &Path) -> Hub {
+    hub_keeping(dir, setup().secrets).await
+}
+
+/// A hub that keeps its secrets in `secrets`.
+async fn hub_keeping(dir: &Path, secrets: Arc<dyn Secrets>) -> Hub {
     let tokens = Tokens::in_store(dir);
     let owner = tokens.create("owner").unwrap();
     let (host, served) = ArkUi::new(app(dir))
-        .computers(setup())
+        .computers(ComputerSetup { secrets, ..setup() })
         .access(Access::Tokens(tokens))
         .serve_background("127.0.0.1:0")
         .await
@@ -568,10 +589,32 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     assert_eq!(people, 1, "the message ran once: {read}");
     assert_eq!(read["canContinue"], false, "{read}");
 
+    // What it says between its actions there reads through the hub.
+    let input = json!({ "body": "Look around.", "attachmentIds": [] });
+    let looking = json!({
+        "epoch": hello["mutationEpoch"], "counter": "2", "operation": "chat.send", "target": id,
+        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+        "input": input,
+    });
+    let sent = http
+        .post(format!("{}/client/v1/mutations", hub.url))
+        .bearer_auth(&phone)
+        .json(&looking)
+        .send();
+    let sent: Value = sent.await.unwrap().json().await.unwrap();
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let said = until(30, async || {
+        read = get(format!("/client/v1/chats/{id}")).await;
+        read["turns"].as_array().into_iter().flatten().any(|turn| {
+            turn["parts"][0]["said"] == "Looking first." && turn["parts"][0]["stepCount"] == 1
+        })
+    })
+    .await;
+    assert!(said, "{read}");
     // A turn that fails there can go on, and the hub says what that computer says.
     let input = json!({ "body": "Fail this turn.", "attachmentIds": [] });
     let failing = json!({
-        "epoch": hello["mutationEpoch"], "counter": "2", "operation": "chat.send", "target": id,
+        "epoch": hello["mutationEpoch"], "counter": "3", "operation": "chat.send", "target": id,
         "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
         "input": input,
     });
@@ -588,6 +631,7 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     })
     .await;
     assert!(goes_on, "{read}");
+
     let there = laptop.call("agents", json!({ "all": true })).await.unwrap();
     assert!(
         there
@@ -633,6 +677,12 @@ async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_compu
         json!({ "spec": { "name": "scout", "title": "Scout" } }),
     )
     .await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "lead", "delegates_to": ["scout"] } }),
+    )
+    .await;
     let code = invite(&hub).await;
     join(b.path(), &hub.url, &code, "macbook").await.unwrap();
     let code = invite(&hub).await;
@@ -671,6 +721,16 @@ async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_compu
     );
     for field in ["runtime", "project"] {
         assert_eq!(placed["location"][field], own["location"][field], "{team}");
+    }
+
+    // Its agents' links come with them, under the project this runtime lists them in.
+    for (answer, row) in [(&direct, &own), (&team, &placed)] {
+        assert_eq!(
+            answer["links"],
+            json!([{ "project": row["project"], "from": "lead", "to": "scout",
+                "may": true, "flow": "none" }]),
+            "{answer}"
+        );
     }
 
     let listed = phone_get(a.path(), &hub.url, "/client/v1/computers").await;
@@ -1051,6 +1111,19 @@ async fn a_phone_hears_when_a_joined_computers_agent_works() {
     .await
     .unwrap_or(false);
     assert!(heard, "no event for {id}: {seen}");
+    // The computer gives the changes of the person's chat with its agent to nobody else, and
+    // its refusal reaches the phone as it said it.
+    let changes = http
+        .get(format!("{}/client/v1/chats/{id}/changes", hub.url))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap();
+    let status = changes.status().as_u16();
+    let body: Value = changes.json().await.unwrap();
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["code"], "chat_missing", "{body}");
+    assert!(body.get("turns").is_none(), "{body}");
 }
 
 /// "zzhand" starts `builder` (on another computer); a brief from another computer answers
@@ -1371,13 +1444,48 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         .call("hub_agents", json!({ "origin": "elsewhere" }))
         .await
         .unwrap();
-    let location = laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    let location = laptop.call("new_session", json!({})).await.unwrap()["location"].clone();
     let session = location["session"].as_str().unwrap().to_string();
     as_hub
         .call("chat_read", json!({ "session": session }))
         .await
         .unwrap();
     let mut heard = as_hub.events().await.unwrap();
+
+    // Changes carry file text: only of a chat this computer made for the hub.
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let listed = as_hub
+        .call("hub_agents", json!({ "origin": "elsewhere" }))
+        .await
+        .unwrap();
+    let anchor = listed[0]["session"].as_str().unwrap().to_string();
+    let project = listed[0]["project"].as_str().unwrap().to_string();
+    let http = ark_os::http::client();
+    for (chat, refused) in [
+        (session.clone(), true),
+        (format!("agent:{project}:scout"), true),
+        (anchor, false),
+    ] {
+        let body = http
+            .get(format!("{url}/client/v1/chats/{chat}/changes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(
+            body.contains("read on its computer"),
+            refused,
+            "{chat}: {body}"
+        );
+    }
 
     // Answers cross by this computer's own ids: each call reaches its questions.
     for (method, params) in [
@@ -1644,7 +1752,7 @@ fn team_runtime(dir: &Path, did: &Did) -> App {
                 vec![ToolCall {
                     id: "c".into(),
                     name: "notes.save".into(),
-                    arguments: json!({}),
+                    arguments: json!({ "query": "logs" }),
                 }],
             ),
             (true, true) => ("Saved.".to_string(), vec![]),
@@ -1784,6 +1892,52 @@ async fn team() -> Team {
         a_dir,
         place: "127.0.0.1".into(),
         _dirs: dirs,
+    }
+}
+
+/// A computer served with no window hands the app its host, and dials a team joined while it
+/// runs, without a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_served_computer_hands_out_its_host_and_dials_a_team_joined_later() {
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let tokens = Tokens::in_store(dirs[0].path());
+    let owner = tokens.create("owner").unwrap();
+    let (host, served) = ArkUi::new(team_runtime(dirs[0].path(), &Did::default()))
+        .computers(setup())
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let url = format!("http://127.0.0.1:{}", served.port);
+    let hub = Hub {
+        host,
+        owner: Client::new(&url, &owner),
+        url,
+    };
+    let (opened, host) = tokio::sync::oneshot::channel();
+    let serving = ArkUi::new(team_runtime(dirs[1].path(), &Did::default())).serve_with_host(
+        "127.0.0.1:0",
+        move |host| {
+            let _ = opened.send(host);
+            Ok(())
+        },
+    );
+    let checked = async {
+        let host = host.await.unwrap();
+        spawn(&host, "scout").await;
+        let code = invite(&hub).await;
+        join(dirs[1].path(), &hub.url, &code, "mac-b")
+            .await
+            .unwrap();
+        let links = hub.host.links();
+        until(30, async || {
+            links.state("mac-b") == Some(ark_interact::links::State::Ok)
+        })
+        .await
+    };
+    tokio::select! {
+        ended = serving => panic!("serving ended: {ended:?}"),
+        dialed = checked => assert!(dialed, "the served computer dials in"),
     }
 }
 
@@ -1949,6 +2103,12 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
     }
     // No other route exists on a stream: not the page, not the client protocol, not a token.
     for request in [
+        "GET /client/v1/notes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n".into(),
+        "GET /client/v1/tasks HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n".into(),
+        format!(
+            "GET /client/v1/chats/{}/changes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n",
+            cloud["location"]["session"].as_str().unwrap()
+        ),
         "GET / HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n".to_string(),
         "GET /client/v1/agents HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n".to_string(),
         post("/client/v1/pair", &json!({})),
@@ -3028,6 +3188,199 @@ async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
     assert!(heard_it, "the hub hears the Terminal of its anchor");
 }
 
+/// A computer that joins again is the same one: the agents and chats the hub has there go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_that_joins_again_keeps_its_agents_and_chats() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let agents = json!({ "all": true });
+    let before = a.hub.owner.call("agents", agents.clone()).await.unwrap();
+    assert!(before.to_string().contains("scout"), "{before}");
+    let id = membership(store).unwrap().computer;
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, id);
+    let names: Vec<_> = computers(&a.hub).await;
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(names[0]["name"], "laptop");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let known = until(30, async || {
+        let now = a.hub.owner.call("agents", agents.clone()).await.unwrap();
+        now.to_string().contains("scout")
+    });
+    assert!(known.await, "its agent is still listed");
+    let links = a.hub.host.links();
+    let op = a.params("file", "", "files", json!({ "path": "" }));
+    let reached = until(30, async || {
+        links
+            .chat("laptop", "chat_resource", op.clone())
+            .await
+            .is_ok()
+    });
+    assert!(reached.await, "the chat there answers the hub");
+}
+
+/// A join of the computer of `store` whose answer never reached it: what the hub answered, and the
+/// `token` the computer sent.
+async fn lost_join(hub: &Hub, store: &Path) -> Value {
+    let token = Tokens::in_store(store).create_hub("hub lost").unwrap();
+    let was = membership(store).unwrap().credential;
+    let body = json!({ "code": invite(hub).await, "name": "laptop", "token": token, "was": was });
+    let sent = reqwest::Client::new()
+        .post(format!("{}{}", hub.url, ark_ui::dial::JOIN_PATH))
+        .json(&body);
+    let mut answer: Value = sent.send().await.unwrap().json().await.unwrap();
+    answer["token"] = json!(token);
+    Tokens::in_store(store).revoke("hub lost").unwrap();
+    answer
+}
+
+/// The hub lists the agent of `a`'s computer once and reaches its chat.
+async fn has_its_agents_and_chats(a: &Anchored) -> bool {
+    let op = a.params("file", "", "files", json!({ "path": "" }));
+    until(30, async || {
+        let agents = a.hub.owner.call("agents", json!({ "all": true })).await;
+        let links = a.hub.host.links();
+        agents.unwrap().to_string().contains("scout")
+            && computers(&a.hub).await.len() == 1
+            && links
+                .chat("laptop", "chat_resource", op.clone())
+                .await
+                .is_ok()
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_again_whose_answer_was_lost_leaves_the_place_and_the_next_one_takes_it() {
+    let a = anchored().await;
+    let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
+    let before = membership(store).unwrap();
+    let check = |credential: &str| Tokens::in_store(hub_dir).check_computer(credential);
+    let live = ComputerCheck::Live(before.computer.clone());
+
+    let lost = lost_join(&a.hub, a._dirs[1].path()).await;
+    assert_eq!(lost["computer"], json!(before.computer));
+    let lost = lost["credential"].as_str().unwrap();
+    assert_eq!(check(&before.credential), live, "the old one still works");
+    assert!(has_its_agents_and_chats(&a).await, "with nothing done");
+
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, before.computer);
+    assert_eq!(
+        check(lost),
+        ComputerCheck::Unknown,
+        "nobody has the lost one"
+    );
+    let ended = until(30, async || {
+        check(&before.credential) == ComputerCheck::Unknown
+    });
+    assert!(ended.await, "the old one ends once the new one dialed");
+    assert_eq!(check(&again.credential), live);
+    assert!(has_its_agents_and_chats(&a).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_again_that_cannot_be_saved_leaves_the_place_the_computer_had() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let before = membership(store).unwrap();
+    let blocked = store.join("hub.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    let code = invite(&a.hub).await;
+    assert!(join(store, &a.hub.url, &code, "laptop").await.is_err());
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(membership(store).unwrap(), before);
+    assert!(has_its_agents_and_chats(&a).await);
+
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, before.computer);
+    assert!(has_its_agents_and_chats(&a).await);
+}
+
+/// Secrets where the token of the computer `laptop` cannot be read while `locked`.
+#[derive(Default)]
+struct Locks {
+    kept: MemorySecrets,
+    locked: std::sync::atomic::AtomicBool,
+}
+
+impl Secrets for Locks {
+    fn get(&self, key: &str) -> Result<Option<String>, ConnectError> {
+        if key == "computer:laptop" && self.locked.load(Ordering::SeqCst) {
+            return Err(ConnectError::Secrets("locked".into()));
+        }
+        self.kept.get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), ConnectError> {
+        self.kept.set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), ConnectError> {
+        self.kept.delete(key)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_first_dial_that_fails_at_the_hub_is_done_by_the_next_one() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let secrets = Arc::new(Locks::default());
+    let hub = hub_keeping(a.path(), secrets.clone()).await;
+    let code = invite(&hub).await;
+    let before = join(b.path(), &hub.url, &code, "laptop").await.unwrap();
+    let new = lost_join(&hub, b.path()).await;
+    let dial = async || {
+        let request = reqwest::Client::new()
+            .get(format!("{}{}", hub.url, ark_ui::dial::PATH))
+            .header("ark-dial", "1")
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .bearer_auth(new["credential"].as_str().unwrap());
+        request.send().await.is_ok_and(|r| r.status() == 101)
+    };
+    let old = || Tokens::in_store(a.path()).check_computer(&before.credential);
+    secrets.locked.store(true, Ordering::SeqCst);
+    assert!(!dial().await);
+    assert_eq!(old(), ComputerCheck::Live(before.computer.clone()));
+
+    secrets.locked.store(false, Ordering::SeqCst);
+    assert!(dial().await);
+    assert_eq!(hub_token(&hub, "laptop"), new["token"].as_str().unwrap());
+    assert_eq!(old(), ComputerCheck::Unknown);
+}
+
+/// Two credentials are live between a join and its first dial: removing the computer ends both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_removed_between_its_join_and_its_first_dial_has_no_way_back() {
+    let a = anchored().await;
+    let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
+    let before = membership(store).unwrap();
+    let lost = lost_join(&a.hub, a._dirs[1].path()).await;
+    let lost = lost["credential"].as_str().unwrap();
+    assert!(ark_ui::computers::remove_joined(hub_dir, &before.computer).unwrap());
+    for credential in [before.credential.as_str(), lost] {
+        let said = Tokens::in_store(hub_dir).check_computer(credential);
+        assert_eq!(said, ComputerCheck::Removed);
+        let dial = reqwest::Client::new()
+            .get(format!("{}{}", a.hub.url, ark_ui::dial::PATH))
+            .header("ark-dial", "1")
+            .bearer_auth(credential);
+        let refused = dial.send().await.unwrap();
+        assert_eq!(refused.status(), 401);
+        assert!(refused.text().await.unwrap().contains("removed"));
+        let _ = Tokens::in_store(store).revoke("hub back");
+        let token = Tokens::in_store(store).create_hub("hub back").unwrap();
+        let body = json!({ "code": invite(&a.hub).await, "name": "back", "token": token, "was": credential });
+        let sent = reqwest::Client::new()
+            .post(format!("{}{}", a.hub.url, ark_ui::dial::JOIN_PATH))
+            .json(&body);
+        let answer: Value = sent.send().await.unwrap().json().await.unwrap();
+        assert_ne!(answer["computer"], json!(before.computer));
+    }
+}
+
 /// Leave drops what the hub subscribed to: a computer that joins later (the same hub again)
 /// hears nothing it did not open.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3524,6 +3877,9 @@ async fn the_chat_of_a_team_agent_works_from_the_window_as_a_local_one() {
         )
         .await;
         done("task", json!({ "task": sent["task"] })).await;
+        // A linked computer answers a chat's history in one call too.
+        let history = done("task", json!({ "tasks": [sent["task"]], "agent": name })).await;
+        assert_eq!(history["tasks"][0]["task"], sent["task"], "{history}");
         if let Err(e) = op("task_call", json!({ "task": sent["task"], "call": "none" })).await {
             assert!(!e.to_string().contains("not open"), "{name} task_call: {e}");
         }
@@ -4133,5 +4489,53 @@ async fn with_one_computer_off_the_phone_reads_the_other() {
             .iter()
             .all(|c| c["updatedAt"] != "1970-01-01T00:00:00Z"),
         "{chats}"
+    );
+}
+
+/// The chats written in a runtime's store, empty ones included.
+fn stored_chats(store: &Path) -> Vec<Value> {
+    let ark = Ark::builder()
+        .store_root(store)
+        .provider(Arc::new(MockProvider::new("m", vec![])))
+        .build()
+        .unwrap();
+    ark.engine().store.list_sessions(None).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_computer_and_opening_its_documents_store_no_chat() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let rows = a
+        .hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .cloned()
+        .unwrap_or_else(|| panic!("the computer's agent is listed: {rows}"));
+    let folder = json!({ "project": row["project"], "place": row["place"], "search": "" });
+    let found = a.hub.owner.call("folder_documents", folder).await.unwrap();
+    assert_eq!(found["documents"], json!([]), "{found}");
+    let here = json!({ "project": a.location["project"], "search": "" });
+    a.laptop.call("folder_documents", here).await.unwrap();
+    assert_eq!(stored_chats(store), Vec::<Value>::new());
+    // The anchor is still the runtime's own: the same one when asked again.
+    let again = a
+        .as_hub
+        .call("hub_agents", json!({ "origin": "elsewhere" }))
+        .await
+        .unwrap();
+    assert_eq!(again[0]["session"], a.session.as_str());
+    let window = a.laptop.call("summary", json!({})).await.unwrap();
+    assert_ne!(
+        window["location"]["session"],
+        a.session.as_str(),
+        "never the chat the person's window stands on"
     );
 }

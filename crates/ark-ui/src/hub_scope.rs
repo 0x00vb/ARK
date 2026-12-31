@@ -30,6 +30,7 @@ pub(crate) const CALLS: &[&str] = &[
     "attention",
     // Answers to what this computer asked, by its own ids, once or no.
     "approve",
+    "install_outcome",
     "attention_open",
     "attention_clear",
     "attention_restore",

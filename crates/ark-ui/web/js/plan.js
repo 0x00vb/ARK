@@ -378,15 +378,22 @@ function plan(el, ark, deps, params) {
   function editing(r) {
     const f = {
       row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when),
-      known: agents.some((a) => a.project === r.project && a.name === r.agent), build: () => form(f),
+      known: hasAgent(r), build: () => form(f),
     };
     return f;
   }
   /// Whether it can be paused, run or deleted now: its computer answers.
   const acts = (r) => !r.away;
 
+  /// What opened the panel: an event of the calendar is found again when it was drawn anew.
+  function openerNow() {
+    const from = detail.opener, event = from?.dataset?.event;
+    if (from?.isConnected) return from;
+    return event ? board.querySelector(`[data-event="${CSS.escape(event)}"]`) : null;
+  }
+
   function focusRow(id) {
-    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || (detail.opener?.isConnected ? detail.opener : nav.querySelector("h2") || add))?.focus();
+    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || openerNow() || nav.querySelector("h2") || add)?.focus();
     (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"], [data-id="${CSS.escape(id || "")}"] .task-open`) || actionNow()).focus();
   }
 
@@ -446,8 +453,11 @@ function plan(el, ark, deps, params) {
     }
   }
 
+  /// A helper made for one schedule is in no list of agents, and is there while the schedule is.
+  const hasAgent = (r) => r.own_agent || agents.some((a) => a.project === r.project && a.name === r.agent);
+
   function row(r) {
-    const known = agents.some((a) => a.project === r.project && a.name === r.agent);
+    const known = hasAgent(r);
     const state = !known ? "its agent was deleted" : r.away ? r.place : r.paused ? "paused" : r.status;
     const tone = scheduleTone(r);
     const b = h(`button.sched-row${r.paused || r.away || !known ? ".dim" : ""}`, { type: "button", role: "listitem", "data-id": r.id },
@@ -508,7 +518,8 @@ function plan(el, ark, deps, params) {
     let queue = Promise.resolve();
     const commit = (objective = () => f.words) => (queue = queue.then(() => save(f, objective().trim(), say, drawWhen, reshow)));
     words.onblur = () => { if (!far) void commit(); };
-    const chat = f.row.chat && f.known ? () => {
+    // Its chat opens with a listed agent: a schedule's own helper has none.
+    const chat = f.row.chat && agent() ? () => {
       const session = f.row.place ? agent()?.session : null;
       void ark.openAgentChat(f.row.agent, { project: f.row.project, conversation: f.row.chat, ...(session ? { session } : {}) });
     } : null;

@@ -353,7 +353,23 @@ async fn a_window_creates_agents_and_tasks_and_answers_their_questions() {
         "an agent's tool call reads as the conversation shows it"
     );
 
+    // A chat's history in one call: each task's work.
+    let history = host
+        .call(
+            "task",
+            json!({ "tasks": [task, "t-none"], "agent": "scribe" }),
+        )
+        .await
+        .unwrap();
+    let tasks = history["tasks"].as_array().unwrap();
+    assert_eq!(
+        tasks.len(),
+        1,
+        "a task that is not there is left out: {tasks:?}"
+    );
+    assert_eq!(tasks[0]["result"], "Saved.");
     let detail = host.call("task", json!({ "task": task })).await.unwrap();
+    assert_eq!(tasks[0]["feed"], detail["feed"]);
     assert_eq!(detail["task"]["result"], "Saved.");
     let lines: Vec<&str> = detail["timeline"]
         .as_array()
@@ -375,6 +391,15 @@ async fn a_window_creates_agents_and_tasks_and_answers_their_questions() {
     assert_eq!(m["delivered"], false);
     let g = host.call("graph", json!({})).await.unwrap();
     assert_eq!(g["agents"][0]["inbox"], 1);
+    // And the history carries what the person sent.
+    let history = host
+        .call("task", json!({ "tasks": [], "agent": "scribe" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        history["messages"][0]["event"]["text"],
+        "use bullet points next time"
+    );
 
     host.call("suspend_agent", json!({ "agent": "scribe" }))
         .await
@@ -440,6 +465,7 @@ async fn an_agents_task_reads_as_a_chat() {
     assert_eq!(text["task"], task.as_str());
     assert_eq!(text["agent"], "scribe");
     assert!(text.get("seq").is_none(), "live only: {text}");
+    assert_eq!(text["from"], 0);
     let ask = wait_for(&mut rx, "agent approval", |v| v["kind"] == "approval").await;
     host.call(
         "approve",
@@ -466,6 +492,15 @@ async fn an_agents_task_reads_as_a_chat() {
         .find(|m| m["activity"]["kind"] == "tool")
         .unwrap_or_else(|| panic!("no tool row in {feed:?}"));
     assert_eq!(tool["activity"]["call"], "c");
+    assert_eq!(tool["event"]["said"], "Saving the notes now.");
+    let said = feed.iter().filter(|m| !m["event"]["said"].is_null());
+    assert_eq!(said.count(), 1, "once, and the answer is the result");
+    let past = host
+        .call("orch_events", json!({ "after": 0, "limit": 600 }))
+        .await
+        .unwrap();
+    let past = past.as_array().unwrap();
+    assert!(past.iter().any(|m| m["event"] == tool["event"]));
     assert!(
         feed.iter()
             .all(|m| m["event"]["event"]["type"] != "text_delta"),
@@ -1789,12 +1824,13 @@ async fn an_agent_has_conversations_of_its_own_and_the_window_lists_every_agent_
         "a latest turn that does not read shows the chat's title: {all}"
     );
 
+    let plain = host.call("new_session", json!({})).await.unwrap()["session"]["id"].clone();
     let general = host
         .call("sessions", json!({"general":true}))
         .await
         .unwrap();
     let general = general.as_array().unwrap();
-    assert!(general.iter().any(|r| r["id"] == location["session"]));
+    assert!(general.iter().any(|r| r["id"] == plain));
     assert!(general
         .iter()
         .all(|r| r["project"] == project.as_str() && r["project_name"].is_string()));
@@ -3197,6 +3233,111 @@ async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_change
         .await
         .unwrap_err();
     assert!(late.to_string().contains("no longer kept"), "{late}");
+}
+
+/// Undo and Redo of a move are read by the asking chat's next turn: where the agent works now.
+/// A move left as it is says nothing (ADR 0175).
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_and_redo_of_a_move_tell_the_asking_chat_where_the_agent_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let area = tempfile::tempdir().unwrap();
+    let to = std::fs::canonicalize(area.path()).unwrap();
+    let to = to.to_string_lossy().into_owned();
+    let folder = to.clone();
+    let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
+        let read: Vec<&str> = req.messages.iter().map(|m| m.content.as_str()).collect();
+        let read = read.join("\n");
+        let results = req
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .count();
+        let call = |name: &str, arguments: Value| Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: format!("c{results}"),
+                name: name.into(),
+                arguments,
+            }],
+            usage: Usage::default(),
+        };
+        let say = |content: String| Completion {
+            content,
+            tool_calls: vec![],
+            usage: Usage::default(),
+        };
+        // A later turn answers with all it read.
+        if read.contains("zzwhere") {
+            return say(read);
+        }
+        match results {
+            _ if !read.contains("zzmove") => say("ok".into()),
+            0 => call("load_action", json!({ "name": "agents.move" })),
+            1 => call(
+                "agents.move",
+                json!({ "agent": "redagro-cmo", "project": "redagro", "folder": folder }),
+            ),
+            _ => say("moved".into()),
+        }
+    }));
+    let (host, _) = the_persons_two_projects(dir.path(), model).await;
+    let mut rx = host.subscribe();
+    let chat = asking_chat(&host, "alfred").await;
+    let turn = |id: &'static str, objective: &'static str| {
+        let (host, chat) = (&host, &chat);
+        async move {
+            host.call(
+                "submit_task",
+                json!({"agent":"alfred","request_id":id,"task":{"objective":objective,"thread":chat}}),
+            )
+            .await
+            .unwrap()["task"]
+            .clone()
+        }
+    };
+
+    let task = turn("m1", "zzmove redagro-cmo").await;
+    let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
+    let first = ask["request"]["items"][0]["chats"][0]["before"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    finished_task(&host, &task).await;
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    let kept = store.list_records("agent_change", None).unwrap();
+    let id = kept[0]["id"].as_str().unwrap().to_string();
+
+    for (redo, request, now) in [(false, "w1", &first), (true, "w2", &to)] {
+        let done = host
+            .call("agent_change_undo", json!({ "change": id, "redo": redo }))
+            .await
+            .unwrap();
+        assert_eq!(done["left"], json!([]), "{done}");
+        let answer = finished_task(&host, &turn(request, "zzwhere").await).await;
+        let line = format!("Redagro CMO works in {now}");
+        assert!(answer.to_string().contains(&line), "{line}: {answer}");
+    }
+
+    // Redo again finds the folder already changed: it is left, and nothing is posted.
+    let posts = || {
+        store
+            .list_events(&format!("session-posts/{chat}"), 0, 100)
+            .unwrap()
+            .len()
+    };
+    let before = posts();
+    let left = host
+        .call("agent_change_undo", json!({ "change": id, "redo": true }))
+        .await
+        .unwrap();
+    assert_eq!(left["left"][0]["kind"], "changed", "{left}");
+    assert_eq!(posts(), before);
 }
 
 /// One card that changes a chat and an agent's scheduled work is one record: Undo puts back both.

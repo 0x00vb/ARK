@@ -10,16 +10,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ark_account::pairing::{
+    PairingAssertionVerifier, PairingVerificationError, VerifiedRuntimePairing,
+};
 use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
 use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
 use ark_sdk::prelude::ark_model::lent::{self, code, Call, Event};
 use ark_sdk::prelude::ark_model::{Message, MockProvider};
+use ark_sdk::prelude::ark_runtime::per_agent::{serving, started_by_owner};
 use ark_sdk::prelude::*;
 use ark_ui::access::Tokens;
 use ark_ui::computers::ComputerSetup;
 use ark_ui::remote::Client;
-use ark_ui::{Access, ArkUi, ClientListener, Host};
+use ark_ui::{Access, AccountPairing, ArkUi, ClientListener, Host};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -62,6 +66,25 @@ fn hub_app(dir: &Path) -> App {
     orchestrated(ark)
 }
 
+/// The two people: the hub's owner and their teammate on it.
+const OWNER: &str = "account-owner";
+const TEAMMATE: &str = "account-teammate";
+
+/// The hub is started for an account; nothing here pairs a phone.
+struct NoPhones;
+
+#[async_trait::async_trait]
+impl PairingAssertionVerifier for NoPhones {
+    async fn verify(
+        &self,
+        _assertion: &str,
+        _route_id: &str,
+        _owner_subject: &str,
+    ) -> Result<VerifiedRuntimePairing, PairingVerificationError> {
+        Err(PairingVerificationError::Assertion)
+    }
+}
+
 struct Contract;
 
 impl ark_reach::ServeContract for Contract {
@@ -99,7 +122,7 @@ struct Hub {
     host: Arc<Host>,
     url: String,
     owner: Client,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 async fn hub() -> Hub {
@@ -108,6 +131,7 @@ async fn hub() -> Hub {
     let owner = tokens.create("owner").unwrap();
     let (host, served) = ArkUi::new(hub_app(dir.path()))
         .computers(setup())
+        .account_pairing(AccountPairing::new("route-hub", OWNER, Arc::new(NoPhones)).unwrap())
         .access(Access::Tokens(tokens))
         .serve_background("127.0.0.1:0")
         .await
@@ -117,7 +141,7 @@ async fn hub() -> Hub {
         host,
         owner: Client::new(&url, &owner),
         url,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -130,8 +154,23 @@ struct Mac {
     dir: tempfile::TempDir,
 }
 
-/// A computer that joined `hub` as `name` and is dialed.
+/// A computer of the hub's owner that joined `hub` as `name` and is dialed.
 async fn mac(hub: &Hub, name: &str) -> Mac {
+    mac_of(hub, name, Some(OWNER)).await
+}
+
+/// [`mac`] for the computer of `account`; `None`: its code names nobody, as a computer that
+/// joined before accounts were recorded, or that an app invited without one.
+async fn mac_of(hub: &Hub, name: &str, account: Option<&str>) -> Mac {
+    let code = match account {
+        Some(account) => ark_ui::computers::invite_for(hub.dir.path(), name, account).unwrap(),
+        None => ark_ui::computers::invite(hub.dir.path(), name).unwrap(),
+    };
+    joined_with(hub, name, &code).await
+}
+
+/// The computer `name` that joins `hub` with `code`.
+async fn joined_with(hub: &Hub, name: &str, code: &str) -> Mac {
     let dir = tempfile::tempdir().unwrap();
     let tokens = Tokens::in_store(dir.path());
     let owner = tokens.create("owner").unwrap();
@@ -141,12 +180,8 @@ async fn mac(hub: &Hub, name: &str) -> Mac {
         .serve_background("127.0.0.1:0")
         .await
         .unwrap();
-    let code = hub.owner.call("computer_invite", json!({})).await.unwrap()["code"]
-        .as_str()
-        .unwrap()
-        .to_string();
     let secrets = FileSecrets::in_store(dir.path()).unwrap();
-    ark_ui::dial::join(dir.path(), &secrets, &hub.url, &code, name)
+    ark_ui::dial::join(dir.path(), &secrets, &hub.url, code, name)
         .await
         .unwrap();
     let links = hub.host.links();
@@ -245,7 +280,8 @@ done
 /// What a message to the hub's chat did: the text that streamed and how the turn ended.
 async fn send(host: &Arc<Host>, text: &str) -> (String, Value) {
     let mut rx = host.subscribe();
-    host.call("send", json!({ "text": text })).await.unwrap();
+    let sent = host.call("send", json!({ "text": text }));
+    started_by_owner(true, sent).await.unwrap();
     let mut streamed = String::new();
     loop {
         let v = tokio::time::timeout(Duration::from_secs(30), rx.recv())
@@ -957,4 +993,516 @@ async fn lending_stops_after_the_daily_cap() {
         )
         .unwrap();
     assert_eq!(lent_today(&mac).await, 0);
+}
+
+// Two people on one shared ARK (one AI sign-in): a lent sign-in answers only what this ARK
+// knows its owner started, and only the owner's computers lend it.
+
+const NOT_YOURS: &str = "cannot tell that you are";
+
+/// An operation on the hub's own project.
+async fn project_op(hub: &Hub, operation: &str, input: Value) -> Value {
+    let location = hub.host.call("summary", json!({})).await.unwrap()["location"].clone();
+    json!({
+        "ref": { "location": location, "kind": "project", "id": "" },
+        "operation": { "kind": operation, "input": input },
+    })
+}
+
+/// [`project_op`], sent by the owner's window.
+async fn owner_op(hub: &Hub, operation: &str, input: Value) -> Value {
+    let op = project_op(hub, operation, input).await;
+    let answer = hub.owner.call("resource", op).await;
+    answer.unwrap_or_else(|e| panic!("{operation}: {e}"))
+}
+
+async fn cloud_agent(hub: &Hub) {
+    owner_op(
+        hub,
+        "spawn_agent",
+        json!({ "spec": { "name": "cloud", "title": "Cloud" } }),
+    )
+    .await;
+}
+
+/// The record of `task` on the hub once it has ended.
+async fn ended(hub: &Hub, task: &Value) -> String {
+    let mut last = String::new();
+    let over = until(30, async || {
+        last = owner_op(hub, "task", json!({ "task": task }))
+            .await
+            .to_string();
+        last.contains(r#""state":"done""#) || last.contains(r#""state":"failed""#)
+    })
+    .await;
+    assert!(over, "the task ends: {last}");
+    last
+}
+
+/// Refused work ends at once, with one line, and is not tried again.
+fn refused_at_once(record: &str) {
+    assert!(record.contains(r#""state":"failed""#), "{record}");
+    assert!(record.contains(NOT_YOURS), "{record}");
+    let what_to_do = "If this is a schedule you made before, make it again.";
+    assert!(record.contains(what_to_do), "{record}");
+    assert!(record.contains(r#""attempts":1,"#), "{record}");
+}
+
+/// An operation the computer `mac` asks of the hub's project.
+async fn op_from(mac: &Mac, operation: &str, input: Value) -> anyhow::Result<Value> {
+    let mut row = Value::Null;
+    let listed = until(40, async || {
+        let rows = mac
+            .host
+            .call("agents", json!({ "all": true }))
+            .await
+            .unwrap();
+        row = rows
+            .as_array()
+            .and_then(|rows| rows.iter().find(|r| r["name"] == "cloud"))
+            .cloned()
+            .unwrap_or_default();
+        !row.is_null()
+    })
+    .await;
+    assert!(listed, "the computer sees the cloud agent");
+    let chat = json!({
+        "session": row["location"]["session"],
+        "ref": { "location": row["location"], "kind": "project", "id": "" },
+        "operation": { "kind": operation, "input": input },
+    });
+    let links = mac.host.links();
+    links.chat("127.0.0.1", "chat_resource", chat).await
+}
+
+/// A task the computer `mac` gives the hub's agent.
+async fn sent_from(mac: &Mac, id: &str) -> Value {
+    let input = json!({ "agent": "cloud", "request_id": id, "task": { "objective": "hi" } });
+    op_from(mac, "submit_task", input).await.unwrap()["task"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_teammate_is_offered_nothing_lent_and_its_request_is_refused() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("teammate", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+    let teammate = mac_of(&hub, "teammate", Some(TEAMMATE)).await;
+
+    let lent = |models: Value| {
+        models
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["provider"] == "lent")
+    };
+    let mine = hub.owner.call("models", json!({})).await.unwrap();
+    assert!(lent(mine), "the owner is offered the lent sign-in");
+    let theirs = serving(true, hub.host.call("models", json!({})))
+        .await
+        .unwrap();
+    assert!(!lent(theirs), "another computer is offered nothing lent");
+
+    refused_at_once(&ended(&hub, &sent_from(&teammate, "hi").await).await);
+    assert_eq!(fake.starts(), 0, "the owner's CLI never ran");
+    assert_eq!(lent_today(&owner).await, 0);
+
+    // The owner's computer gives the same agent the same work: it runs.
+    let record = ended(&hub, &sent_from(&owner, "mine").await).await;
+    assert!(record.contains(r#""state":"done""#), "{record}");
+    assert_eq!(lent_today(&owner).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn the_owners_schedule_runs_and_a_teammates_and_unknown_work_do_not() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("starters", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+
+    // Nobody said who this is for.
+    let unknown = ark_sdk::prelude::ark_model::build("lent", Some("claude:sonnet".into())).unwrap();
+    let refused = unknown
+        .complete("", &[Message::user("hi")], &[])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains(NOT_YOURS), "{refused}");
+
+    let schedule =
+        json!({ "agent": "cloud", "objective": "report", "when": { "every_minutes": 60 } });
+    // Made by another person: refused, even when the owner runs it now.
+    let op = project_op(&hub, "schedule_set", schedule.clone()).await;
+    let theirs = serving(true, hub.host.call("resource", op)).await.unwrap();
+    let run = owner_op(&hub, "schedule_run", json!({ "schedule": theirs["id"] })).await;
+    refused_at_once(&ended(&hub, &run["task"]).await);
+    assert_eq!(fake.starts(), 0, "no CLI ran for either");
+
+    let mine = owner_op(&hub, "schedule_set", schedule).await;
+    let run = owner_op(&hub, "schedule_run", json!({ "schedule": mine["id"] })).await;
+    let record = ended(&hub, &run["task"]).await;
+    assert!(record.contains(r#""state":"done""#), "{record}");
+    assert_eq!(lent_today(&owner).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_group_answers_the_owner_from_their_sign_in_and_not_another_person() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("group", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    owner_op(
+        &hub,
+        "spawn_agent",
+        json!({ "spec": { "name": "second", "title": "Second" } }),
+    )
+    .await;
+    let owner = mac(&hub, "mac").await;
+    let summary = hub.host.call("summary", json!({})).await.unwrap();
+    let project = summary["location"]["project"].clone();
+    let group = hub
+        .host
+        .call(
+            "group_create",
+            json!({ "name": "both", "members": [
+                { "project": project, "agent": "cloud" },
+                { "project": project, "agent": "second" },
+            ] }),
+        )
+        .await
+        .unwrap();
+    let post = json!({ "id": group["id"], "text": "@cloud hi" });
+    let messages = async || {
+        hub.host
+            .call("group_messages", json!({ "id": group["id"] }))
+            .await
+            .unwrap()
+            .to_string()
+    };
+
+    serving(true, hub.host.call("group_send", post.clone()))
+        .await
+        .unwrap();
+    assert!(
+        until(30, async || messages().await.contains(NOT_YOURS)).await,
+        "{}",
+        messages().await
+    );
+    assert_eq!(fake.starts(), 0);
+
+    hub.owner.call("group_send", post).await.unwrap();
+    assert!(
+        until(30, async || messages()
+            .await
+            .contains("Hello from the owner's Claude."))
+        .await,
+        "{}",
+        messages().await
+    );
+    assert!(lent_today(&owner).await >= 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn only_the_owners_computers_lend_to_their_chats() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("lenders", "Hello from a Claude.");
+    let hub = hub().await;
+    let teammate = mac_of(&hub, "teammate", Some(TEAMMATE)).await;
+    // It names itself as the owner's account; its code named nobody.
+    let claims = mac_of(&hub, OWNER, None).await;
+
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], false, "{done}");
+    assert!(done.to_string().contains(NO_LENDER), "{done}");
+    assert_eq!(fake.starts(), 0);
+    assert_eq!(lent_today(&teammate).await, 0);
+    assert_eq!(lent_today(&claims).await, 0);
+
+    let owner = mac(&hub, "mac").await;
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&owner).await, 1);
+    assert_eq!(lent_today(&teammate).await, 0);
+    assert_eq!(lent_today(&claims).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_teammates_computer_does_not_run_or_resume_the_owners_schedule_on_their_plan() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("their-run", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+    let teammate = mac_of(&hub, "teammate", Some(TEAMMATE)).await;
+    let schedule =
+        json!({ "agent": "cloud", "objective": "report", "when": { "every_minutes": 60 } });
+    let id = owner_op(&hub, "schedule_set", schedule).await["id"].clone();
+    let this = json!({ "schedule": id });
+
+    let run = op_from(&teammate, "schedule_run", this.clone())
+        .await
+        .unwrap();
+    refused_at_once(&ended(&hub, &run["task"]).await);
+    assert_eq!(fake.starts(), 0, "the owner's CLI never ran");
+
+    owner_op(&hub, "schedule_pause", this.clone()).await;
+    let resumed = op_from(&teammate, "schedule_resume", this.clone()).await;
+    let refused = resumed.unwrap_err().to_string();
+    assert!(refused.contains("only the person who made"), "{refused}");
+
+    // From the owner's other computer both go.
+    op_from(&owner, "schedule_resume", this.clone())
+        .await
+        .unwrap();
+    let run = op_from(&owner, "schedule_run", this).await.unwrap();
+    let record = ended(&hub, &run["task"]).await;
+    assert!(record.contains(r#""state":"done""#), "{record}");
+    assert_eq!(lent_today(&owner).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_ticket_the_owner_gives_an_agent_runs_on_their_sign_in() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("ticket", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+    let ticket = owner_op(&hub, "board_add", json!({ "title": "write it" })).await;
+    let give = json!({ "item": ticket["id"], "agent": "cloud" });
+    let given = owner_op(&hub, "board_give", give).await;
+    let record = ended(&hub, &given["task"]).await;
+    assert!(record.contains(r#""state":"done""#), "{record}");
+    assert_eq!(lent_today(&owner).await, 1);
+}
+
+/// The owner gives the code of their window to a teammate too, so it names nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_computer_that_joined_with_the_windows_code_lends_nothing_and_is_nobodys() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("window-code", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let shown = hub.owner.call("computer_invite", json!({})).await.unwrap();
+    let teammate = joined_with(&hub, "teammate", shown["code"].as_str().unwrap()).await;
+    let (_, done) = send(&hub.host, "hi").await;
+    assert!(done.to_string().contains(NO_LENDER), "{done}");
+    assert_eq!(lent_today(&teammate).await, 0);
+
+    let owner = mac(&hub, "mac").await;
+    let schedule =
+        json!({ "agent": "cloud", "objective": "report", "when": { "every_minutes": 60 } });
+    let id = owner_op(&hub, "schedule_set", schedule).await["id"].clone();
+    let run = op_from(&teammate, "schedule_run", json!({ "schedule": id }))
+        .await
+        .unwrap();
+    refused_at_once(&ended(&hub, &run["task"]).await);
+    assert_eq!(fake.starts(), 0, "what it asks for is not the owner's");
+    assert_eq!(lent_today(&owner).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn the_owners_computer_that_joins_again_with_the_windows_code_stays_theirs() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("window-again", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let before = place_of(&mac);
+    let shown = hub.owner.call("computer_invite", json!({})).await.unwrap();
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    let code = shown["code"].as_str().unwrap();
+    let after = ark_ui::dial::join(mac.dir.path(), &secrets, &hub.url, code, "mac")
+        .await
+        .unwrap();
+    assert_eq!(after.computer, before.computer);
+    assert!(until(30, async || live_id(&hub, &before.credential).is_none()).await);
+    assert!(answers(&hub, "mac").await);
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&mac).await, 1);
+}
+
+fn place_of(mac: &Mac) -> ark_ui::dial::Membership {
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    ark_ui::dial::membership(mac.dir.path(), &secrets).expect("it joined")
+}
+
+/// `mac` joins `hub` again as `name` with a code for `account`.
+async fn rejoin(
+    hub: &Hub,
+    mac: &Mac,
+    name: &str,
+    account: &str,
+) -> anyhow::Result<ark_ui::dial::Membership> {
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    let code = ark_ui::computers::invite_for(hub.dir.path(), name, account).unwrap();
+    ark_ui::dial::join(mac.dir.path(), &secrets, &hub.url, &code, name).await
+}
+
+async fn computer_names(hub: &Hub) -> Vec<String> {
+    let v = hub.owner.call("computers", json!({})).await.unwrap();
+    let rows = v["computers"].as_array().unwrap();
+    let name = |c: &Value| c["name"].as_str().unwrap().to_string();
+    rows.iter().map(name).collect()
+}
+
+/// The hub reaches the computer it calls `name` with the token it keeps, within 30 s.
+async fn answers(hub: &Hub, name: &str) -> bool {
+    until(30, async || {
+        let links = hub.host.links();
+        let (address, token) = links.page(name).unwrap();
+        let asked = json!({ "origin": "elsewhere" });
+        let call = Client::new(&address, &token)
+            .call("hub_agents", asked)
+            .await;
+        call.is_ok() && links.state(name) == Some(ark_interact::links::State::Ok)
+    })
+    .await
+}
+
+fn live_id(hub: &Hub, credential: &str) -> Option<String> {
+    match Tokens::in_store(hub.dir.path()).check_computer(credential) {
+        ark_ui::access::ComputerCheck::Live(id) => Some(id),
+        _ => None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_computer_from_before_accounts_is_asked_to_join_again_and_then_lends_in_its_place() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("again", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let mac = mac_of(&hub, "mac", None).await;
+    let (_, done) = send(&hub.host, "hi").await;
+    assert!(done.to_string().contains(NO_LENDER), "{done}");
+    let asked = until(10, async || place_of(&mac).join_again).await;
+    assert!(asked, "the hub asks it to join again");
+    let before = place_of(&mac);
+
+    let after = rejoin(&hub, &mac, "another name", OWNER).await.unwrap();
+    assert_eq!(after.computer, before.computer, "its id");
+    assert_eq!(computer_names(&hub).await, ["mac"], "its name, once");
+    assert_eq!(live_id(&hub, &after.credential), Some(before.computer));
+    let kept = mac.tokens.list().unwrap();
+    assert!(kept.iter().all(|t| t.name != before.token_name));
+
+    let ended = until(30, async || live_id(&hub, &before.credential).is_none()).await;
+    assert!(ended, "the old one ends when the new one dials");
+    assert!(answers(&hub, "mac").await);
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&mac).await, 1);
+    let place = place_of(&mac);
+    assert!(!place.join_again && !place.removed, "nothing more is asked");
+
+    // And again, now with the account kept.
+    let third = rejoin(&hub, &mac, "mac", OWNER).await.unwrap();
+    assert_eq!(third.computer, after.computer);
+    assert_eq!(computer_names(&hub).await, ["mac"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_teammate_never_takes_the_place_of_the_owners_computer() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("takeover", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let owner = mac(&hub, "mac").await;
+    let place = place_of(&owner);
+    let tries = [
+        ("its name", String::new()),
+        ("its id", place.computer.clone()),
+        ("a made up credential", format!("arkc_{}", "a".repeat(43))),
+        ("its credential", place.credential.clone()),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for (i, (what, was)) in tries.into_iter().enumerate() {
+        let token = Tokens::in_store(dir.path())
+            .create_hub(&format!("hub {i}"))
+            .unwrap();
+        let code = ark_ui::computers::invite_for(hub.dir.path(), "mac", TEAMMATE).unwrap();
+        let answer: Value = reqwest::Client::new()
+            .post(format!("{}{}", hub.url, ark_ui::dial::JOIN_PATH))
+            .json(&json!({ "code": code, "name": "mac", "token": token, "was": was }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_ne!(answer["computer"], json!(place.computer), "{what}");
+        assert_eq!(answer["name"], json!(format!("mac {}", i + 2)), "{what}");
+        assert_eq!(
+            live_id(&hub, &place.credential).as_ref(),
+            Some(&place.computer),
+            "{what}"
+        );
+    }
+    assert!(answers(&hub, "mac").await, "the owner's token is kept");
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&owner).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_join_that_fails_leaves_the_place_a_computer_had() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("failed-join", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let before = place_of(&mac);
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    let wrong = ark_ui::dial::join(mac.dir.path(), &secrets, &hub.url, "AAAA-AAAA", "mac").await;
+    assert!(wrong.is_err());
+    assert_eq!(place_of(&mac), before);
+    assert!(answers(&hub, "mac").await);
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+}
+
+/// A phone's message that waits behind a chat's work is taken up later, by nobody's call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_message_from_the_owners_phone_that_waited_is_the_owners() {
+    use sha2::{Digest, Sha256};
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("phone-waits", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let owner = mac(&hub, "mac").await;
+    let phone = Tokens::in_store(hub.dir.path())
+        .issue_external_client("Owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap();
+    let work = json!({
+        "request_id": "general",
+        "target": { "kind": "general", "model": null },
+        "task": { "objective": "first" },
+    });
+    let receipt = owner_op(&hub, "work_admit", work).await;
+    let client = reqwest::Client::new();
+    let base = format!("{}/client/v1", hub.url);
+    let hello = client
+        .get(format!("{base}/hello"))
+        .bearer_auth(&phone.token);
+    let hello: Value = hello.send().await.unwrap().json().await.unwrap();
+    let input = json!({ "body": "and then", "attachmentIds": [] });
+    let digest = Sha256::digest(serde_json::to_vec(&input).unwrap());
+    let change = json!({
+        "epoch": hello["mutationEpoch"],
+        "counter": "1",
+        "operation": "chat.send",
+        "target": receipt["conversation"],
+        "inputDigest": format!("{digest:x}"),
+        "input": input,
+    });
+    let sent = client.post(format!("{base}/mutations"));
+    let sent = sent.bearer_auth(&phone.token).json(&change);
+    let sent: Value = sent.send().await.unwrap().json().await.unwrap();
+    assert_eq!(sent["status"], "accepted", "{sent}");
+    assert_eq!(lent_today(&owner).await, 0);
+
+    owner_op(&hub, "work_execute", json!({ "receipt": receipt["id"] })).await;
+    assert!(
+        until(30, async || lent_today(&owner).await == 2).await,
+        "both ran on the owner's sign-in: {}",
+        lent_today(&owner).await
+    );
 }

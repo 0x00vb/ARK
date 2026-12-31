@@ -76,15 +76,18 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //   ark.newAgent({ open({ location, anchor }), start({ location, text, images }), assistant })
 //     What the sidebar's + does: make an agent and open its chat. Without it, + starts a chat.
 //     `location.folder`, when set, is the picked project's folder: the agent's own folder.
-//     `assistant: false` leaves the built-in assistant out of the sidebar: the window opens
-//     the latest agent. With none, `start` gives the first screen (a message box): it makes an
-//     agent and sends the message, resolving true when taken and false when the person turned
-//     back, or throwing. `images` are `{ path, name, url }`, already in `location`'s project.
+//     `assistant: false` says there is no chat without an agent: the window opens the agent
+//     shown last, else the latest one. With none, `start` gives the first screen (a message
+//     box): it makes an agent and sends the message, resolving true when taken and false when
+//     the person turned back, or throwing. `images` are `{ path, name, url }`, already in
+//     `location`'s project.
 //     Without `start`, one New agent button.
 //
 //   ark.chatView(el, { submit(text), stop(), call(key, id), placeholder, model, files })
 //                      a conversation the app draws from its own records with the chat's
 //                      own view, so it looks and reads and behaves as a chat (ADR 0076).
+//                      `render(turns, { earlier })` puts `Show earlier turns` above them and calls
+//                      `earlier` on a click.
 //                      Returns `{ render(turns, { empty }), reset(), input, actions, focus(),
 //                      set(text), addLine(text, { focus }), addImages(items), stashImages(),
 //                      restoreImages(kept), uploads,

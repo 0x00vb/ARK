@@ -391,6 +391,10 @@ impl Provider for LentModel {
         Cli::of(self.provider.split('~').next().unwrap_or("")).map(Cli::context_window)
     }
 
+    fn may_be_lent(&self) -> bool {
+        true
+    }
+
     fn caches_system_prompt_whole(&self) -> bool {
         self.provider.starts_with("claude")
     }

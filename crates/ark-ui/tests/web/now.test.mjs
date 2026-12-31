@@ -402,6 +402,7 @@ const work = () => ({
   items: [
     ticket("w-pay", "Fix the pay button", "mia", "t-pay", { log: [
       step(30, "user", "gave it to mia"),
+      step(25, "mia", "gave it to the person"),
       step(20, "mia", "The button posts twice. I am reading https://example.com/forms before changing it.", "comment"),
       step(8, "mia", "moved it to Working"),
     ] }),
@@ -445,10 +446,11 @@ test("comments and activity read oldest first, and new ones arrive on their own"
   await workRow(page, "Fix the pay button").click();
   await panel(page).locator(".work-comment").waitFor();
   const kinds = () => panel(page).locator(".work-log > li").evaluateAll((all) => all.map((li) => li.className));
-  assert.deepEqual(await kinds(), ["work-step", "work-comment", "work-step"]);
+  assert.deepEqual(await kinds(), ["work-step", "work-step", "work-comment", "work-step"]);
+  assert.match(await panel(page).locator(".work-step").nth(1).textContent(), /^Mia gave it to you/);
   assert.equal(await panel(page).locator(".work-comment .work-by").textContent(), "Mia");
   assert.equal(await panel(page).locator(".work-comment a").getAttribute("href"), "https://example.com/forms");
-  assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to mia30m$/);
+  assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to Mia(now|.*\d:\d\d.*)$/);
   await shoot(page, "now-ticket");
   // At the end, it follows.
   const pane = page.locator("#pane .pane-body");
@@ -466,6 +468,45 @@ test("comments and activity read oldest first, and new ones arrive on their own"
   await panel(page).locator(".work-comment").nth(8).waitFor();
   assert.equal(await pane.evaluate((el) => el.scrollTop), 0);
 }));
+
+for (const dark of [false, true]) for (const width of [1280, 390]) {
+  const look = `${width}-${dark ? "dark" : "light"}`;
+  const picture = async (page, name) => { if (process.env.TASKS_SHOTS) await page.screenshot({ path: resolve(process.env.TASKS_SHOTS, `${name}-${look}.png`) }); };
+  test(`${look}: Tasks says what it needs from you, in the words Now shows`, () => working(async (page, { data, changed }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    data.items.push(asked);
+    changed();
+    const now = page.getByRole("region", { name: "Needs you" }).locator(".now-row", { hasText: "January 1" });
+    await now.waitFor();
+    const words = await now.locator(".now-sub").textContent();
+    await page.evaluate(() => window.ark.openView("plan"));
+    const row = page.locator(".task-row", { hasText: "January 1" });
+    await row.waitFor();
+    assert.equal(await row.locator(".task-why").textContent(), words);
+    // Read in one go: the list is drawn again as its reads arrive.
+    const [title, why] = await row.evaluate((el) => [".task-title", ".task-why"].map((part) => el.querySelector(part).getBoundingClientRect().toJSON()));
+    assert.ok(why.y >= title.y + title.height - 1 && Math.abs(why.x - title.x) < 1, "under its title");
+    await picture(page, "tasks");
+  }));
+
+  test(`${look}: a ticket's history reads names, says a repeated step once and tells the time`, () => working(async (page, { data, changed }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    const ago = (ms, by, text) => ({ at_ms: Date.now() - ms, by, text });
+    data.items[0].log = [ago(600_000, "user", "gave it to mia"), ago(300_000, "mia", "took it"), ago(56_000, "mia", "took it")];
+    changed();
+    await workRow(page, "Fix the pay button").click();
+    const steps = panel(page).locator(".work-step");
+    await page.waitForFunction(() => document.querySelectorAll(".work-step").length === 2);
+    assert.match(await steps.first().locator("span").textContent(), /^You gave it to Mia$/);
+    assert.match(await steps.first().locator("time").textContent(), /\d:\d\d/);
+    assert.equal(await steps.last().locator("time").textContent(), "now");
+    // Nothing else changes: the minute passing is enough.
+    await page.waitForFunction(() => /\d:\d\d/.test([...document.querySelectorAll(".work-step time")].at(-1).textContent), null, { timeout: 15_000 });
+    await picture(page, "history");
+  }));
+}
 
 test("work with no ticket opens the same panel from the run, with nothing to edit", () => working(async (page, { opened }) => {
   await workRow(page, "Why is the oven slow?").click();
@@ -493,6 +534,24 @@ test("a task due today is not in Now; one that waits opens its ticket beside Now
   await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Pick a supplier");
   assert.equal(await panel(page).locator(".task-need p").textContent(), "Which of the two?");
   assert.equal(await page.locator(".now-col").isVisible(), true, "Now stays where it is");
+}));
+
+// As an older computer sends it, with no `status`: the page reads it by the runtime's rule.
+const asked = { id: "w-q", board: "b1", title: "Decide: open on January 1?", note: "\nThe shop was closed last year.\nSay yes or no.", state: "todo", owner: "user", by: "mia", tasks: [], created_ms: at(10), log: [] };
+test("a question an agent left in To do is under Needs you with its note, and opens the ticket and the asker's chat", () => working(async (page, { data, changed, opened }) => {
+  data.items.push(asked, { ...asked, id: "w-own", title: "Buy stamps", by: "user" });
+  changed();
+  const needs = page.getByRole("region", { name: "Needs you" });
+  const waits = needs.locator(".now-row", { hasText: "January 1" });
+  await waits.waitFor();
+  assert.equal(await waits.locator(".now-sub").textContent(), "The shop was closed last year.");
+  assert.equal(await waits.locator(".agent-face").count(), 1, "the face of who asked");
+  assert.equal(await needs.getByText("Buy stamps").count(), 0);
+  await waits.click();
+  await panel(page).waitFor();
+  assert.equal(await titleOf(page), "Decide: open on January 1?");
+  await panel(page).locator(".task-need").getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual((await opened()).map((o) => o.slice(0, 2)), [["agent", "mia"]]);
 }));
 
 test("Escape on the row closes the panel, and a ticket deleted meanwhile takes it away", () => working(async (page, { data, changed }) => {
@@ -526,18 +585,43 @@ test("pictures of the panel on a phone", () => working(async (page) => {
 }, { width: 390, coarse: true }));
 
 for (const width of [1180, 390]) {
-  const team = agents.map((a) => (a.name === "leo" || a.name === "Leo" || a.title === "Leo"
-    ? { ...a, state: "working", running: ["t-1"], live: [{ title: "Write the menu for January" }], waiting: { words: "Waiting for the tests", since_ms: Date.now() - 4 * 60_000 - 5000 } } : a));
-  test(`Now says an agent waits for a command, and stops saying it, at ${width}`, () => fixture(async (page, { emit }) => {
-    const sub = page.locator(".now-row .now-sub", { hasText: "Leo" });
-    await sub.first().waitFor();
-    await shoot(page, `now-waiting-${width}`);
-    assert.equal(await sub.first().textContent(), "Waiting for the tests, 4 min · Leo");
-    await sub.first().click();
-    assert.equal(await panel(page).locator(".work-doing").textContent(), "Waiting for the tests, 4 min");
-    await page.locator("#close-pane").click();
-    delete team.find((a) => a.title === "Leo").waiting;
-    emit({ kind: "orch", event: { type: "agent" } });
-    await page.waitForFunction(() => !document.querySelector("[data-wait-since]"));
-  }, { team, width, coarse: width === 390 }));
+  test(`Now says an agent waits for a command, and stops saying it, at ${width}`, () => {
+    // The clock starts with the test, not when the file is read.
+    const team = agents.map((a) => (a.name === "leo" || a.name === "Leo" || a.title === "Leo"
+      ? { ...a, state: "working", running: ["t-1"], live: [{ title: "Write the menu for January" }], waiting: { words: "Waiting for the tests", since_ms: Date.now() - 4 * 60_000 - 5000 } } : a));
+    return fixture(async (page, { emit }) => {
+      const sub = page.locator(".now-row .now-sub", { hasText: "Leo" });
+      await sub.first().waitFor();
+      await shoot(page, `now-waiting-${width}`);
+      assert.equal(await sub.first().textContent(), "Waiting for the tests, 4 min · Leo");
+      await sub.first().click();
+      assert.equal(await panel(page).locator(".work-doing").textContent(), "Waiting for the tests, 4 min");
+      await page.locator("#close-pane").click();
+      delete team.find((a) => a.title === "Leo").waiting;
+      emit({ kind: "orch", event: { type: "agent" } });
+      await page.waitForFunction(() => !document.querySelector("[data-wait-since]"));
+    }, { team, width, coarse: width === 390 });
+  });
 }
+
+const LIMIT = "Waiting for Claude, until 03:20";
+const waitingTeam = [agent("mia", "Mia", { state: "running", running: ["t-1"], waiting: { words: LIMIT } }), ...agents.slice(1)];
+// Only its own project answers with it, as the runtime does.
+const waitingBoard = ({ project }) => project !== "a" ? { boards: [], items: [], tasks: {}, agents: [] } : ({
+  boards: [{ id: "b", goal: "This week", updated_at: at(0) }],
+  items: [{ id: "w-1", board: "b", title: "Sort this week's orders by town", owner: "mia", state: "doing", status: "doing", tasks: ["t-1"], log: [], note: "", updated_ms: at(1), created_ms: at(2) }],
+  tasks: { "t-1": { owner: "mia", state: "queued", waits: LIMIT, objective: "Sort this week's orders by town", view: { word: "Queued", ended: false, working: false, needs_you: false }, outputs: [] } },
+  agents: [{ name: "mia", title: "Mia", state: "running" }],
+});
+
+test("work at a usage limit says until when it waits, on Now and on its ticket", () => fixture(async (page) => {
+  const work = page.locator(".now-row", { hasText: "Sort this week's orders" });
+  await work.filter({ hasText: LIMIT }).waitFor();
+  assert.doesNotMatch(await work.textContent(), /\d+ min/, "it says when it ends, not how long it has been");
+  await shoot(page, "now");
+  await work.click();
+  const doing = page.locator(".task-form .work-doing");
+  await doing.waitFor();
+  assert.equal(await doing.textContent(), LIMIT);
+  await shoot(page, "ticket");
+}, { team: waitingTeam, board: waitingBoard }));

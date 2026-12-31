@@ -313,7 +313,8 @@ impl Host {
         let host = self.clone();
         let gid = id.to_string();
         let first = to.clone();
-        tokio::spawn(async move { host.group_run(gid, first).await });
+        let owners = owners_call();
+        tokio::spawn(started_by_owner(owners, host.group_run(gid, first)));
         Ok(json!({ "message": message, "to": to, "by": by }))
     }
 

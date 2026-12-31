@@ -21,58 +21,56 @@ use crate::{Completion, Message, Provider, Result, TextSink, ToolDef, WebHit};
 pub struct Capacity {
     /// Requests in flight at once.
     pub max_concurrent: usize,
+    /// Up to how many that goes while the provider answers, and it comes down when the
+    /// provider refuses. `None`: it stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<usize>,
     /// Minimum time between the starts of two requests, in milliseconds (0: none).
     #[serde(default)]
     pub min_interval_ms: u64,
-    /// Vendor sessions kept open at once (subscriptions only). The least recently used idle
-    /// one is released when a new one would go over.
-    #[serde(default = "default_sessions")]
-    pub max_sessions: usize,
 }
 
-/// How many tasks run at once: one per GiB of memory this process may use, 4 to 16, as each holds
-/// a context and runs commands. An account keeps as many vendor sessions open: with fewer, a task
-/// that runs a command would lose its session and send its whole context again.
-pub fn tasks_at_once() -> usize {
-    ark_os::memory::gib().clamp(4, 16) as usize
+tokio::task_local! {
+    static BEHIND: ();
 }
 
-fn default_sessions() -> usize {
-    tasks_at_once()
+/// Runs `work`, which no person waits on, behind the person's own: of all such requests only
+/// one at a time stands in an account's line, so a person's is at most one place from its front.
+pub async fn behind<F: std::future::Future>(work: F) -> F::Output {
+    BEHIND.scope((), work).await
 }
 
 impl Capacity {
     pub fn concurrent(n: usize) -> Self {
         Capacity {
             max_concurrent: n.max(1),
+            most: None,
             min_interval_ms: 0,
-            max_sessions: default_sessions(),
         }
     }
     pub fn with_min_interval(mut self, ms: u64) -> Self {
         self.min_interval_ms = ms;
         self
     }
-    pub fn with_max_sessions(mut self, n: usize) -> Self {
-        self.max_sessions = n.max(1);
-        self
-    }
 
-    /// The default for a provider name, overridable with `ARK_<NAME>_CONCURRENCY` (for
-    /// example `ARK_CLAUDE_CONCURRENCY=3`). Subscriptions get 8 requests at a time; local
-    /// and API providers 4.
+    /// The default for a provider name. A subscription starts at 8 requests at a time and goes
+    /// as high as it answers; local and API providers go no higher than 4, so an API key is
+    /// never spent faster by itself. `ARK_<NAME>_CONCURRENCY` (for example
+    /// `ARK_CLAUDE_CONCURRENCY=3`) sets a number that stays.
     pub fn for_provider(name: &str) -> Self {
         let name = crate::accounts::provider(name);
-        let base = match name {
-            "claude" | "codex" | "opencode" => 8,
-            _ => 4,
-        };
         let var = format!("ARK_{}_CONCURRENCY", name.to_ascii_uppercase());
-        let n = std::env::var(var)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(base);
-        Capacity::concurrent(n)
+        if let Some(n) = std::env::var(var).ok().and_then(|v| v.parse().ok()) {
+            return Capacity::concurrent(n);
+        }
+        let (start, most) = match name {
+            "claude" | "codex" | "opencode" => (8, usize::MAX),
+            _ => (4, 4),
+        };
+        Capacity {
+            most: Some(most),
+            ..Capacity::concurrent(start)
+        }
     }
 }
 
@@ -101,6 +99,9 @@ pub struct Limiter {
     account: String,
     capacity: Capacity,
     slots: Arc<Semaphore>,
+    allowed: Arc<Mutex<Allowed>>,
+    /// Where requests made [`behind`] wait before they join the line for a slot.
+    behind: tokio::sync::Mutex<()>,
     waiting: AtomicUsize,
     started: AtomicU64,
     /// When the last request started, for `min_interval_ms`.
@@ -109,9 +110,31 @@ pub struct Limiter {
     cool_until: Mutex<Option<Instant>>,
 }
 
+/// How many requests an account takes at once, as of now.
+struct Allowed {
+    limit: usize,
+    /// Answers since `limit` last changed.
+    answered: usize,
+    /// Slots in use that go away when they free: `limit` came down under them.
+    owed: usize,
+}
+
 /// A slot in a [`Limiter`]. The slot frees when this is dropped.
 pub struct Permit {
-    _permit: OwnedSemaphorePermit,
+    permit: Option<OwnedSemaphorePermit>,
+    allowed: Arc<Mutex<Allowed>>,
+}
+
+impl Drop for Permit {
+    fn drop(&mut self) {
+        let mut allowed = self.allowed.lock().unwrap();
+        if allowed.owed > 0 {
+            allowed.owed -= 1;
+            if let Some(permit) = self.permit.take() {
+                permit.forget();
+            }
+        }
+    }
 }
 
 impl Limiter {
@@ -119,7 +142,13 @@ impl Limiter {
         Limiter {
             account: account.into(),
             slots: Arc::new(Semaphore::new(capacity.max_concurrent.max(1))),
+            allowed: Arc::new(Mutex::new(Allowed {
+                limit: capacity.max_concurrent.max(1),
+                answered: 0,
+                owed: 0,
+            })),
             capacity,
+            behind: tokio::sync::Mutex::new(()),
             waiting: AtomicUsize::new(0),
             started: AtomicU64::new(0),
             last_start: tokio::sync::Mutex::new(None),
@@ -138,12 +167,17 @@ impl Limiter {
     /// Wait for a slot, then for the minimum interval and any cool-down.
     pub async fn acquire(&self) -> Permit {
         self.waiting.fetch_add(1, Ordering::SeqCst);
+        let line = match BEHIND.try_with(|_| ()) {
+            Ok(()) => Some(self.behind.lock().await),
+            Err(_) => None,
+        };
         let permit = self
             .slots
             .clone()
             .acquire_owned()
             .await
             .expect("the limiter's semaphore is never closed");
+        drop(line);
         {
             let mut last = self.last_start.lock().await;
             let cool = *self.cool_until.lock().unwrap();
@@ -162,7 +196,10 @@ impl Limiter {
         }
         self.waiting.fetch_sub(1, Ordering::SeqCst);
         self.started.fetch_add(1, Ordering::SeqCst);
-        Permit { _permit: permit }
+        Permit {
+            permit: Some(permit),
+            allowed: self.allowed.clone(),
+        }
     }
 
     /// Hold every request back for `wait` (the provider said it is rate limited).
@@ -174,8 +211,50 @@ impl Limiter {
         }
     }
 
+    /// What a request came back with. An answer while others wait counts towards one more at
+    /// once (one more for each full round of answers); a refusal for too many halves it and
+    /// holds every request back.
+    pub(crate) fn answered<T>(&self, result: &Result<T>) {
+        let wait = result.as_ref().err().and_then(rate_limit_wait);
+        if let Some(most) = self.capacity.most {
+            let cooling = self
+                .cool_until
+                .lock()
+                .unwrap()
+                .is_some_and(|t| t > Instant::now());
+            let mut allowed = self.allowed.lock().unwrap();
+            if wait.is_some() {
+                // Requests sent together are refused together: that counts once.
+                if !cooling {
+                    let fewer = (allowed.limit / 2).max(1);
+                    let cut = allowed.limit - fewer;
+                    allowed.owed += cut - self.slots.forget_permits(cut);
+                    allowed.limit = fewer;
+                    allowed.answered = 0;
+                }
+            } else if result.is_ok() && self.waiting.load(Ordering::SeqCst) > 0 {
+                allowed.answered += 1;
+                if allowed.answered >= allowed.limit && allowed.limit < most {
+                    allowed.limit += 1;
+                    allowed.answered = 0;
+                    if allowed.owed > 0 {
+                        allowed.owed -= 1;
+                    } else {
+                        self.slots.add_permits(1);
+                    }
+                }
+            }
+        }
+        if let Some(wait) = wait {
+            self.cool_down(wait);
+        }
+    }
+
     pub fn snapshot(&self) -> CapacitySnapshot {
-        let max = self.capacity.max_concurrent.max(1);
+        let (max, owed) = {
+            let allowed = self.allowed.lock().unwrap();
+            (allowed.limit, allowed.owed)
+        };
         let cooling_ms = self
             .cool_until
             .lock()
@@ -186,7 +265,7 @@ impl Limiter {
         CapacitySnapshot {
             account: self.account.clone(),
             max_concurrent: max,
-            in_flight: max - self.slots.available_permits().min(max),
+            in_flight: (max + owed).saturating_sub(self.slots.available_permits()),
             waiting: self.waiting.load(Ordering::SeqCst),
             started: self.started.load(Ordering::SeqCst),
             cooling_ms,
@@ -196,7 +275,7 @@ impl Limiter {
 }
 
 /// When a failed call says the account is out of requests for now, how long to hold back.
-pub(crate) fn rate_limit_wait(e: &crate::ProviderError) -> Option<Duration> {
+fn rate_limit_wait(e: &crate::ProviderError) -> Option<Duration> {
     match e {
         crate::ProviderError::Status {
             status: 429,
@@ -225,9 +304,6 @@ impl Limited {
 
 #[async_trait]
 impl Provider for Limited {
-    fn host_controls_tools(&self) -> bool {
-        self.inner.host_controls_tools()
-    }
     fn connection_revision(&self) -> u64 {
         self.inner.connection_revision()
     }
@@ -256,6 +332,9 @@ impl Provider for Limited {
     fn caches_system_prompt_whole(&self) -> bool {
         self.inner.caches_system_prompt_whole()
     }
+    fn may_be_lent(&self) -> bool {
+        self.inner.may_be_lent()
+    }
     async fn complete(
         &self,
         system: &str,
@@ -264,9 +343,7 @@ impl Provider for Limited {
     ) -> Result<Completion> {
         let _slot = self.limiter.acquire().await;
         let r = self.inner.complete(system, messages, tools).await;
-        if let Some(wait) = r.as_ref().err().and_then(rate_limit_wait) {
-            self.limiter.cool_down(wait);
-        }
+        self.limiter.answered(&r);
         r
     }
 
@@ -282,9 +359,7 @@ impl Provider for Limited {
             .inner
             .complete_streaming(system, messages, tools, on_text)
             .await;
-        if let Some(wait) = r.as_ref().err().and_then(rate_limit_wait) {
-            self.limiter.cool_down(wait);
-        }
+        self.limiter.answered(&r);
         r
     }
 
@@ -337,6 +412,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_persons_request_does_not_wait_behind_the_agents() {
+        let limiter = Arc::new(Limiter::new("acct", Capacity::concurrent(1)));
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let held = limiter.acquire().await;
+        let mut jobs = Vec::new();
+        for who in ["agent", "agent", "agent", "person"] {
+            let (l, order) = (limiter.clone(), order.clone());
+            let job = async move {
+                let _p = l.acquire().await;
+                order.lock().unwrap().push(who);
+            };
+            jobs.push(match who {
+                "agent" => tokio::spawn(behind(job)),
+                _ => tokio::spawn(job),
+            });
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(held);
+        for j in jobs {
+            j.await.unwrap();
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["agent", "person", "agent", "agent"]
+        );
+    }
+
+    #[tokio::test]
     async fn min_interval_spaces_starts() {
         let limiter = Limiter::new("acct", Capacity::concurrent(4).with_min_interval(30));
         let t = Instant::now();
@@ -365,6 +468,55 @@ mod tests {
         assert_eq!(c.content, "hi");
         assert_eq!(p.model_id(), "m");
         assert_eq!(limiter.snapshot().started, 1);
+    }
+
+    #[tokio::test]
+    async fn more_at_once_while_it_answers_and_fewer_when_it_refuses() {
+        let limiter = |capacity| Arc::new(Limiter::new("a", capacity));
+        let grows = limiter(Capacity {
+            most: Some(usize::MAX),
+            ..Capacity::concurrent(8)
+        });
+        let stays = limiter(Capacity::concurrent(8));
+        let answer: Result<()> = Ok(());
+        let refusal: Result<()> = Err(crate::ProviderError::Status {
+            provider: "x".into(),
+            status: 429,
+            detail: String::new(),
+            retry_after: Some(Duration::from_secs(60)),
+        });
+        for (l, up, down) in [(grows, 9, 4), (stays, 8, 8)] {
+            let mut held = Vec::new();
+            for _ in 0..8 {
+                held.push(l.acquire().await);
+            }
+            let jobs: Vec<_> = (0..4)
+                .map(|_| {
+                    let l = l.clone();
+                    tokio::spawn(async move {
+                        let _slot = l.acquire().await;
+                        std::future::pending::<()>().await
+                    })
+                })
+                .collect();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            for _ in 0..8 {
+                l.answered(&answer);
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            assert_eq!(l.snapshot().max_concurrent, up);
+            assert_eq!(l.snapshot().in_flight, up);
+            l.answered(&refusal);
+            l.answered(&refusal);
+            assert_eq!(l.snapshot().max_concurrent, down);
+            drop(held);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            // Those that waited hold a slot and wait out the cool-down.
+            assert!(l.snapshot().in_flight <= down);
+            jobs.iter().for_each(|job| job.abort());
+        }
+        assert_eq!(Capacity::for_provider("claude").most, Some(usize::MAX));
+        assert_eq!(Capacity::for_provider("ollama").most, Some(4));
     }
 
     #[test]

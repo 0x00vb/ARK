@@ -76,6 +76,7 @@ pub enum SignInHeld {
 
 tokio::task_local! {
     static PEER: bool;
+    static OWNERS: bool;
 }
 
 /// Run `call` as one another computer's hub or team made (`peer`), not the person's own client:
@@ -87,6 +88,19 @@ pub async fn serving<F: std::future::Future>(peer: bool, call: F) -> F::Output {
 /// Whether the running call is another computer's ([`serving`]).
 pub fn serving_peer() -> bool {
     PEER.try_with(|peer| *peer).unwrap_or(false)
+}
+
+/// Run `call` as the owner of this ARK's (`own`), or as somebody else's: only the first may use
+/// a sign-in another computer lends (ADR 0149). Said where who is calling is known: the app's
+/// window, a signed-in device, the terminal, a joined computer, and a run from its record. The
+/// mark does not cross a `tokio::spawn`.
+pub async fn started_by_owner<F: std::future::Future>(own: bool, call: F) -> F::Output {
+    OWNERS.scope(own, call).await
+}
+
+/// Whether the running call is the owner's, as [`started_by_owner`] said. Not said is no.
+pub fn owners_call() -> bool {
+    OWNERS.try_with(|own| *own).unwrap_or(false)
 }
 
 /// Who a turn's tools act for.

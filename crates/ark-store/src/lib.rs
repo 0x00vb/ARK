@@ -17,6 +17,7 @@
 //! filtering. That keeps the schema stable while `ark-core` evolves, and keeps the store
 //! completely agnostic to any domain.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -25,6 +26,15 @@ use ark_core::{
 };
 use rusqlite::Connection;
 use time::OffsetDateTime;
+
+/// A stored time column in the order things happened, for `ORDER BY` and the indexes under it.
+/// RFC 3339 cuts the last zeros of a second, so as text `.12Z` sorts after `.120003Z`; without
+/// the `Z` it does not.
+macro_rules! by_time {
+    ($column:literal) => {
+        concat!("rtrim(", $column, ",'Z')")
+    };
+}
 
 mod error;
 mod index;
@@ -515,23 +525,24 @@ impl Store {
                  at TEXT NOT NULL, json TEXT NOT NULL);
              -- The lookups every turn makes; without them each one scans its table, so a
              -- turn gets slower as the project grows.
-             CREATE INDEX IF NOT EXISTS cards_by_digest
-                 ON evidence_cards(project_id, call_digest, created_at);
-             CREATE INDEX IF NOT EXISTS cards_by_time ON evidence_cards(project_id, created_at);
-             CREATE INDEX IF NOT EXISTS invocations_by_time ON invocations(project_id, created_at);
              CREATE INDEX IF NOT EXISTS invocations_by_status ON invocations(status);
-             CREATE INDEX IF NOT EXISTS artifacts_by_time ON artifacts(project_id, created_at);
-             CREATE INDEX IF NOT EXISTS sessions_by_project ON sessions(project_id, updated_at);
-             CREATE INDEX IF NOT EXISTS notes_by_time ON notes(project_id, created_at);
-             CREATE INDEX IF NOT EXISTS records_by_scope ON records(kind, scope, updated_at);
              CREATE INDEX IF NOT EXISTS records_by_scope_id ON records(kind, scope, id);
              CREATE INDEX IF NOT EXISTS section_rows ON records(scope,
                  json_extract(json,'$.section'), json_extract(json,'$.seq') DESC, id)
                  WHERE kind='section_row';
              CREATE INDEX IF NOT EXISTS tasks_by_finish ON records(
                  json_extract(json,'$.finished_ms')) WHERE kind='orch_task';
-             CREATE INDEX IF NOT EXISTS events_by_stream ON events(stream, seq);",
+             CREATE INDEX IF NOT EXISTS events_by_stream ON events(stream, seq);
+             CREATE INDEX IF NOT EXISTS events_by_task ON events(stream,
+                 json_extract(json,'$.task'));
+             CREATE INDEX IF NOT EXISTS events_by_from_task ON events(stream,
+                 json_extract(json,'$.from_task'))
+                 WHERE json_extract(json,'$.from_task') IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS events_from_person ON events(stream,
+                 json_extract(json,'$.to')) WHERE json_extract(json,'$.from')='user';",
             )?;
+            db.execute_batch(TIME_INDEXES)?;
+            db.execute_batch(HANDOFF_INDEX)?;
             migrate_research_state(&db)?;
             migrate_immutable(&db)?;
             migrate_record_watches(&db)?;
@@ -900,7 +911,11 @@ impl Store {
 
     pub fn list_projects(&self) -> Result<Vec<Project>> {
         let db = self.db.lock().unwrap();
-        let mut stmt = db.prepare("SELECT json FROM projects ORDER BY created_at DESC")?;
+        let mut stmt = db.prepare(concat!(
+            "SELECT json FROM projects ORDER BY ",
+            by_time!("created_at"),
+            " DESC"
+        ))?;
         let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
         collect(rows)
     }
@@ -1075,7 +1090,7 @@ impl Store {
     pub fn resolve_artifact(&self, project: &ProjectId, needle: &str) -> Result<Option<Artifact>> {
         use rusqlite::OptionalExtension;
         let db = self.db.lock().unwrap();
-        let value: Option<String> = db.query_row("SELECT json FROM artifacts WHERE project_id=?1 AND (id=?2 OR substr(id,1,length(?2))=?2 OR json_extract(json,'$.name')=?2) ORDER BY created_at DESC LIMIT 1", rusqlite::params![project.as_str(), needle], |row| row.get(0)).optional()?;
+        let value: Option<String> = db.query_row(concat!("SELECT json FROM artifacts WHERE project_id=?1 AND (id=?2 OR substr(id,1,length(?2))=?2 OR json_extract(json,'$.name')=?2) ORDER BY ", by_time!("created_at"), " DESC LIMIT 1"), rusqlite::params![project.as_str(), needle], |row| row.get(0)).optional()?;
         value
             .map(|value| serde_json::from_str(&value).map_err(Into::into))
             .transpose()
@@ -1083,8 +1098,11 @@ impl Store {
 
     pub fn list_artifacts(&self, project: &ProjectId) -> Result<Vec<Artifact>> {
         let db = self.db.lock().unwrap();
-        let mut stmt =
-            db.prepare("SELECT json FROM artifacts WHERE project_id=?1 ORDER BY created_at DESC")?;
+        let mut stmt = db.prepare(concat!(
+            "SELECT json FROM artifacts WHERE project_id=?1 ORDER BY ",
+            by_time!("created_at"),
+            " DESC"
+        ))?;
         let rows = stmt.query_map([project.as_str()], |r| r.get::<_, String>(0))?;
         collect(rows)
     }
@@ -1204,8 +1222,11 @@ impl Store {
 
     pub fn list_invocations(&self, project: &ProjectId) -> Result<Vec<Invocation>> {
         let db = self.db.lock().unwrap();
-        let mut stmt =
-            db.prepare("SELECT json FROM invocations WHERE project_id=?1 ORDER BY created_at ASC")?;
+        let mut stmt = db.prepare(concat!(
+            "SELECT json FROM invocations WHERE project_id=?1 ORDER BY ",
+            by_time!("created_at"),
+            " ASC"
+        ))?;
         let rows = stmt.query_map([project.as_str()], |r| r.get::<_, String>(0))?;
         collect(rows)
     }
@@ -1218,10 +1239,12 @@ impl Store {
         work: &str,
     ) -> Result<Vec<Invocation>> {
         let db = self.db.lock().unwrap();
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare(concat!(
             "SELECT json FROM invocations WHERE project_id=?1 AND json_extract(json, '$.work')=?2
-             ORDER BY created_at ASC",
-        )?;
+             ORDER BY ",
+            by_time!("created_at"),
+            " ASC"
+        ))?;
         let rows = stmt.query_map(rusqlite::params![project.as_str(), work], |r| {
             r.get::<_, String>(0)
         })?;
@@ -1236,13 +1259,15 @@ impl Store {
         limit: usize,
     ) -> Result<Vec<Invocation>> {
         let db = self.db.lock().unwrap();
-        let mut stmt = db.prepare(
+        let mut stmt = db.prepare(concat!(
             "SELECT json FROM invocations
              WHERE project_id=?1
                AND substr(json_extract(json, '$.work'), 1, length(?2))=?2
                AND json_array_length(json_extract(json, '$.produced')) > 0
-             ORDER BY created_at DESC LIMIT ?3",
-        )?;
+             ORDER BY ",
+            by_time!("created_at"),
+            " DESC LIMIT ?3"
+        ))?;
         let rows = stmt.query_map(
             rusqlite::params![project.as_str(), prefix, limit as i64],
             |row| row.get::<_, String>(0),
@@ -1330,6 +1355,30 @@ impl Store {
         ))
     }
 
+    /// What the agent said when it made each of these calls ([`Invocation::narration`]), by id.
+    /// Calls with no words are left out.
+    pub fn invocation_narrations(
+        &self,
+        project: &ProjectId,
+        ids: &[&str],
+    ) -> Result<HashMap<String, String>> {
+        use rusqlite::OptionalExtension;
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(
+            "SELECT json_extract(json, '$.narration') FROM invocations WHERE project_id=?1 AND id=?2",
+        )?;
+        let mut out = HashMap::new();
+        for id in ids {
+            let words: Option<Option<String>> = stmt
+                .query_row([project.as_str(), id], |r| r.get(0))
+                .optional()?;
+            if let Some(words) = words.flatten() {
+                out.insert(id.to_string(), words);
+            }
+        }
+        Ok(out)
+    }
+
     /// Resolve an invocation by full or short id prefix (as shown in `[inv:1a2b3c]`).
     pub fn resolve_invocation(
         &self,
@@ -1356,8 +1405,11 @@ impl Store {
 
     pub fn list_notes(&self, project: &ProjectId) -> Result<Vec<Note>> {
         let db = self.db.lock().unwrap();
-        let mut stmt =
-            db.prepare("SELECT json FROM notes WHERE project_id=?1 ORDER BY created_at ASC")?;
+        let mut stmt = db.prepare(concat!(
+            "SELECT json FROM notes WHERE project_id=?1 ORDER BY ",
+            by_time!("created_at"),
+            " ASC"
+        ))?;
         let rows = stmt.query_map([project.as_str()], |r| r.get::<_, String>(0))?;
         collect(rows)
     }
@@ -1417,9 +1469,11 @@ impl Store {
 
     pub fn list_evidence_cards(&self, project: &ProjectId) -> Result<Vec<EvidenceCard>> {
         let db = self.db.lock().unwrap();
-        let mut stmt = db.prepare(
-            "SELECT json FROM evidence_cards WHERE project_id=?1 ORDER BY created_at ASC",
-        )?;
+        let mut stmt = db.prepare(concat!(
+            "SELECT json FROM evidence_cards WHERE project_id=?1 ORDER BY ",
+            by_time!("created_at"),
+            " ASC"
+        ))?;
         let rows = stmt.query_map([project.as_str()], |r| r.get::<_, String>(0))?;
         collect(rows)
     }
@@ -1447,7 +1501,11 @@ impl Store {
     ) -> Result<Option<EvidenceCard>> {
         let db = self.db.lock().unwrap();
         one(db.query_row(
-            "SELECT json FROM evidence_cards WHERE project_id=?1 AND call_digest=?2 ORDER BY created_at DESC LIMIT 1",
+            concat!(
+                "SELECT json FROM evidence_cards WHERE project_id=?1 AND call_digest=?2 ORDER BY ",
+                by_time!("created_at"),
+                " DESC LIMIT 1"
+            ),
             [project.as_str(), call_digest],
             |r| r.get::<_, String>(0),
         ))
@@ -1536,13 +1594,20 @@ impl Store {
         let db = self.db.lock().unwrap();
         match project {
             Some(p) => {
-                let mut stmt = db.prepare("SELECT json FROM sessions WHERE project_id=?1 ORDER BY updated_at DESC, rowid DESC")?;
+                let mut stmt = db.prepare(concat!(
+                    "SELECT json FROM sessions WHERE project_id=?1 ORDER BY ",
+                    by_time!("updated_at"),
+                    " DESC, rowid DESC"
+                ))?;
                 let rows = stmt.query_map([p.as_str()], |r| r.get::<_, String>(0))?;
                 collect(rows)
             }
             None => {
-                let mut stmt =
-                    db.prepare("SELECT json FROM sessions ORDER BY updated_at DESC, rowid DESC")?;
+                let mut stmt = db.prepare(concat!(
+                    "SELECT json FROM sessions ORDER BY ",
+                    by_time!("updated_at"),
+                    " DESC, rowid DESC"
+                ))?;
                 let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
                 collect(rows)
             }
@@ -1567,9 +1632,11 @@ impl Store {
     /// Resolve a session by full id or unique prefix.
     pub fn resolve_session(&self, needle: &str) -> Result<Option<serde_json::Value>> {
         let db = self.db.lock().unwrap();
-        let mut stmt = db.prepare(
-            "SELECT json FROM sessions WHERE id LIKE ?1 || '%' ORDER BY updated_at DESC LIMIT 2",
-        )?;
+        let mut stmt = db.prepare(concat!(
+            "SELECT json FROM sessions WHERE id LIKE ?1 || '%' ORDER BY ",
+            by_time!("updated_at"),
+            " DESC LIMIT 2"
+        ))?;
         let rows: Vec<serde_json::Value> =
             collect(stmt.query_map([needle], |r| r.get::<_, String>(0))?)?;
         Ok(if rows.len() == 1 {
@@ -1750,19 +1817,48 @@ impl Store {
         Ok(())
     }
 
+    /// One task of `project` for each kind of hand-off between agents: who asked, who does it
+    /// and where it stands. `read` says which records count; one that does not is passed over
+    /// for the next of its kind. The rest of a kind is not read, so finished work costs nothing.
+    pub fn one_task_per_handoff<T>(
+        &self,
+        project: &str,
+        mut read: impl FnMut(serde_json::Value) -> Option<T>,
+    ) -> Result<Vec<T>> {
+        let db = self.db.lock().unwrap();
+        let mut statement = db.prepare(HANDOFFS)?;
+        let mut found = Vec::new();
+        // Every kind is a JSON array, which sorts after the empty text.
+        let mut after = String::new();
+        'kinds: loop {
+            let mut rows = statement.query(rusqlite::params![project, after])?;
+            while let Some(row) = rows.next()? {
+                let value = serde_json::from_str(&row.get::<_, String>(1)?)?;
+                if let Some(task) = read(value) {
+                    after = row.get(0)?;
+                    found.push(task);
+                    continue 'kinds;
+                }
+            }
+            return Ok(found);
+        }
+    }
+
     /// Every task not finished, and every one finished at `since_ms` or later, oldest update first.
     /// Read through `tasks_by_finish`, so older history costs nothing.
     pub fn tasks_open_or_since(&self, since_ms: u64) -> Result<Vec<serde_json::Value>> {
         let db = self.db.lock().unwrap();
-        let mut statement = db.prepare(
+        let mut statement = db.prepare(concat!(
             "SELECT json FROM (\
              SELECT json,updated_at,rowid AS n FROM records INDEXED BY tasks_by_finish \
              WHERE kind='orch_task' AND json_extract(json,'$.finished_ms') IS NULL \
              UNION ALL \
              SELECT json,updated_at,rowid FROM records INDEXED BY tasks_by_finish \
              WHERE kind='orch_task' AND json_extract(json,'$.finished_ms')>=?1\
-             ) ORDER BY updated_at,n",
-        )?;
+             ) ORDER BY ",
+            by_time!("updated_at"),
+            ",n"
+        ))?;
         let since = since_ms.min(i64::MAX as u64) as i64;
         let rows = statement.query_map([since], |row| row.get::<_, String>(0))?;
         collect(rows)
@@ -2794,16 +2890,21 @@ impl Store {
         let db = self.db.lock().unwrap();
         match scope {
             Some(sc) => {
-                let mut stmt = db.prepare(
-                    "SELECT json FROM records WHERE kind=?1 AND scope=?2 ORDER BY updated_at, rowid",
-                )?;
+                let mut stmt = db.prepare(concat!(
+                    "SELECT json FROM records WHERE kind=?1 AND scope=?2 ORDER BY ",
+                    by_time!("updated_at"),
+                    ", rowid"
+                ))?;
                 let rows =
                     stmt.query_map(rusqlite::params![kind, sc], |r| r.get::<_, String>(0))?;
                 collect(rows)
             }
             None => {
-                let mut stmt = db
-                    .prepare("SELECT json FROM records WHERE kind=?1 ORDER BY updated_at, rowid")?;
+                let mut stmt = db.prepare(concat!(
+                    "SELECT json FROM records WHERE kind=?1 ORDER BY ",
+                    by_time!("updated_at"),
+                    ", rowid"
+                ))?;
                 let rows = stmt.query_map([kind], |r| r.get::<_, String>(0))?;
                 collect(rows)
             }
@@ -2867,7 +2968,119 @@ impl Store {
         }
         Ok(out)
     }
+
+    /// The events in `stream` that the person sent `to`, in order.
+    pub fn list_person_events(
+        &self,
+        stream: &str,
+        to: &str,
+    ) -> Result<Vec<(u64, serde_json::Value)>> {
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(PERSON_EVENTS)?;
+        let rows = stmt.query_map(rusqlite::params![stream, to], |r| {
+            Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
+
+    /// The events in `stream` that name one of `tasks` as their `task` or `from_task`, in
+    /// order.
+    pub fn list_task_events(
+        &self,
+        stream: &str,
+        tasks: &[&str],
+    ) -> Result<Vec<(u64, serde_json::Value)>> {
+        let tasks = serde_json::to_string(tasks)?;
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(TASK_EVENTS)?;
+        let rows = stmt.query_map(rusqlite::params![stream, tasks], |r| {
+            Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (seq, json) = r?;
+            out.push((seq, serde_json::from_str(&json)?));
+        }
+        Ok(out)
+    }
 }
+
+/// [`Store::list_person_events`].
+const PERSON_EVENTS: &str = "SELECT seq, json FROM events WHERE stream=?1 \
+     AND json_extract(json,'$.from')='user' AND json_extract(json,'$.to')=?2 ORDER BY seq";
+
+/// [`Store::list_task_events`]. One half per index: written as one `OR`, SQLite reads every
+/// event of the stream.
+const TASK_EVENTS: &str = "SELECT seq, json FROM events WHERE seq IN (\
+     SELECT seq FROM events WHERE stream=?1 \
+     AND json_extract(json,'$.task') IN (SELECT value FROM json_each(?2)) \
+     UNION ALL SELECT seq FROM events WHERE stream=?1 \
+     AND json_extract(json,'$.from_task') IN (SELECT value FROM json_each(?2))) \
+     ORDER BY seq";
+
+/// Who asked for a task, who does it and where it stands, as one value: its kind of hand-off.
+macro_rules! handoff {
+    () => {
+        "json_array(json_extract(json,'$.origin.agent'),json_extract(json,'$.owner'),\
+         json_extract(json,'$.state'))"
+    };
+}
+
+/// The index [`Store::one_task_per_handoff`] reads, of the tasks an agent asked for.
+const HANDOFF_INDEX: &str = concat!(
+    "CREATE INDEX IF NOT EXISTS tasks_by_handoff ON records(scope, ",
+    handoff!(),
+    ") WHERE kind='orch_task' AND json_extract(json,'$.origin.agent') IS NOT NULL;"
+);
+
+/// [`Store::one_task_per_handoff`]: the tasks of the kinds after `?2`, a kind at a time.
+const HANDOFFS: &str = concat!(
+    "SELECT ",
+    handoff!(),
+    ", json FROM records INDEXED BY tasks_by_handoff WHERE kind='orch_task' \
+     AND json_extract(json,'$.origin.agent') IS NOT NULL AND scope=?1 AND ",
+    handoff!(),
+    " > ?2 ORDER BY ",
+    handoff!()
+);
+
+/// The indexes that read in [`by_time`] order. They replace the ones on the written text.
+const TIME_INDEXES: &str = concat!(
+    "DROP INDEX IF EXISTS cards_by_digest;
+     DROP INDEX IF EXISTS cards_by_time;
+     DROP INDEX IF EXISTS invocations_by_time;
+     DROP INDEX IF EXISTS artifacts_by_time;
+     DROP INDEX IF EXISTS sessions_by_project;
+     DROP INDEX IF EXISTS notes_by_time;
+     DROP INDEX IF EXISTS records_by_scope;
+     CREATE INDEX IF NOT EXISTS cards_in_digest_order
+         ON evidence_cards(project_id, call_digest, ",
+    by_time!("created_at"),
+    ");
+     CREATE INDEX IF NOT EXISTS cards_in_order ON evidence_cards(project_id, ",
+    by_time!("created_at"),
+    ");
+     CREATE INDEX IF NOT EXISTS invocations_in_order ON invocations(project_id, ",
+    by_time!("created_at"),
+    ");
+     CREATE INDEX IF NOT EXISTS artifacts_in_order ON artifacts(project_id, ",
+    by_time!("created_at"),
+    ");
+     CREATE INDEX IF NOT EXISTS sessions_in_order ON sessions(project_id, ",
+    by_time!("updated_at"),
+    ");
+     CREATE INDEX IF NOT EXISTS notes_in_order ON notes(project_id, ",
+    by_time!("created_at"),
+    ");
+     CREATE INDEX IF NOT EXISTS records_in_order ON records(kind, scope, ",
+    by_time!("updated_at"),
+    ");"
+);
 
 fn rfc(t: time::OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339)
@@ -3210,6 +3423,69 @@ fn sweep_temp_blobs(objects: &Path) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_hand_off_of_each_kind_is_found_by_its_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let db = store.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {HANDOFFS}"))
+            .unwrap()
+            .query_map(["p", ""], |row| row.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // One seek past the last kind, and no sort.
+        assert_eq!(plan.len(), 1, "{plan:?}");
+        assert!(
+            plan[0].contains("tasks_by_handoff (scope=? AND <expr>>?)"),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn times_written_with_their_zeros_cut_read_in_the_order_they_happened() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        // The forms already on disk, in the order they happened.
+        let written = [
+            "2026-12-31T12:00:00Z",
+            "2026-12-31T12:00:00.000001Z",
+            "2026-12-31T12:00:00.1Z",
+            "2026-12-31T12:00:00.12Z",
+            "2026-12-31T12:00:00.120003Z",
+            "2026-12-31T12:00:01Z",
+        ];
+        {
+            let db = store.db.lock().unwrap();
+            for (n, at) in written.iter().enumerate().rev() {
+                db.execute(
+                    "INSERT INTO records(kind,id,scope,updated_at,json) VALUES('k',?1,'s',?1,?2)",
+                    rusqlite::params![at, n.to_string()],
+                )
+                .unwrap();
+            }
+            // Read through the index, not sorted on every call.
+            let plan: String = db
+                .query_row(
+                    concat!(
+                        "EXPLAIN QUERY PLAN SELECT json FROM records WHERE kind='k' AND scope='s' ORDER BY ",
+                        by_time!("updated_at"),
+                        ", rowid"
+                    ),
+                    [],
+                    |row| row.get(3),
+                )
+                .unwrap();
+            assert!(plan.contains("records_in_order"), "{plan}");
+        }
+        let read = store.list_records("k", Some("s")).unwrap();
+        assert_eq!(
+            read,
+            (0..6).map(serde_json::Value::from).collect::<Vec<_>>()
+        );
+    }
 
     #[test]
     fn an_older_store_gains_size_columns_with_its_old_rows_counted() {
@@ -5465,6 +5741,59 @@ mod tests {
         let after = s.list_events("run", a, 10).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].1["e"], "b");
+    }
+
+    #[test]
+    fn a_tasks_events_are_found_by_index_not_by_reading_the_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        for event in [
+            serde_json::json!({ "task": "a" }),
+            serde_json::json!({ "task": "b", "from_task": "a" }),
+            serde_json::json!({ "task": "a", "from_task": "a" }),
+            serde_json::json!({ "task": "c" }),
+        ] {
+            s.append_event("run", &event).unwrap();
+            s.append_event("other", &event).unwrap();
+        }
+        let found = s.list_task_events("run", &["a"]).unwrap();
+        let tasks: Vec<_> = found.iter().map(|(_, e)| e["task"].clone()).collect();
+        assert_eq!(tasks, ["a", "b", "a"]);
+
+        let db = s.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {TASK_EVENTS}"))
+            .unwrap()
+            .query_map(["run", "[]"], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("events_by_task ("), "{plan}");
+        assert!(plan.contains("events_by_from_task ("), "{plan}");
+        assert!(!plan.contains("events_by_stream"), "{plan}");
+    }
+
+    #[test]
+    fn what_the_person_sent_is_found_by_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        for (from, to) in [("user", "a"), ("a", "user"), ("user", "b"), ("user", "a")] {
+            let event = serde_json::json!({ "from": from, "to": to });
+            s.append_event("run", &event).unwrap();
+            s.append_event("other", &event).unwrap();
+        }
+        assert_eq!(s.list_person_events("run", "a").unwrap().len(), 2);
+
+        let db = s.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {PERSON_EVENTS}"))
+            .unwrap()
+            .query_map(["run", "a"], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(plan.join("\n").contains("events_from_person"), "{plan:?}");
     }
 
     #[test]

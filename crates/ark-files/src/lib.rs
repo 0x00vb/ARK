@@ -510,7 +510,7 @@ pub fn edit(root: &Path, rel: &str, edits: &[Edit], base: Option<&str>) -> Resul
             }
             continue;
         }
-        save(&path, &new)?;
+        ark_os::fs::write_atomic(&path, &new)?;
         let (format, content) = decode(rel, &new)?;
         return Ok(File {
             path: shown,
@@ -565,7 +565,7 @@ pub fn write(root: &Path, rel: &str, content: &Content, base: Option<&str>) -> R
         std::fs::create_dir_all(parent)?;
     }
     let (format, content) = decode(rel, &bytes)?;
-    save(&path, &bytes)?;
+    ark_os::fs::write_atomic(&path, &bytes)?;
     Ok(File {
         path: shown,
         format,
@@ -573,21 +573,6 @@ pub fn write(root: &Path, rel: &str, content: &Content, base: Option<&str>) -> R
         size: bytes.len() as u64,
         content,
     })
-}
-
-/// Write through a file beside the target, then rename: a reader never sees half a file.
-fn save(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.ark-saving"));
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = ark_os::fs::replace(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -786,7 +771,36 @@ mod tests {
         let stale = edit(root, "data.csv", &edits, Some(&first.version)).unwrap_err();
         assert!(matches!(stale, Error::Changed(_)), "{stale}");
         assert_eq!(open(root, "data.csv").unwrap().version, second.version);
-        assert!(!root.join(".data.csv.ark-saving").exists());
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 1, "no leftovers");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn edit_and_write_keep_a_files_permissions_and_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("run.sh");
+        let link = root.join("link.sh");
+        std::fs::write(&file, "echo one\n").unwrap();
+        std::os::unix::fs::symlink("run.sh", &link).unwrap();
+        let kept = |mode: u32, text: &str| {
+            let now = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(now & 0o777, mode);
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        };
+        for mode in [0o755, 0o600] {
+            for name in ["run.sh", "link.sh"] {
+                std::fs::write(&file, "echo one\n").unwrap();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+                let edits = Edit::parse_all(&json!([{"find": "one", "replace": "two"}])).unwrap();
+                edit(root, name, &edits, None).unwrap();
+                kept(mode, "echo two\n");
+                write(root, name, &Content::Text("echo three\n".into()), None).unwrap();
+                kept(mode, "echo three\n");
+            }
+        }
     }
 
     #[test]

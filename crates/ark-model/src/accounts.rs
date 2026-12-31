@@ -244,9 +244,6 @@ struct AccountProvider {
 }
 #[async_trait]
 impl Provider for AccountProvider {
-    fn host_controls_tools(&self) -> bool {
-        self.inner.host_controls_tools()
-    }
     fn connection_revision(&self) -> u64 {
         self.account.revision
     }
@@ -264,6 +261,9 @@ impl Provider for AccountProvider {
     }
     fn caches_system_prompt_whole(&self) -> bool {
         self.inner.caches_system_prompt_whole()
+    }
+    fn may_be_lent(&self) -> bool {
+        self.inner.may_be_lent()
     }
     fn generates_images(&self) -> bool {
         self.inner.generates_images()

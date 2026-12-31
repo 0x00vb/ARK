@@ -563,3 +563,29 @@ async fn empty_replies_after_the_answer_leave_the_work_done() {
     let worked = run(vec![reply("", vec![read("a.md")]), empty(), empty()]).await;
     assert!(worked.ran_out, "it never answered");
 }
+
+#[tokio::test]
+async fn first_calls_with_no_words_are_asked_for_some_once_and_beside_their_results() {
+    let asked = |r: &Run| -> Vec<usize> {
+        let asks = |m: &ark_model::Message| m.content.contains("sees no words from you yet");
+        (r.requests.iter())
+            .map(|req| req.messages.iter().filter(|m| asks(m)).count())
+            .collect()
+    };
+    let silent = run(vec![
+        reply("", vec![read("a.md")]),
+        reply("", vec![read("b.md")]),
+        reply(RESULT, vec![]),
+    ])
+    .await;
+    assert_eq!(asked(&silent), [0, 1, 1], "no request more, asked once");
+    assert_eq!(silent.shown, RESULT, "the person never reads the note");
+
+    let spoke = run(vec![
+        reply("I look at the two lists first.", vec![read("a.md")]),
+        reply("", vec![read("b.md")]),
+        reply(RESULT, vec![]),
+    ])
+    .await;
+    assert_eq!(asked(&spoke), [0, 0, 0]);
+}

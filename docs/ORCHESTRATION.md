@@ -131,8 +131,8 @@ stored permissions.
 
 Identical recipient, objective and context within one sending task return the original turn,
 including across restart. A new external request can send the same brief again. One external
-request's lineage may create eight agents and start eight independent turns, or fewer when
-its delegation budget is smaller. Objective and context limits are 8,000 and 16,000 characters.
+request's lineage may create agents and start independent turns up to its delegation budget;
+without one only a guard against a loop holds (1,000). Objective and context limits are 8,000 and 16,000 characters.
 
 Desktop lists each agent once within its project. Kept agents stay visible. Search includes
 names and roles even before an agent's first turn. See [ADR 0086](adr/0087-agent-conversations-start-independent-turns.md).
@@ -258,7 +258,7 @@ answers it (ADR 0037).
 | Auto for scheduled work and work from other agents | An agent with `allow_mutate` skips the question, except for what asks at every call and for a turn handed on in Ask first or Plan (a hand-off from another computer, from another project, or from a chat that asks): that turn asks of it too (ADR 0140 amendment, ADR 0175) |
 | While it asks | The task is `Waiting` on `WAITING_PERSON` (`"your answer"`), its agent is `Waiting`, its capacity is given back. `questions()` lists such tasks; the graph's task carries `question` |
 | Answering | `answer(task, decision)` from any client: the window's tray (`approve`), `/task answer <task> once\|session\|always\|deny`. A grant it gives is kept |
-| A restart | Open work continues: a task with an open question waits for the answer and then runs again, and the same call asked again takes the kept answer; started tasks continue from their working state; queued ones run; suspended ones stay suspended. A task whose state-changing call was cut short fails with the call named, since only the person can tell whether it happened; `retry` runs it again |
+| A restart | Open work continues: a task with an open question waits for the answer and then runs again, and the same call asked again takes the kept answer; started tasks continue from their working state; queued ones run; suspended ones stay suspended. A task whose state-changing call was cut short continues too: its agent is told what was cut, and the same call is not run until it has read something in the new run. An action that asks at every call, or once a turn (the computer's), asks the person instead |
 | No change twice | A continuing run gets the state-changing calls the earlier run made (`Harness::done_before`); an identical call returns the earlier result instead of running |
 | What an agent does | `AgentNode::step`, worded by `ark_interact::orchestration::doing` for every front-end |
 | A stop | `Engine::stop_soon()` (SIGTERM on a served app, quitting the window or the terminal): runs stop at their next safe point, a batch with a state-changing call finishes first, and each task is saved as "continues after a restart" instead of failing (ADR 0038) |
@@ -368,7 +368,7 @@ ARK's state is canonical; a vendor session is a cache that can be thrown away.
 | Minimal rehydration | a new vendor session opens with the request the harness assembled, which is already under ARK's context budget, never the vendor's old history |
 | Crash recovery | lane state is in the store (`StoreLedger`). A lane found mid-call after a restart, or whose last call failed, rehydrates instead of resuming |
 | Idle cleanup | `Orchestrator::sweep_idle` / `spawn_sweeper` release sessions idle longer than `idle_secs` (30 min) |
-| Session limit | an account keeps at most `max_sessions` open (as many as tasks run at once); the least recently used idle one is released |
+| Short of memory | while this computer has no memory for one more, an account releases its least recently used idle sessions (`ark_os::memory::room`) |
 | File cleanup | when ARK lets a vendor session go (rotation, release, eviction), it deletes the vendor's file for that id: `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<ARK's work dir>/<id>.jsonl`, or `rollout-*-<id>.jsonl` under `<CODEX_HOME or ~/.codex>/sessions`. Nothing else is touched |
 
 Settings: `ARK_SESSION_REUSE=0` (off: every call is stateless, the earlier behavior),
@@ -378,15 +378,17 @@ Settings: `ARK_SESSION_REUSE=0` (off: every call is stateless, the earlier behav
 ## Capacity
 
 A subscription allows a few requests at a time. Every account has a `Capacity`
-(`max_concurrent`, `min_interval_ms`, `max_sessions`); defaults are 8 requests at a time for
-`claude`, `codex` and `opencode`, 4 for others, overridden with `ARK_<ACCOUNT>_CONCURRENCY` or
-`ModelsBuilder::capacity`.
+(`max_concurrent`, `most`, `min_interval_ms`); defaults are 8 requests at a time for
+`claude`, `codex` and `opencode`, 4 for others. A subscription's goes up by one for each full round
+of answers while requests wait; a refusal for too many (429, overloaded) halves it, and it recovers
+the same way (an API or local account no further than 4, so money is not spent faster by itself).
+`ARK_<ACCOUNT>_CONCURRENCY` or `ModelsBuilder::capacity` set a number that stays.
 
 | Rule | Why |
 |---|---|
 | One running task per chat of an agent; its chats run at once | a chat has one context and one vendor session (ADR 0109). A program's work takes a free chat, else a new one |
-| At most `max_parallel` running tasks (one per GiB of memory the process may use, a container's cap included; 4 to 16) | a bound on local work; the rest queue, visibly (`TaskQueued`, `waiting_on: "its turn"`) |
-| Every model call waits for a slot on its account's `Limiter` (`max_concurrent`) | the hard limit, planner and critic calls included. A task that waits for a command takes no slot |
+| A task starts while this computer has memory for it: what is free, less an eighth kept for the person, at 256 MiB an agent; with nothing running one always starts. The person's own turn starts at once, and its requests to an account do not queue behind agents' | no fixed number; the rest wait first come first served, visibly (`TaskQueued`, `waiting_on: "its turn"`) |
+| Every model call waits for a slot on its account's `Limiter` (`max_concurrent`) | planner and critic calls included. A task that waits for a command takes no slot |
 | A rate or usage limit cools the account down | the limiter holds new calls; the harness retries the failed one |
 | A task waiting on tasks it delegated gives its place back | a parent never blocks its own children, even with one place |
 | Delegating to an agent up the waiting chain is refused | it would wait on itself |

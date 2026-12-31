@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use super::{Conv, Host};
 use ark_interact::ark_orchestrate::OrchError;
 use ark_interact::ark_sdk::prelude::ark_core::ExecutionMode;
-use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer};
+use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{
+    owners_call, serving, serving_peer, started_by_owner,
+};
 
 const QUEUE: &str = "chat_queue";
 /// The turn does not start in a mode other than the one the client showed.
@@ -98,6 +100,7 @@ impl Message {
             "revision": self.mode.map(|(_, revision)| revision),
             "request": self.request,
             "peer": serving_peer(),
+            "owners": owners_call(),
         })
     }
 
@@ -123,6 +126,8 @@ pub(crate) enum Sent {
     Started,
     /// A turn was running or others waited: it starts a later turn, in order.
     Queued,
+    /// Queued behind a wait for a usage limit, with the line that says so.
+    Held(String),
 }
 
 impl Sent {
@@ -130,8 +135,17 @@ impl Sent {
         match self {
             Sent::Started => json!({ "started": true }),
             Sent::Queued => json!({ "queued": true }),
+            Sent::Held(line) => json!({ "queued": true, "waiting": line }),
         }
     }
+}
+
+/// Whose a waiting message is: another computer's, and the owner's. One that does not say is
+/// another computer's; one kept before it said whether it is the owner's (`owners`) is theirs
+/// when this computer's own window or a paired device sent it.
+fn sender(item: &Value) -> (bool, bool) {
+    let peer = item["peer"] != json!(false);
+    (peer, item["owners"].as_bool().unwrap_or(!peer))
 }
 
 impl Host {
@@ -158,9 +172,19 @@ impl Host {
             self.queue_message(&session, &m)?;
             // Messages waited for a turn that has ended: the oldest starts now.
             if !conv.is_running() {
+                // Another model chosen with the message ends a wait for a usage limit.
+                if !m.model.is_empty() && self.limit_line(&session).is_some() {
+                    let mut ix = conv.ix.lock().await;
+                    ix.switch_model(&m.model)?;
+                    conv.note(&ix);
+                }
                 self.drain_locked(&session).await;
             }
-            return Ok(Sent::Queued);
+            // Held by a usage limit, it says so, as the turn before it does.
+            return Ok(match self.limit_line(&session) {
+                Some(line) => Sent::Held(line),
+                None => Sent::Queued,
+            });
         }
         self.start_message(conv, m).await?;
         Ok(Sent::Started)
@@ -247,6 +271,53 @@ impl Host {
         Ok(())
     }
 
+    /// What goes on with a turn a usage limit ended: before anything written meanwhile.
+    pub(super) fn queue_first(&self, session: &str, text: &str, ask: bool) -> anyhow::Result<()> {
+        let mut item = Message {
+            text: text.to_string(),
+            ask,
+            model: String::new(),
+            mode: None,
+            images: Value::Null,
+            request: None,
+            queue: true,
+        }
+        .item();
+        item["continuation"] = json!(true);
+        self.edit_queue(session, |items| {
+            items.retain(|i| i["continuation"] != json!(true));
+            items.insert(0, item);
+        })
+    }
+
+    pub(super) fn drop_continuation(&self, session: &str) -> anyhow::Result<()> {
+        self.edit_queue(session, |items| {
+            items.retain(|i| i["continuation"] != json!(true));
+        })
+    }
+
+    fn edit_queue(&self, session: &str, edit: impl FnOnce(&mut Vec<Value>)) -> anyhow::Result<()> {
+        self.engine
+            .store
+            .transact_records::<_, anyhow::Error>("", |tx| {
+                let mut items = tx
+                    .get_record(QUEUE, session)?
+                    .and_then(|v| v["items"].as_array().cloned())
+                    .unwrap_or_default();
+                edit(&mut items);
+                if items.is_empty() {
+                    tx.delete_record(QUEUE, session)?;
+                } else {
+                    tx.put_record(
+                        QUEUE,
+                        session,
+                        &json!({ "session": session, "items": items }),
+                    )?;
+                }
+                Ok(())
+            })
+    }
+
     /// The oldest waiting message of `session` has started or failed: it leaves the queue.
     fn drop_oldest(&self, session: &str) -> anyhow::Result<()> {
         self.engine
@@ -282,6 +353,9 @@ impl Host {
     /// queue only once its turn started (a crash in between runs it again rather than lose
     /// it), or once it failed, kept in the chat as a failed turn.
     async fn drain_locked(self: &Arc<Self>, session: &str) {
+        if self.limit_holds(session) {
+            return;
+        }
         let oldest = match self.queue_items(session) {
             Ok(items) => items.into_iter().next(),
             Err(error) => {
@@ -307,8 +381,9 @@ impl Host {
         }
         let m = Message::of_item(&item);
         let text = m.text.clone();
-        let peer = item["peer"] == json!(true);
-        let started = serving(peer, self.start_message(conv.clone(), m)).await;
+        let (peer, owners) = sender(&item);
+        let start = serving(peer, self.start_message(conv.clone(), m));
+        let started = started_by_owner(owners, start).await;
         if let Err(error) = &started {
             // The app is closing to restart: the message stays queued and starts after the
             // relaunch (`resume_chat_queues`).
@@ -344,8 +419,31 @@ impl Host {
             .filter_map(|v| v["session"].as_str().map(str::to_string))
             .collect();
         for session in sessions {
+            if self.limit_line(&session).is_some() {
+                self.watch_limit(session.clone());
+            }
             self.start_queued(&session).await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_kept_before_it_said_whose_it_is_is_the_owners_only_when_sent_here() {
+        assert_eq!(sender(&json!({ "peer": false })), (false, true));
+        assert_eq!(sender(&json!({ "peer": true })), (true, false));
+        assert_eq!(sender(&json!({})), (true, false));
+        assert_eq!(
+            sender(&json!({ "peer": true, "owners": true })),
+            (true, true)
+        );
+        assert_eq!(
+            sender(&json!({ "peer": false, "owners": false })),
+            (false, false)
+        );
     }
 }

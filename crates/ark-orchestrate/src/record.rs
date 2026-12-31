@@ -6,7 +6,7 @@ use ark_core::RuleRef;
 use ark_runtime::{ApprovalDecision, ApprovalRequest, ContextReport};
 use serde::{Deserialize, Serialize};
 
-use crate::spec::{AgentSpec, Budget, TaskSpec};
+use crate::spec::{AgentSpec, Budget, StartedBy, TaskSpec};
 
 /// How a run that hit the agent's daily token cap begins its error. It is not a failure of
 /// the schedule, and it is not continued.
@@ -540,6 +540,23 @@ pub struct Mail {
     /// chat when no turn of it reads it first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub result: bool,
+    /// Who sent it: another person's waits for a turn that is not on a sign-in lent to the
+    /// owner (ADR 0149). An agent sends as the person its work is for.
+    #[serde(default, skip_serializing_if = "StartedBy::is_unsaid")]
+    pub by: StartedBy,
+}
+
+impl Mail {
+    /// Whether a turn of the owner (`owners`) or of somebody else takes it; `owner_only`: the
+    /// turn may run on a sign-in lent to the owner. A result goes back to the person whose work
+    /// it is, also in a chat others write in; one kept before that was written goes to the next.
+    pub(crate) fn enters(&self, owners: bool, owner_only: bool) -> bool {
+        match (self.result, self.by) {
+            (_, StartedBy::Unsaid) => true,
+            (true, by) => by == StartedBy::of(owners),
+            (false, by) => !owner_only || by == StartedBy::Owner,
+        }
+    }
 }
 
 /// A picture as it was when the task was admitted. The run reads the file again and fails when
@@ -598,6 +615,9 @@ pub struct TaskRecord {
     /// [`crate::TaskSpec::from_computer`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_computer: bool,
+    /// [`crate::TaskSpec::started_by`].
+    #[serde(default, skip_serializing_if = "StartedBy::is_unsaid")]
+    pub started_by: StartedBy,
     /// The pictures the person attached, as admitted ([`crate::TaskSpec::images`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<TaskImage>,
@@ -671,6 +691,12 @@ pub struct TaskRecord {
     /// When it tries again after a failure (Unix ms), while it waits; a restart waits too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at_ms: Option<u64>,
+    /// The account whose usage limit it waits for, until `retry_at_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_by: Option<String>,
+    /// Its runs a usage limit ended. They are waits, not attempts.
+    #[serde(default, skip_serializing_if = "no_waits")]
+    pub limit_waits: u32,
     /// The board item it works on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -807,6 +833,51 @@ impl TaskRecord {
         self.is_chat_turn() && self.person && !self.group_turn
     }
 
+    /// Whether the owner of this ARK started this work, followed to its start (ADR 0149): their
+    /// chat turn here, or what they made from a computer of theirs (a turn, a schedule, a group
+    /// message), and the work that continues it or that its agents gave. Another person's, an
+    /// outside program's and work whose start is not found are not. `task` looks up an earlier
+    /// task by id.
+    pub(crate) fn started_by_owner<'a>(
+        &'a self,
+        task: impl Fn(&str) -> Option<&'a TaskRecord>,
+    ) -> bool {
+        let mut at = self;
+        // A chain is a few tasks long; a longer one is not followed.
+        for _ in 0..32 {
+            let elsewhere = at.from_computer || at.handed.is_some();
+            if !at.outside.is_empty() || (elsewhere && at.started_by != StartedBy::Owner) {
+                return false;
+            }
+            let before = at
+                .started_from()
+                .or(at.continues.as_deref())
+                .or(at.work.as_deref().filter(|_| at.later));
+            match before {
+                Some(before) => match task(before) {
+                    Some(before) => at = before,
+                    None => return false,
+                },
+                None => {
+                    return match at.started_by {
+                        StartedBy::Owner => true,
+                        StartedBy::Other => false,
+                        StartedBy::Unsaid => at.own_chat_turn() || at.schedule.is_some(),
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Somebody asks for this work again: it is that person's now, unless both are the owner.
+    pub(crate) fn asked_again(&mut self) {
+        self.from_computer |= ark_runtime::per_agent::serving_peer();
+        if !ark_runtime::per_agent::owners_call() {
+            self.started_by = StartedBy::Other;
+        }
+    }
+
     /// A chat turn that an agent on another computer handed on (ADR 0140): not the person's
     /// own, and run in the stricter of the sending turn's mode and its chat's.
     pub(crate) fn handed_turn(&self) -> bool {
@@ -895,6 +966,7 @@ impl TaskRecord {
             group_turn: spec.group_turn,
             handed: spec.handed,
             from_computer: spec.from_computer || ark_runtime::per_agent::serving_peer(),
+            started_by: StartedBy::caller(),
             images: Vec::new(),
             parent: None,
             children: Vec::new(),
@@ -924,6 +996,8 @@ impl TaskRecord {
             slot: None,
             retry_delay_ms: spec.retry_delay_ms,
             retry_at_ms: None,
+            limited_by: None,
+            limit_waits: 0,
             item: spec.item.clone(),
             report_to: spec.report_to.clone(),
             reply: spec.reply,
@@ -984,6 +1058,12 @@ impl TaskRecord {
         })
     }
 
+    /// Stopped before its work was done, by the person or by ARK: the person can continue it.
+    pub fn goes_on(&self) -> bool {
+        (self.state == TaskState::Cancelled && self.started_ms.is_some())
+            || self.stopped_early().is_some()
+    }
+
     /// Why a run stopped before its work was done, for the person: a limit ended it, or it went
     /// in circles. Not a failure: what it did is kept, and the next message in its chat goes on
     /// from there (ADR 0172). `None` for every other run.
@@ -1010,6 +1090,10 @@ impl TaskRecord {
             _ => 0,
         }
     }
+}
+
+fn no_waits(n: &u32) -> bool {
+    *n == 0
 }
 
 #[cfg(test)]
@@ -1285,10 +1369,11 @@ pub(crate) mod tests {
         assert_eq!(back.images, with.images);
     }
 
+    /// The person's own turn, as a version before `started_by` kept it.
     fn person_turn() -> TaskRecord {
         let mut spec = TaskSpec::new("x");
         spec.person = true;
-        TaskRecord::queued(
+        let mut turn = TaskRecord::queued(
             "t-1".into(),
             "p".into(),
             "w".into(),
@@ -1296,7 +1381,9 @@ pub(crate) mod tests {
             Origin::External,
             Budget::default(),
             vec![],
-        )
+        );
+        turn.started_by = StartedBy::Unsaid;
+        turn
     }
 
     #[test]
@@ -1328,6 +1415,96 @@ pub(crate) mod tests {
             change(&mut t);
             assert!(!t.own_chat_turn(), "{what}");
         }
+    }
+
+    #[test]
+    fn only_what_the_owner_started_here_is_the_owners() {
+        let own = person_turn();
+        fn none<'a>(_: &str) -> Option<&'a TaskRecord> {
+            None
+        }
+        assert!(own.started_by_owner(none));
+        let mut next = own.clone();
+        next.person = false;
+        next.continues = Some("t-1".into());
+        assert!(next.started_by_owner(|_| Some(&own)));
+        assert!(!next.started_by_owner(none), "its start is unknown");
+        type Change = fn(&mut TaskRecord);
+        let cases: [(&str, Change); 4] = [
+            ("another computer", |t| t.from_computer = true),
+            ("nobody known", |t| t.started_by = StartedBy::Other),
+            ("agent", |t| {
+                t.origin = Origin::Agent {
+                    agent: "a".into(),
+                    task: "t-0".into(),
+                }
+            }),
+            ("unknown", |t| t.person = false),
+        ];
+        for (what, change) in cases {
+            let mut t = own.clone();
+            change(&mut t);
+            assert!(!t.started_by_owner(none), "{what}");
+            assert!(!next.started_by_owner(|_| Some(&t)), "continues {what}");
+        }
+    }
+
+    #[test]
+    fn work_kept_before_it_said_whose_it_is_goes_on_when_it_was_made_here() {
+        fn none<'a>(_: &str) -> Option<&'a TaskRecord> {
+            None
+        }
+        let mut run = person_turn();
+        run.person = false;
+        run.schedule = Some("s".into());
+        assert!(run.started_by_owner(none), "a run of a schedule made here");
+        run.from_computer = true;
+        assert!(!run.started_by_owner(none), "made from another computer");
+        let mut ticket = person_turn();
+        ticket.person = false;
+        assert!(!ticket.started_by_owner(none));
+    }
+
+    #[test]
+    fn what_the_owner_made_elsewhere_is_theirs_and_so_is_the_work_it_gives() {
+        fn none<'a>(_: &str) -> Option<&'a TaskRecord> {
+            None
+        }
+        let by_agent = |task: &mut TaskRecord| {
+            task.person = false;
+            task.origin = Origin::Agent {
+                agent: "a".into(),
+                task: "t-0".into(),
+            };
+        };
+        type Change = fn(&mut TaskRecord);
+        let cases: [(&str, Change); 3] = [
+            ("second computer", |t| t.from_computer = true),
+            ("schedule", |t| t.schedule = Some("s".into())),
+            ("own chat", |_| {}),
+        ];
+        for (what, change) in cases {
+            let mut mine = person_turn();
+            change(&mut mine);
+            mine.started_by = StartedBy::Owner;
+            assert!(mine.started_by_owner(none), "{what}");
+            let mut given = person_turn();
+            by_agent(&mut given);
+            assert!(given.started_by_owner(|_| Some(&mine)), "given by {what}");
+
+            // The same of a teammate.
+            let mut theirs = mine.clone();
+            theirs.started_by = StartedBy::Other;
+            assert!(!theirs.started_by_owner(none), "{what}");
+            assert!(
+                !given.started_by_owner(|_| Some(&theirs)),
+                "given by {what}"
+            );
+        }
+        let mut outside = person_turn();
+        outside.started_by = StartedBy::Owner;
+        outside.outside = "mcp".into();
+        assert!(!outside.started_by_owner(none));
     }
 
     #[test]

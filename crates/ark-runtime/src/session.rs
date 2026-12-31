@@ -130,6 +130,19 @@ pub struct NewChat {
     pub work_item: Option<String>,
 }
 
+const UNSAID: &str = "unsaid-";
+/// Before the project in the id of [`Session::unsaid_anchor`].
+const ANCHOR: &str = "anchor_";
+
+/// The project of a chat to stand on ([`Session::unsaid`]), read from its id.
+pub fn unsaid_project(session: &str) -> Option<&str> {
+    let rest = session.strip_prefix(UNSAID)?;
+    if let Some(project) = rest.strip_prefix(ANCHOR) {
+        return Some(project);
+    }
+    Some(rest.split_once('~').map_or(rest, |(_, project)| project))
+}
+
 /// The persisted header of a session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SessionRecord {
@@ -500,6 +513,9 @@ pub struct Turn {
     /// Authority frozen when this turn began.
     #[serde(default)]
     pub execution_mode: ExecutionMode,
+    /// It carries on the turn before it, which a restart cut: it has no message of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goes_on: bool,
 }
 
 /// Follow-ups a goal keeps in full, newest kept, and the characters of each.
@@ -620,6 +636,7 @@ impl Turn {
     /// A turn that has just begun: running, owned by this process.
     pub fn begin(index: u32, input: &str) -> Turn {
         Turn {
+            goes_on: false,
             index,
             input: input.to_string(),
             answer: String::new(),
@@ -691,6 +708,20 @@ impl Turn {
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
+}
+
+/// For each of `turns` (oldest first): it ended well, or a restart cut it and the turns that
+/// carried it on did. What cut such a turn is history, not something to act on.
+pub fn ended_well(turns: &[Turn]) -> Vec<bool> {
+    let mut well = vec![false; turns.len()];
+    for i in (0..turns.len()).rev() {
+        well[i] = match turns[i].outcome() {
+            TurnOutcome::Done | TurnOutcome::RanOut => true,
+            TurnOutcome::Interrupted => turns.get(i + 1).is_some_and(|n| n.goes_on && well[i + 1]),
+            _ => false,
+        };
+    }
+    well
 }
 
 /// Why a turn that never finished is marked so.
@@ -795,12 +826,8 @@ impl Unfinished {
     pub fn cut_short(&self) -> Vec<ark_core::Invocation> {
         self.calls
             .iter()
-            .filter(|c| {
-                // Running: the person's stop dropped it under way (the process lives on).
-                c.risk == ark_core::RiskTier::Mutate
-                    && (c.status == ark_core::InvocationStatus::Running
-                        || c.error.as_deref() == Some(crate::engine::INTERRUPTED_CALL))
-            })
+            // Running too: the person's stop dropped it under way (the process lives on).
+            .filter(|c| crate::engine::may_have_happened(c))
             .cloned()
             .collect()
     }
@@ -825,6 +852,9 @@ pub struct CompactReport {
 #[derive(Clone)]
 pub struct Session {
     record: SessionRecord,
+    /// Whether the store holds it. A chat to stand on ([`Session::unsaid`]) is kept in memory
+    /// until its first turn.
+    stored: bool,
     /// The last `policy.recent_turns` turns (the verbatim window), cached.
     recent: Vec<Turn>,
     /// Posts after `record.posts_read`, as of the last [`Session::read_posts`].
@@ -838,6 +868,8 @@ pub struct Session {
     images: Vec<String>,
     /// Authority copied into the begun turn. A later mode change cannot alter it.
     turn_execution_mode: Option<ExecutionMode>,
+    /// The turn under way takes up a cut one ([`Session::take_up_cut_turn`]).
+    goes_on: bool,
 }
 
 impl Session {
@@ -848,21 +880,61 @@ impl Session {
         project: &ProjectId,
         chat: NewChat,
     ) -> Result<Session, AgentError> {
-        let s = Session {
-            record: SessionRecord::new_chat(project.clone(), chat),
+        let mut s = Self::of_record(SessionRecord::new_chat(project.clone(), chat));
+        s.keep(engine)?;
+        Ok(s)
+    }
+
+    /// A chat to stand on in `project` while nobody has said anything there. Nothing is stored
+    /// until its first turn. Its id names the project, so [`Session::open`] finds it after a
+    /// restart; once that one was used, the next has an id of its own ([`unsaid_project`]).
+    pub fn unsaid(engine: &Engine, project: &ProjectId) -> Result<Session, AgentError> {
+        let mut id = format!("{UNSAID}{}", project.as_str());
+        if engine.store.get_session(&id)?.is_some() {
+            id = format!("{UNSAID}{}~{}", SessionId::new().as_str(), project.as_str());
+        }
+        Ok(Self::unsaid_as(id, project))
+    }
+
+    /// The unsaid chat `project` gives the runtime this one joined: never the one a window
+    /// stands on. Its id is one that runtime takes: letters, digits, - and _, at most 64.
+    pub fn unsaid_anchor(project: &ProjectId) -> Session {
+        Self::unsaid_as(format!("{UNSAID}{ANCHOR}{}", project.as_str()), project)
+    }
+
+    fn unsaid_as(id: String, project: &ProjectId) -> Session {
+        let chat = NewChat {
+            id: Some(SessionId(id)),
+            ..NewChat::default()
+        };
+        Self::of_record(SessionRecord::new_chat(project.clone(), chat))
+    }
+
+    fn of_record(record: SessionRecord) -> Session {
+        Session {
+            record,
+            stored: false,
             recent: Vec::new(),
             unread: Vec::new(),
             goal: None,
             steered: Vec::new(),
             images: Vec::new(),
             turn_execution_mode: None,
-        };
-        engine.store.create_session(
-            s.record.id.as_str(),
-            &s.record.project,
-            &serde_json::to_value(&s.record)?,
-        )?;
-        Ok(s)
+            goes_on: false,
+        }
+    }
+
+    /// Store a chat that was only in memory.
+    fn keep(&mut self, engine: &Engine) -> Result<(), AgentError> {
+        if !self.stored {
+            engine.store.create_session(
+                self.record.id.as_str(),
+                &self.record.project,
+                &serde_json::to_value(&self.record)?,
+            )?;
+            self.stored = true;
+        }
+        Ok(())
     }
 
     /// [`Session::create`] with nothing chosen.
@@ -900,10 +972,14 @@ impl Session {
 
     /// Reopen a session by id or unique id prefix.
     pub fn open(engine: &Engine, id: &str) -> Result<Option<Session>, AgentError> {
-        let Some(v) = engine.store.resolve_session(id)? else {
+        if let Some(v) = engine.store.resolve_session(id)? {
+            return Self::load(engine, serde_json::from_value(v)?, true).map(Some);
+        }
+        let Some(project) = unsaid_project(id).map(|p| ProjectId(p.to_string())) else {
             return Ok(None);
         };
-        Self::load(engine, serde_json::from_value(v)?, true).map(Some)
+        let known = engine.store.get_project(&project)?.is_some();
+        Ok(known.then(|| Self::unsaid_as(id.to_string(), &project)))
     }
 
     /// The most recently active session in `project`, if any.
@@ -977,12 +1053,14 @@ impl Session {
             .collect();
         let mut session = Session {
             record,
+            stored: true,
             recent,
             unread: Vec::new(),
             goal: None,
             steered: Vec::new(),
             images: Vec::new(),
             turn_execution_mode: None,
+            goes_on: false,
         };
         if let Some(mut t) = begun {
             session.turn_execution_mode = Some(t.execution_mode);
@@ -1034,6 +1112,9 @@ impl Session {
     }
 
     fn save(&self, engine: &Engine) -> Result<(), AgentError> {
+        if !self.stored {
+            return Ok(());
+        }
         engine.store.put_session(
             self.record.id.as_str(),
             &self.record.project,
@@ -1068,6 +1149,9 @@ impl Session {
     }
 
     pub fn refresh_context(&mut self, engine: &Engine) -> Result<(), AgentError> {
+        if !self.stored {
+            return Ok(());
+        }
         let current: SessionRecord = serde_json::from_value(
             engine
                 .store
@@ -1421,10 +1505,12 @@ impl Session {
         goal: Option<Goal>,
         images: Vec<String>,
     ) -> Result<(), AgentError> {
+        self.keep(engine)?;
         let mut t = Turn::begin(self.record.turn_count, input);
         t.execution_mode = self.record.execution_mode;
         t.goal = goal.clone();
         t.images = images.clone();
+        t.goes_on = self.goes_on;
         self.goal = goal;
         self.images = images;
         self.steered.clear();
@@ -1435,6 +1521,16 @@ impl Session {
             &serde_json::to_value(&t)?,
         )?;
         Ok(())
+    }
+
+    /// Work a restart cut runs again with `input`: when its cut turn was stored, the next turn
+    /// carries that one on, so the message is not stored a second time. True when it does.
+    pub fn take_up_cut_turn(&mut self, engine: &Engine, input: &str) -> Result<bool, AgentError> {
+        self.goes_on = self.transcript(engine, Some(1))?.last().is_some_and(|t| {
+            (t.input == input || (t.goes_on && t.input.is_empty()))
+                && matches!(t.outcome(), TurnOutcome::Interrupted)
+        });
+        Ok(self.goes_on)
     }
 
     /// A message the person sent while the turn runs reached the model: add it to the turn's
@@ -1482,6 +1578,7 @@ impl Session {
         // `outcome.steered` is what reached the model; it holds what `steered_now` kept.
         turn.steered = outcome.steered.clone();
         turn.images = self.images.clone();
+        turn.goes_on = self.goes_on;
         turn.metrics = outcome.metrics.clone();
         turn.goal = self.goal.clone();
         turn.execution_mode = self
@@ -1510,6 +1607,7 @@ impl Session {
         // What the person said while it ran stays with it: the next turn's goal has it.
         t.steered = self.steered.clone();
         t.images = self.images.clone();
+        t.goes_on = self.goes_on;
         let t = t.ended(OutcomeEvent::Fail(error.to_string()));
         self.push_turn(engine, t, &Metrics::default())
     }
@@ -1522,6 +1620,7 @@ impl Session {
     ) -> Result<(), AgentError> {
         let mut next = self.clone();
         next.turn_execution_mode = None;
+        next.goes_on = false;
         next.goal = None;
         next.images.clear();
         if next.record.title.is_empty() {

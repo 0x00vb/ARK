@@ -149,6 +149,28 @@ public struct AgentCreateInput: Codable, Equatable, Sendable {
     }
 }
 
+public struct AgentLink: Codable, Equatable, Sendable {
+    public let flow: AgentFlow
+    public let from: String
+    public let may: Bool
+    public let project: String
+    public let to: String
+
+    public init(
+        flow: AgentFlow,
+        from: String,
+        may: Bool,
+        project: String,
+        to: String
+    ) {
+        self.flow = flow
+        self.from = from
+        self.may = may
+        self.project = project
+        self.to = to
+    }
+}
+
 public struct AgentRow: Codable, Equatable, Sendable {
     public let asking: Bool
     public let commands: [AgentCommandRow]?
@@ -243,11 +265,14 @@ public struct AgentScheduleSummary: Codable, Equatable, Sendable {
 
 public struct AgentsList: Codable, Equatable, Sendable {
     public let agents: [AgentRow]
+    public let links: [AgentLink]?
 
     public init(
-        agents: [AgentRow]
+        agents: [AgentRow],
+        links: [AgentLink]? = nil
     ) {
         self.agents = agents
+        self.links = links
     }
 }
 
@@ -271,6 +296,7 @@ public struct ApprovalChoice: Codable, Equatable, Sendable {
 }
 
 public struct AttentionItem: Codable, Equatable, Sendable {
+    public let chatId: String?
     public let choices: [ApprovalChoice]
     public let computer: String
     public let detail: String
@@ -281,6 +307,7 @@ public struct AttentionItem: Codable, Equatable, Sendable {
     public let title: String
 
     public init(
+        chatId: String? = nil,
         choices: [ApprovalChoice],
         computer: String,
         detail: String,
@@ -290,6 +317,7 @@ public struct AttentionItem: Codable, Equatable, Sendable {
         teammate: String,
         title: String
     ) {
+        self.chatId = chatId
         self.choices = choices
         self.computer = computer
         self.detail = detail
@@ -314,6 +342,51 @@ public struct Bootstrap: Codable, Equatable, Sendable {
         self.protocols = protocols
         self.runtimeVersion = runtimeVersion
         self.updateUrl = updateUrl
+    }
+}
+
+public struct ChangedFile: Codable, Equatable, Sendable {
+    public let after: String?
+    public let before: String?
+    public let note: String?
+    public let path: String
+    public let status: String
+
+    public init(
+        after: String? = nil,
+        before: String? = nil,
+        note: String? = nil,
+        path: String,
+        status: String
+    ) {
+        self.after = after
+        self.before = before
+        self.note = note
+        self.path = path
+        self.status = status
+    }
+}
+
+public struct ChangedTurn: Codable, Equatable, Sendable {
+    public let files: [ChangedFile]
+    public let index: Int
+
+    public init(
+        files: [ChangedFile],
+        index: Int
+    ) {
+        self.files = files
+        self.index = index
+    }
+}
+
+public struct ChatChanges: Codable, Equatable, Sendable {
+    public let turns: [ChangedTurn]
+
+    public init(
+        turns: [ChangedTurn]
+    ) {
+        self.turns = turns
     }
 }
 
@@ -487,6 +560,7 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
     public let messages: [ChatMessage]
     public let model: ConversationModel?
     public let results: [ResultSummary]
+    public let turns: [ConversationTurn]?
 
     public init(
         activeTurnId: String? = nil,
@@ -495,7 +569,8 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
         chat: ChatSummary,
         messages: [ChatMessage],
         model: ConversationModel? = nil,
-        results: [ResultSummary]
+        results: [ResultSummary],
+        turns: [ConversationTurn]? = nil
     ) {
         self.activeTurnId = activeTurnId
         self.approvals = approvals
@@ -504,6 +579,29 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
         self.messages = messages
         self.model = model
         self.results = results
+        self.turns = turns
+    }
+}
+
+public struct ConversationTurn: Codable, Equatable, Sendable {
+    public let after: String?
+    public let id: String
+    public let parts: [TurnPart]
+    public let running: Bool
+    public let writing: String?
+
+    public init(
+        after: String? = nil,
+        id: String,
+        parts: [TurnPart],
+        running: Bool,
+        writing: String? = nil
+    ) {
+        self.after = after
+        self.id = id
+        self.parts = parts
+        self.running = running
+        self.writing = writing
     }
 }
 
@@ -585,19 +683,22 @@ public struct EventEnvelope: Codable, Equatable, Sendable {
     public let sequence: String
     public let terminal: TerminalEvent?
     public let type: String
+    public let words: LiveWords?
 
     public init(
         affects: [String],
         id: String,
         sequence: String,
         terminal: TerminalEvent? = nil,
-        type: String
+        type: String,
+        words: LiveWords? = nil
     ) {
         self.affects = affects
         self.id = id
         self.sequence = sequence
         self.terminal = terminal
         self.type = type
+        self.words = words
     }
 }
 
@@ -676,6 +777,22 @@ public struct Limits: Codable, Equatable, Sendable {
         self.terminalWriteBytes = terminalWriteBytes
         self.uploadBytes = uploadBytes
         self.uploadPartBytes = uploadPartBytes
+    }
+}
+
+public struct LiveWords: Codable, Equatable, Sendable {
+    public let chat: String
+    public let text: String
+    public let turn: String
+
+    public init(
+        chat: String,
+        text: String,
+        turn: String
+    ) {
+        self.chat = chat
+        self.text = text
+        self.turn = turn
     }
 }
 
@@ -909,6 +1026,109 @@ public struct NewChatRequest: Codable, Equatable, Sendable {
         self.model = model
         self.project = project
         self.requestId = requestId
+    }
+}
+
+public struct NoteDecision: Codable, Equatable, Sendable {
+    public let answer: String
+    public let taskId: String
+    public let teammate: String?
+    public let title: String
+
+    public init(
+        answer: String,
+        taskId: String,
+        teammate: String? = nil,
+        title: String
+    ) {
+        self.answer = answer
+        self.taskId = taskId
+        self.teammate = teammate
+        self.title = title
+    }
+}
+
+public struct NoteDetail: Codable, Equatable, Sendable {
+    public let body: String
+    public let createdMs: Int
+    public let decisions: [NoteDecision]
+    public let done: Int
+    public let folder: String
+    public let id: String
+    public let note: String?
+    public let project: String
+    public let projectId: String
+    public let tasks: [TaskRow]
+    public let title: String
+    public let total: Int
+
+    public init(
+        body: String,
+        createdMs: Int,
+        decisions: [NoteDecision],
+        done: Int,
+        folder: String,
+        id: String,
+        note: String? = nil,
+        project: String,
+        projectId: String,
+        tasks: [TaskRow],
+        title: String,
+        total: Int
+    ) {
+        self.body = body
+        self.createdMs = createdMs
+        self.decisions = decisions
+        self.done = done
+        self.folder = folder
+        self.id = id
+        self.note = note
+        self.project = project
+        self.projectId = projectId
+        self.tasks = tasks
+        self.title = title
+        self.total = total
+    }
+}
+
+public struct NoteList: Codable, Equatable, Sendable {
+    public let items: [NoteRow]
+
+    public init(
+        items: [NoteRow]
+    ) {
+        self.items = items
+    }
+}
+
+public struct NoteRow: Codable, Equatable, Sendable {
+    public let createdMs: Int
+    public let done: Int
+    public let folder: String
+    public let id: String
+    public let project: String
+    public let projectId: String
+    public let title: String
+    public let total: Int
+
+    public init(
+        createdMs: Int,
+        done: Int,
+        folder: String,
+        id: String,
+        project: String,
+        projectId: String,
+        title: String,
+        total: Int
+    ) {
+        self.createdMs = createdMs
+        self.done = done
+        self.folder = folder
+        self.id = id
+        self.project = project
+        self.projectId = projectId
+        self.title = title
+        self.total = total
     }
 }
 
@@ -1366,6 +1586,22 @@ public struct TitleInput: Codable, Equatable, Sendable {
         title: String
     ) {
         self.title = title
+    }
+}
+
+public struct TurnPart: Codable, Equatable, Sendable {
+    public let said: String?
+    public let stepCount: Int
+    public let steps: [String]
+
+    public init(
+        said: String? = nil,
+        stepCount: Int,
+        steps: [String]
+    ) {
+        self.said = said
+        self.stepCount = stepCount
+        self.steps = steps
     }
 }
 

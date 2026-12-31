@@ -530,6 +530,49 @@ impl Adapter for Notes {
     }
 }
 
+/// Leaves what a turn that edits files leaves: versions before and after.
+struct Writer;
+
+#[async_trait::async_trait]
+impl Adapter for Writer {
+    fn name(&self) -> &str {
+        "writer"
+    }
+    fn actions(&self) -> Vec<ActionDescriptor> {
+        vec![ActionDescriptor::new(
+            "writer.write",
+            "write",
+            RiskTier::Read,
+        )]
+    }
+    async fn run(
+        &self,
+        _action: &str,
+        _i: Value,
+        _c: &RunCtx<'_>,
+    ) -> ark_tools::Result<ActionOutput> {
+        use ark_sdk::prelude::ark_core::ArtifactKind::Text;
+        use ark_sdk::prelude::ark_tools::ProducedArtifact as File;
+        let wrote = |path: &str, text: &str| File::bytes(Text, path, text.into()).at(path);
+        let was = |path: &str, text: &str| File::before(Text, path, text.into());
+        let mut out = ActionOutput::json(json!({ "ok": true }));
+        for file in [
+            wrote("app.rs", "two\n"),
+            was("app.rs", "one\n"),
+            wrote("new.rs", "fresh\n"),
+            was("gone.txt", "bye\n"),
+            wrote(".env", "TOKEN=after"),
+            was(".env", "TOKEN=before"),
+            wrote("report.pdf", "made to open"),
+            wrote("big.txt", &"x".repeat(600 * 1024)),
+            was("big.txt", "small\n"),
+        ] {
+            out = out.with_artifact(file);
+        }
+        Ok(out)
+    }
+}
+
 async fn close_listener(listener: ark_ui::ClientServer) {
     let port = listener.port;
     drop(listener);
@@ -1677,8 +1720,8 @@ async fn client_listener_shares_one_host_and_exposes_only_the_typed_surface() {
     assert!(chats.starts_with("HTTP/1.1 200"), "{chats}");
     let chats: Value = serde_json::from_str(chats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let chats = chats["chats"].as_array().unwrap();
-    assert_eq!(chats.len(), 2);
-    assert!(chats.iter().any(|chat| chat["id"] == created_id));
+    assert_eq!(chats.len(), 1, "the one made; opening the app is no chat");
+    assert_eq!(chats[0]["id"], created_id);
 
     let owner_auth = format!("Authorization: Bearer {owner}\r\n");
     let owner_on_client_surface = raw(
@@ -2348,6 +2391,7 @@ fn model() -> Arc<MockProvider> {
         MockProvider::new("m", vec![])
             .with_chunk_delay(Duration::from_millis(200))
             .with_fallback(|req| {
+                let writes = req.messages.iter().any(|m| m.content.contains("zzwrite"));
                 if req.messages.iter().any(|m| m.tool_call_id.is_some()) {
                     Completion {
                         content: "Read.".into(),
@@ -2359,7 +2403,7 @@ fn model() -> Arc<MockProvider> {
                         content: String::new(),
                         tool_calls: vec![ToolCall {
                             id: "c".into(),
-                            name: "notes.read".into(),
+                            name: if writes { "writer.write" } else { "notes.read" }.into(),
                             arguments: json!({}),
                         }],
                         usage: Usage::default(),
@@ -2503,7 +2547,12 @@ fn app_with_provider(dir: &std::path::Path, provider: Arc<dyn ark_model::Provide
     let ark = Ark::builder()
         .store_root(dir)
         .tool(Arc::new(Notes))
-        .profile(AgentProfile::builder().core_actions(["notes.read"]).build())
+        .tool(Arc::new(Writer))
+        .profile(
+            AgentProfile::builder()
+                .core_actions(["notes.read", "writer.write"])
+                .build(),
+        )
         .provider(provider)
         .planner(false)
         .critic(false)
@@ -4081,7 +4130,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 17);
+    assert_eq!(phone.hello["protocolMinor"], 18);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -4308,7 +4357,7 @@ impl PhoneRuntime {
                 "project",
                 "spawn_agent",
                 "",
-                json!({"spec":{"name":name,"role":"Does work","tools":["notes.*","saver.*"]}}),
+                json!({"spec":{"name":name,"role":"Does work","tools":["notes.*","saver.*","writer.*"]}}),
             )
             .await
             .unwrap();
@@ -4539,6 +4588,41 @@ async fn one_damaged_agent_does_not_fail_the_chat_list() {
         .filter(|row| row["id"] == thread)
         .count();
     assert_eq!(found, 1);
+}
+
+#[tokio::test]
+async fn the_phone_and_the_window_are_told_the_same_links_between_agents() {
+    let runtime = PhoneRuntime::open(&[("scout", false)]).await;
+    let (project, _) = runtime.agent("scout").await;
+    let location = runtime._host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let call = async |kind: &str, input: Value| {
+        let at = json!({ "location": location, "kind": "project", "id": "" });
+        let operation = json!({ "kind": kind, "input": input });
+        let params = json!({ "ref": at, "operation": operation });
+        runtime._host.call("resource", params).await.unwrap()
+    };
+    let spec = json!({"name": "chief", "delegates_to": ["scout"]});
+    call("spawn_agent", json!({ "spec": spec })).await;
+
+    let may = json!(
+        {"project": project, "from": "chief", "to": "scout", "may": true, "flow": "none"}
+    );
+    let (_, agents) = runtime.phone.get("/client/v1/agents").await;
+    assert_eq!(agents["links"], json!([may]), "{agents}");
+    let graph = call("graph", json!({})).await;
+    assert_eq!(graph["links"], json!([may]), "{graph}");
+
+    // A message one of them once wrote, as the store keeps it.
+    let message = json!({"from": "scout", "to": "chief", "task": null, "at_ms": 1});
+    runtime
+        .store
+        .put_record("orch_message", "1-a", &project, &message)
+        .unwrap();
+    let wrote = json!(
+        {"project": project, "from": "scout", "to": "chief", "may": false, "flow": "past"}
+    );
+    let (_, agents) = runtime.phone.get("/client/v1/agents").await;
+    assert_eq!(agents["links"], json!([may, wrote]), "{agents}");
 }
 
 #[tokio::test]
@@ -4985,14 +5069,31 @@ impl PhoneRuntime {
 
     /// A plain chat of this runtime that has had one finished turn.
     async fn plain_chat(&self) -> String {
-        let session = self._host.call("summary", json!({})).await.unwrap()["session"]["id"]
+        let session = self._host.call("new_session", json!({})).await.unwrap()["session"]["id"]
             .as_str()
             .unwrap()
             .to_string();
         let sent = self.chat_send(&session, "Hello.").await;
-        assert!(sent["status"] != "refused", "{sent}");
+        self.completed(&sent).await;
         self.idle(&session).await;
         session
+    }
+
+    /// The kept receipt of `sent` once its message ran. A phone is answered `accepted` when the
+    /// turn is not stored within a second.
+    async fn completed(&self, sent: &Value) -> Value {
+        let mut last = sent.clone();
+        for _ in 0..500 {
+            if last["status"] != "accepted" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let kept = self.store.list_records("client_mutation", None).unwrap();
+            let mut receipts = kept.into_iter().map(|mut record| record["receipt"].take());
+            last = receipts.find(|r| r["id"] == sent["id"]).unwrap();
+        }
+        assert_eq!(last["status"], "completed", "{last}");
+        last
     }
 
     async fn idle(&self, session: &str) {
@@ -5064,6 +5165,44 @@ async fn the_phone_runs_a_command_in_an_agents_chat() {
     runtime.run("chat.stop", &agent, json!({})).await;
     // The same mutation again is not run again: it answers what it answered.
     assert_eq!(runtime.phone.send(&compact).await, busy);
+}
+
+#[tokio::test]
+async fn the_phone_opens_the_chat_of_a_question() {
+    let _environment = PROVIDER_ENVIRONMENT.lock().await;
+    let _openai = EnvironmentVariable::set("OPENAI_API_KEY", "test-openai-key");
+    let runtime = PhoneRuntime::open_with(&[("researcher", false)], true).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let thread = runtime.start_thread(&project, "researcher").await;
+    runtime
+        ._host
+        .call(
+            "chat_execution_mode",
+            json!({ "session": thread, "mode": "manual", "revision": 0 }),
+        )
+        .await
+        .unwrap();
+    runtime.chat_send(&thread, "Hello.").await;
+    let mut home = Value::Null;
+    for _ in 0..300 {
+        home = runtime.phone.get("/client/v1/home").await.1;
+        if home["attention"][0]["id"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let typed: ark_protocol::HomeSnapshot = serde_json::from_value(home.clone()).unwrap();
+    assert_eq!(json!(typed.attention), home["attention"]);
+    assert_eq!(home["attention"][0]["chatId"], thread.as_str(), "{home}");
+    let (status, chat) = runtime
+        .phone
+        .get(&format!("/client/v1/chats/{thread}"))
+        .await;
+    assert!(status.contains("200"), "{status} {chat}");
+    assert_eq!(
+        chat["approvals"][0]["id"], home["attention"][0]["id"],
+        "{chat}"
+    );
 }
 
 /// The phone's list of what was done, once it has something in it.
@@ -5190,6 +5329,60 @@ async fn the_phone_reads_tasks_in_the_pages_words() {
     assert!(!ark_interact::links::client_read_allowed(
         "/client/v1/tasks"
     ));
+}
+
+#[tokio::test]
+async fn the_phone_lists_notes_and_reads_one() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let note = board(&runtime, &project, "board_add", json!({ "goal": "Launch" })).await;
+    let id = note["id"].as_str().unwrap().to_string();
+    let change = json!({ "board": id, "change": { "body": "Ship on Monday." } });
+    board(&runtime, &project, "board_change", change).await;
+    let add = json!({ "title": "Write the page", "board": id });
+    board(&runtime, &project, "add", add).await;
+    // A note named like a file that holds keys stays on its computer, as such a file does.
+    let keys = board(&runtime, &project, "board_add", json!({ "goal": ".env" })).await;
+
+    let (status, list) = runtime.phone.get("/client/v1/notes").await;
+    assert!(status.contains("200"), "{status} {list}");
+    let typed: ark_protocol::NoteList = serde_json::from_value(list.clone()).unwrap();
+    assert_eq!(json!(typed), list);
+    let rows = list["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "{list}");
+    assert_eq!(rows[0]["title"], "Launch");
+    assert_eq!(
+        (&rows[0]["done"], &rows[0]["total"]),
+        (&json!(0), &json!(1))
+    );
+
+    let (status, one) = runtime.phone.get(&format!("/client/v1/notes/{id}")).await;
+    assert!(status.contains("200"), "{status} {one}");
+    let typed: ark_protocol::NoteDetail = serde_json::from_value(one.clone()).unwrap();
+    assert_eq!(json!(typed), one);
+    assert_eq!(one["body"], "Ship on Monday.");
+    assert_eq!(one["tasks"][0]["title"], "Write the page");
+
+    let hidden = keys["id"].as_str().unwrap();
+    let (status, _) = runtime
+        .phone
+        .get(&format!("/client/v1/notes/{hidden}"))
+        .await;
+    assert!(status.contains("404"), "{status}");
+    let (_, capabilities) = runtime.phone.get("/client/v1/hello").await;
+    assert!(capabilities.to_string().contains("notes.read"));
+    for path in [
+        "/client/v1/notes".to_string(),
+        format!("/client/v1/notes/{id}"),
+    ] {
+        let anonymous = raw(
+            runtime.served.port,
+            format!("GET {path} HTTP/1.1\r\nHost: runtime.example\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+        assert!(!ark_interact::links::client_read_allowed(&path));
+    }
 }
 
 #[tokio::test]
@@ -5458,6 +5651,134 @@ async fn the_phone_controls_only_the_schedules_of_the_chat_it_names() {
     runtime.release.send(true).unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_phone_adds_a_task_to_the_projects_list() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("tasks.create")));
+    let (project, _) = runtime.agent("researcher").await;
+
+    let made = runtime
+        .run(
+            "task.create",
+            &project,
+            json!({"title":"Call the bank","due":"2999-01-01"}),
+        )
+        .await;
+    assert_eq!(made["status"], "completed", "{made}");
+    let second = runtime
+        .run("task.create", &project, json!({"title":"Send the offer"}))
+        .await;
+    let items = task_items(&runtime).await;
+    let row = |receipt: &Value| {
+        let id = &receipt["resourceId"];
+        items.iter().find(|row| &row["id"] == id).unwrap().clone()
+    };
+    assert_eq!(row(&made)["title"], "Call the bank");
+    assert_eq!(row(&made)["due"], "2999-01-01");
+    assert_eq!(row(&made)["status"], "todo");
+    assert_eq!(row(&second)["projectId"], project.as_str());
+
+    // Both are on the one list the page keeps loose tasks in.
+    let call = json!({"project": project, "op": "list"});
+    let view = runtime._host.call("folder_board", call).await.unwrap();
+    let boards = view["boards"].as_array().unwrap();
+    let lists = boards.iter().filter(|board| board["goal"] == "Tasks");
+    assert_eq!(lists.count(), 1, "{view}");
+
+    let gone = runtime
+        .run("task.create", "no-such-project", json!({"title":"Lost"}))
+        .await;
+    assert_eq!(gone["status"], "no_longer_applicable", "{gone}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_phones_task_sent_again_without_its_receipt_is_added_once() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let title = json!({"title":"Call the bank"});
+    let body = runtime.phone.mutation("task.create", &project, title);
+    let made = runtime.phone.send(&body).await;
+    assert_eq!(made["status"], "completed", "{made}");
+
+    // The computer stopped after adding it and before writing the receipt.
+    let mut records = runtime.store.list_records("client_mutation", None).unwrap();
+    records.retain(|record| record["operation"] == "task.create");
+    let mut record = records.remove(0);
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    let device = record["device"].as_str().unwrap().to_string();
+    let id = format!(
+        "{device}:{}:{}",
+        sent["epoch"].as_str().unwrap(),
+        sent["counter"].as_str().unwrap()
+    );
+    record["receipt"]["status"] = json!("accepted");
+    runtime
+        .store
+        .put_record("client_mutation", &id, &device, &record)
+        .unwrap();
+
+    let again = runtime.phone.send(&body).await;
+    assert_eq!(again["status"], "completed", "{again}");
+    assert_eq!(again["resourceId"], made["resourceId"]);
+    let items = task_items(&runtime).await;
+    let added = items.iter().filter(|row| row["title"] == "Call the bank");
+    assert_eq!(added.count(), 1, "{items:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_phone_changes_a_tasks_day_and_time() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("tasks.due")));
+    let (project, _) = runtime.agent("researcher").await;
+    let made = runtime
+        .run("task.create", &project, json!({"title":"Call the bank"}))
+        .await;
+    let id = made["resourceId"].as_str().unwrap().to_string();
+    let due = |input: Value| {
+        let (runtime, id) = (&runtime, id.clone());
+        async move {
+            let receipt = runtime.run("task.change", &id, input).await;
+            let items = task_items(runtime).await;
+            let row = items.iter().find(|row| row["id"] == id.as_str()).unwrap();
+            (receipt["status"].clone(), row["due"].clone())
+        }
+    };
+
+    let day = json!("2999-01-02");
+    assert_eq!(
+        due(json!({"due": day})).await,
+        (json!("completed"), day.clone())
+    );
+    assert_eq!(
+        due(json!({"due": day})).await,
+        (json!("no_longer_applicable"), day)
+    );
+    let time = json!("2999-01-02T15:30:00+01:00[Europe/Madrid]");
+    assert_eq!(
+        due(json!({"due": time})).await,
+        (json!("completed"), time.clone())
+    );
+    assert_eq!(
+        due(json!({"due": ""})).await,
+        (json!("completed"), Value::Null)
+    );
+    // What the window cannot read is refused at the door, and one change asks one thing.
+    for wrong in [json!({"due":"soon"}), json!({"due":"","state":"done"})] {
+        let body = runtime.phone.mutation("task.change", &id, wrong.clone());
+        let request = post(
+            "/client/v1/mutations",
+            "runtime.example",
+            None,
+            &runtime.phone.auth,
+            &body,
+        );
+        let response = raw(runtime.phone.port, request).await;
+        assert!(!response.starts_with("HTTP/1.1 200"), "{wrong}: {response}");
+    }
+}
+
 #[tokio::test]
 async fn the_phone_changes_a_task_by_the_pages_rules() {
     let runtime = PhoneRuntime::open(&[("researcher", false), ("coder", false)]).await;
@@ -5672,7 +5993,7 @@ async fn files_a_phone_stages_go_with_its_message_and_stay_its_own() {
         json!({"body":"Look at these.","uploadId":"phone-upload-1"}),
     );
     let sent = runtime.phone.send(&send).await;
-    assert_eq!(sent["status"], "completed", "{sent}");
+    let sent = runtime.completed(&sent).await;
     assert_eq!(runtime.phone.send(&send).await, sent);
     runtime.idle(&chat).await;
     let turns = runtime.store.list_session_turns(&chat, None).unwrap();
@@ -5866,6 +6187,111 @@ async fn a_phone_is_told_a_turn_stopped_halfway_can_go_on() {
             .await;
         assert_eq!(stopped["status"], "completed", "{stopped}");
         let stopped = settled(phone, &chat, "Hold this turn.").await;
-        assert_eq!(stopped["canContinue"], false, "{stopped}");
+        assert_eq!(stopped["canContinue"], true, "{stopped}");
     }
+}
+
+#[tokio::test]
+async fn an_id_nobody_knows_is_answered_and_never_drops_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = Tokens::in_store(dir.path());
+    let phone = tokens
+        .issue_external_client("Owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap();
+    let (_runtime, served) = ArkUi::new(app(dir.path()))
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let mut answers = Vec::new();
+    for (method, path) in [
+        ("GET", "chats/nope"),
+        ("GET", "chats/unsaid-nope"),
+        ("GET", "chats/agent:nope:nope"),
+        ("GET", "chats/agent:broken"),
+        ("GET", "chats/nope/results/nope"),
+        ("GET", "agents/nope/nope/conversations"),
+        ("GET", "authorizations/nope"),
+        ("DELETE", "authorizations/nope"),
+        ("POST", "authorizations/nope/code"),
+        ("POST", "connections/nope/authorizations"),
+        ("DELETE", "connections/nope"),
+        ("GET", "push/resolve/nope"),
+    ] {
+        let request = format!(
+            "{method} /client/v1/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\n\r\n",
+            served.port, phone.token
+        );
+        let response = raw(served.port, request).await;
+        let status = response.split(' ').nth(1).unwrap_or("dropped").to_string();
+        answers.push(format!("{method} {path} {status}"));
+    }
+    // 503: this runtime has no account connections at all, whatever the id.
+    let answered = |answer: &String| !answer.ends_with("dropped") && !answer.ends_with(" 500");
+    assert!(answers.iter().all(answered), "{answers:#?}");
+    for answer in &answers[..4] {
+        assert!(answer.ends_with(" 404"), "{answers:#?}");
+    }
+}
+
+#[tokio::test]
+async fn the_phone_reads_what_a_chat_changed() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let thread = runtime.start_thread(&project, "researcher").await;
+    let sent = runtime.chat_send(&thread, "zzwrite").await;
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let path = format!("/client/v1/chats/{thread}/changes");
+    let (mut status, mut read) = (String::new(), Value::Null);
+    for _ in 0..200 {
+        (status, read) = runtime.phone.get(&path).await;
+        if read["turns"]
+            .as_array()
+            .is_some_and(|turns| !turns.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(status.contains("200"), "{status} {read}");
+    // Neither the file with keys nor the one made to be opened is a change to read.
+    assert_eq!(
+        read["turns"][0]["files"],
+        json!([
+            { "path": "app.rs", "status": "changed", "before": "one\n", "after": "two\n" },
+            { "path": "new.rs", "status": "new", "after": "fresh\n" },
+            // Over 512 KB: told, without its text.
+            { "path": "big.txt", "status": "changed", "before": "small\n",
+              "note": "Too large or not text to compare." },
+            { "path": "gone.txt", "status": "removed", "before": "bye\n" },
+        ]),
+        "{read}"
+    );
+    assert!(!read.to_string().contains("TOKEN"), "{read}");
+    let (_, capabilities) = runtime.phone.get("/client/v1/hello").await;
+    assert!(capabilities.to_string().contains("changes.read"));
+    let (status, _) = runtime.phone.get("/client/v1/chats/no-such/changes").await;
+    assert!(status.contains("404"), "{status}");
+    let anonymous = raw(
+        runtime.served.port,
+        format!("GET {path} HTTP/1.1\r\nHost: runtime.example\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+    // A plain chat keeps its turns itself.
+    let plain = runtime.plain_chat().await;
+    let sent = runtime.chat_send(&plain, "zzwrite").await;
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let changes = format!("/client/v1/chats/{plain}/changes");
+    let mut read = Value::Null;
+    for _ in 0..200 {
+        (_, read) = runtime.phone.get(&changes).await;
+        if read["turns"][0]["files"].is_array() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(read["turns"][0]["files"][0]["path"], "app.rs", "{read}");
+    // A chat of an agent on a joined computer is read there.
+    assert!(ark_interact::links::client_read_allowed(&path));
 }

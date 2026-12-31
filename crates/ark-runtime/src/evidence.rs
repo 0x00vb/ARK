@@ -10,6 +10,8 @@
 //! Nothing is summarized by a model and nothing is lost: what does not fit is counted and the
 //! reply says how to get the next window.
 
+use ark_core::Invocation;
+use ark_tools::Registry;
 use serde_json::{json, Value};
 
 /// Largest reply, in characters.
@@ -22,6 +24,12 @@ pub struct Query<'a> {
     pub matching: Option<&'a str>,
     pub offset: usize,
     pub limit: usize,
+}
+
+/// [`extract`] on a stored call, with what its tool still keeps of a cut result.
+pub(crate) fn read(tools: &Registry, inv: &Invocation, q: &Query) -> String {
+    let whole = tools.whole_output(&inv.action, &inv.output);
+    extract(whole.as_ref().unwrap_or(&inv.output), q)
 }
 
 /// The requested slice of `output`, as text for the model.

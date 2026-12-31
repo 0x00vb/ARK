@@ -172,7 +172,7 @@ impl RecordTransaction<'_> {
         work: &str,
     ) -> Result<Vec<ark_core::Invocation>> {
         self.execution_project(project)?;
-        let mut statement = self.tx.prepare("SELECT json FROM invocations WHERE project_id=?1 AND json_extract(json,'$.work')=?2 ORDER BY created_at,id")?;
+        let mut statement = self.tx.prepare(concat!("SELECT json FROM invocations WHERE project_id=?1 AND json_extract(json,'$.work')=?2 ORDER BY ", by_time!("created_at"), ",id"))?;
         let rows = statement.query_map([project, work], |row| row.get::<_, String>(0))?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
@@ -452,9 +452,11 @@ impl RecordTransaction<'_> {
     }
 
     pub fn list_records(&self, kind: &str) -> Result<Vec<Value>> {
-        let mut statement = self.tx.prepare(
-            "SELECT json FROM records WHERE kind=?1 AND scope=?2 ORDER BY updated_at,id",
-        )?;
+        let mut statement = self.tx.prepare(concat!(
+            "SELECT json FROM records WHERE kind=?1 AND scope=?2 ORDER BY ",
+            by_time!("updated_at"),
+            ",id"
+        ))?;
         let rows = statement.query_map([kind, self.scope], |row| row.get::<_, String>(0))?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }

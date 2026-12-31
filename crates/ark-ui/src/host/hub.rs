@@ -18,9 +18,20 @@ use crate::resource::{
 use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
 use ark_interact::held::{HeldChat, MirrorProject};
 use ark_interact::links::State;
+use ark_protocol::AgentLink;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
+/// The anchor already made for `project`, if it still stands.
+pub(super) fn anchor_of(engine: &Engine, project: &ProjectId) -> anyhow::Result<Option<String>> {
+    let record = engine.store.get_record(HUB_ANCHOR, project.as_str())?;
+    let Some(session) = record.as_ref().and_then(|v| v["session"].as_str()) else {
+        return Ok(None);
+    };
+    let stands = unsaid_project(session) == Some(project.as_str())
+        || engine.store.get_session(session)?.is_some();
+    Ok(stands.then(|| session.to_string()))
+}
 /// The longest folder path kept from a computer.
 const PATH: usize = 1024;
 
@@ -136,7 +147,9 @@ impl Host {
         params: Value,
     ) -> anyhow::Result<Value> {
         let asked = (method == "chat_resource").then(|| params.clone());
-        let answer = Box::pin(super::learn::as_peer(self.call(method, params))).await?;
+        let call = super::learn::as_peer(self.call(method, params));
+        // The person is at the other computer, not at this one.
+        let answer = Box::pin(super::install::from_away(true, call)).await?;
         if let Some(asked) = asked {
             self.note_hub_open(&asked, &answer);
         }
@@ -263,6 +276,7 @@ impl Host {
                 "session": session,
                 "agents": agents,
                 "previews": previews,
+                "links": self.stored_links(project.id.as_str()).unwrap_or_default(),
                 // Agents that work in a folder of their own; the others work in the project's.
                 "folders": folders,
                 "copy_of": copies.get(project.id.as_str()),
@@ -272,21 +286,13 @@ impl Host {
     }
 
     /// The chat of `project` that anchors the runtime this one joined: the one made before,
-    /// else a new one.
+    /// else a new one. Nothing is stored for it until something is said there.
     fn hub_anchor(self: &Arc<Self>, project: &Project) -> anyhow::Result<String> {
-        if let Some(v) = self
-            .engine
-            .store
-            .get_record(HUB_ANCHOR, project.id.as_str())?
-        {
-            if let Some(session) = v["session"].as_str() {
-                if self.engine.store.get_session(session)?.is_some() {
-                    return Ok(session.to_string());
-                }
-            }
+        if let Some(session) = anchor_of(&self.engine, &project.id)? {
+            return Ok(session);
         }
-        let conv = self.open_sibling(None, &project.id)?;
-        let session = conv.session();
+        // Never the chat the person's window stands on: the hub may act on its anchor.
+        let session = Session::unsaid_anchor(&project.id).id().to_string();
         self.engine.store.put_record(
             HUB_ANCHOR,
             project.id.as_str(),
@@ -339,6 +345,7 @@ impl Host {
         deadline: tokio::time::Instant,
     ) {
         let me = ark_interact::held::runtime_id(&self.engine);
+        let changes = self.placed_changes.load(Ordering::SeqCst);
         let asked = self
             .links
             .hub(place, "hub_agents", json!({ "origin": me, "copies": true }));
@@ -349,7 +356,7 @@ impl Host {
         let Ok(Ok(v)) = asked else {
             return;
         };
-        if let Err(error) = self.adopt(place, runtime, &v) {
+        if let Err(error) = self.adopt(place, runtime, &v, changes) {
             tracing::warn!(%error, %place, "could not keep a computer's agents");
         }
     }
@@ -388,8 +395,14 @@ impl Host {
         }
     }
 
-    fn adopt(&self, place: &str, runtime: &str, v: &Value) -> anyhow::Result<()> {
+    fn adopt(&self, place: &str, runtime: &str, v: &Value, changes: u64) -> anyhow::Result<()> {
+        let _held = placed_lock();
+        // A Delete or an Undo made while the computer answered: the next read has it.
+        if self.placed_changes.load(Ordering::SeqCst) != changes {
+            return Ok(());
+        }
         let mut seen = std::collections::HashSet::new();
+        let mut links: Vec<AgentLink> = Vec::new();
         for p in v.as_array().into_iter().flatten().take(LISTED) {
             let (Some(remote), Some(session)) = (p["project"].as_str(), p["session"].as_str())
             else {
@@ -436,6 +449,13 @@ impl Host {
                     },
                 )?;
             }
+            // An older computer says no links.
+            let theirs: Vec<AgentLink> =
+                serde_json::from_value(p["links"].clone()).unwrap_or_default();
+            links.extend(theirs.into_iter().take(LISTED).map(|l| AgentLink {
+                project: project.id.as_str().to_string(),
+                ..l
+            }));
             let mut agents: Vec<AgentRecord> = serde_json::from_value(p["agents"].clone())?;
             agents.truncate(LISTED);
             // A copy of a project here: the agents this runtime placed there are listed as
@@ -467,7 +487,6 @@ impl Host {
                 };
                 let preview = clean(p["previews"][&record.name].as_str().unwrap_or(""), 200);
                 seen.insert(key);
-                let _held = placed_lock();
                 placed_write(
                     &self.engine.store,
                     &Placed {
@@ -491,6 +510,10 @@ impl Host {
         {
             placed_delete(&self.engine.store, &gone.project, &gone.record.name)?;
         }
+        self.place_links
+            .lock()
+            .unwrap()
+            .insert(place.to_string(), links);
         Ok(())
     }
 
@@ -501,6 +524,7 @@ impl Host {
             .into_iter()
             .filter(|p| p.mirror && p.place == place)
         {
+            let _held = placed_lock();
             let _ = placed_delete(&self.engine.store, &p.project, &p.record.name);
         }
     }
@@ -616,6 +640,22 @@ impl Host {
             v["chat"]["id"] = json!(id);
         }
         Ok(v)
+    }
+
+    /// `GET /client/v1/chats/{id}/changes` for a mirrored agent's chat.
+    pub(crate) async fn client_mirror_changes(
+        &self,
+        placed: &Placed,
+        chat: &HeldChat,
+        id: &str,
+    ) -> anyhow::Result<Value> {
+        let there = match id.starts_with("agent:") {
+            true => format!("agent:{}:{}", chat.remote_project, placed.record.name),
+            false => id.to_string(),
+        };
+        self.links
+            .client_read(&chat.place, &format!("/client/v1/chats/{there}/changes"))
+            .await
     }
 
     /// `GET /client/v1/chats/{id}/results/{result}` for a mirrored agent's chat: the file its
@@ -1157,7 +1197,12 @@ impl Host {
         method: &str,
         params: Value,
     ) -> anyhow::Result<Value> {
-        super::learn::as_peer(self.member_call_scoped(computer, method, params)).await
+        let owners = self
+            .computers_handle()
+            .and_then(|c| c.dial_name(computer).map(|name| c.owners(&name)))
+            .unwrap_or(false);
+        let call = super::learn::as_peer(self.member_call_scoped(computer, method, params));
+        started_by_owner(owners, call).await
     }
 
     async fn member_call_scoped(
@@ -1265,6 +1310,16 @@ impl Host {
                 "session": session,
                 "agents": agents,
                 "previews": previews,
+                "links": self
+                    .place_links
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(from, _)| *from != place && joined.contains(from))
+                    .flat_map(|(_, links)| links)
+                    .filter(|l| l.project == project)
+                    .cloned()
+                    .collect::<Vec<_>>(),
             }));
         }
         Ok(json!(out))
@@ -1272,7 +1327,7 @@ impl Host {
 
     /// Whether `session` is a chat this runtime made to anchor its own project for a computer
     /// that joined (`hub_anchor`).
-    fn is_anchor(&self, session: &str) -> bool {
+    pub(crate) fn is_anchor(&self, session: &str) -> bool {
         self.engine
             .store
             .list_records(HUB_ANCHOR, None)

@@ -105,6 +105,21 @@ pub fn retained_answer(entry: &WorkEntry) -> Option<String> {
     }
 }
 
+impl Page {
+    /// An item that only waits to start says why, in grey.
+    pub fn say_waits(&mut self, waits: impl Fn(&str) -> Option<String>) {
+        for item in &mut self.items {
+            if item.state != State::Waiting || item.reason.as_deref() == Some("Paused") {
+                continue;
+            }
+            if let Some(words) = item.tasks.iter().find_map(|id| waits(id)) {
+                item.reason = Some(words);
+                item.view.tone = crate::report::Tone::Muted;
+            }
+        }
+    }
+}
+
 pub fn project(page: WorkPage, labels: &Labels, conversations: &[ConversationQuestion]) -> Page {
     Page {
         items: page

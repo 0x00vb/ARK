@@ -16,6 +16,13 @@ pub struct OrchEvent {
     pub seq: u64,
     pub at_ms: u64,
     pub project: String,
+    /// What the agent said since its last action, on the event of the next one.
+    /// An event stored without it has it from the record of the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
+    /// For streamed text: how much of the same words came before it, in UTF-16 units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_from: Option<usize>,
     #[serde(flatten)]
     pub kind: EventKind,
 }
@@ -263,6 +270,21 @@ impl EventKind {
             EventKind::Message { from, .. } => Some(from),
             _ => None,
         }
+    }
+
+    /// Whether the agent acts here, so what it wrote before is said and not its answer.
+    pub(crate) fn ends_words(event: &HarnessEvent) -> bool {
+        matches!(
+            event,
+            HarnessEvent::ToolCall { .. }
+                | HarnessEvent::Retrieval { .. }
+                | HarnessEvent::Capability { .. }
+                | HarnessEvent::StateUpdate { .. }
+                | HarnessEvent::Note { .. }
+                | HarnessEvent::Steered { .. }
+                | HarnessEvent::Cancelled
+                | HarnessEvent::Interrupted
+        )
     }
 
     /// Streamed text and group changes are live-only: broadcast, never stored.

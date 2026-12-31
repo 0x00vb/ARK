@@ -421,9 +421,7 @@ impl Plugins {
         let specs: Vec<&PluginSpec> = entries.iter().map(|e| &e.spec).collect();
         doc.insert("plugins".into(), serde_json::to_value(specs)?);
         let text = serde_json::to_string_pretty(&Value::Object(doc))?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text + "\n")?;
-        ark_os::fs::replace(&tmp, &path)?;
+        ark_os::fs::write_atomic(&path, (text + "\n").as_bytes())?;
         Ok(())
     }
 
@@ -449,9 +447,8 @@ impl Plugins {
 
     fn write_marketplace(&self, file: &MarketplaceFile) -> Result<(), AgentError> {
         let path = self.root.join(MARKETPLACE_FILE);
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(file)? + "\n")?;
-        ark_os::fs::replace(&tmp, &path)?;
+        let text = serde_json::to_string_pretty(file)? + "\n";
+        ark_os::fs::write_atomic(&path, text.as_bytes())?;
         Ok(())
     }
 }

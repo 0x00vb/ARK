@@ -301,6 +301,26 @@ test("a step that takes long says in the live line what it is for or waits for, 
   await context.close();
 });
 
+test("work that waits for something else says so before what its step is for", async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    const at = Date.now() - 60000;
+    const activity = [{ kind: "tool", label: "Building", call: "w1", action: "process.start", working: "Build the sign-in page", at }];
+    window.draw = (working) => window.view.render([{ key: "wait", input: "Build it", activity, working: { since: at, ...working } }]);
+    window.draw({ label: "Working" });
+  });
+  const words = page.locator(".working-line .shimmer");
+  assert.equal(await words.innerText(), "Build the sign-in page");
+  await page.evaluate(() => window.draw({ label: "Waiting for Research", waits: true }));
+  assert.equal(await words.innerText(), "Waiting for Research");
+  assert.equal(await page.locator(".working-line .elapsed").innerText(), "");
+  await page.evaluate(() => window.draw({ label: "Working" }));
+  assert.equal(await words.innerText(), "Build the sign-in page");
+  await page.close();
+});
+
 test("a question shows while the steps are closed, and the live line comes back once it is answered", async () => {
   const page = await browser.newPage();
   await page.goto(`${base}/t.html`);

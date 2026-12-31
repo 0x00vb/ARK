@@ -499,15 +499,17 @@ class TurnView {
     for (const block of this.agent.querySelectorAll(".work")) problemLine(block, this.live || this.state.ended === "answered");
   }
 
-  /// What the live line says, and since when: a step that takes long says what it is for or
+  /// What the live line says, and since when. Work that waits (for the person, a limit, another
+  /// agent) says so first: nothing goes on. Then a step that takes long says what it is for or
   /// waits for (the runtime's words, as in Now) and its own time; else the turn's. An app's own
   /// words ("Signing in…") stand until the turn takes its first step or writes.
   saying() {
+    if (this.waits) return { words: this.note, ms: 0 };
     const step = [...this.agent.querySelectorAll('.act[data-status="running"][data-working][data-since]')].pop();
     const ran = step ? Date.now() - Number(step.dataset.since) : 0;
     if (ran >= STEP_TIMED_MS) return { words: step.dataset.working, ms: ran };
-    const words = ((this.waits || !(this.calls || this.textEl)) && this.note) || "Working";
-    return { words, ms: this.waits ? 0 : performance.now() - this.started };
+    const words = (!(this.calls || this.textEl) && this.note) || "Working";
+    return { words, ms: performance.now() - this.started };
   }
 
   tick() {

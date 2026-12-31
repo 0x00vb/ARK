@@ -326,17 +326,63 @@ pub fn replace(tmp: &Path, dest: &Path) -> io::Result<()> {
 }
 
 /// Write `bytes` to `path` through a file beside it and [`replace`]: a reader never sees a
-/// partial file. The temporary file is removed when the write fails.
+/// partial file. A file already there keeps its permissions, and a link stays a link: the
+/// file it points to is written. A link to nothing is refused, since no one has checked where
+/// it leads. The temporary file is removed when the write fails.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let target;
+    let path = if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
+        target = crate::dirs::canonicalize(path)
+            .map_err(|e| io::Error::new(e.kind(), format!("the link cannot be followed: {e}")))?;
+        &target
+    } else {
+        path
+    };
+    let before = std::fs::metadata(path).ok().filter(|m| m.is_file());
+    let (tmp, mut file) = create_beside(path, before.is_some())?;
+    let written = (|| {
+        file.write_all(bytes)?;
+        // Windows has only "read only", which would stop the swap: a new file there takes
+        // its folder's access list.
+        #[cfg(unix)]
+        if let Some(before) = &before {
+            file.set_permissions(before.permissions())?;
+        }
+        drop(file);
+        replace(&tmp, path)
+    })();
+    written.inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// A new empty file beside `path`. With `private`, only its owner can read it until it is
+/// given the permissions of the file it replaces.
+fn create_beside(path: &Path, private: bool) -> io::Result<(std::path::PathBuf, std::fs::File)> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&tmp, bytes)?;
-    replace(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.{}-{n}.tmp", std::process::id()));
+        match open.open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// A sharing violation or a denied rename caused by another program holding the file.
@@ -622,6 +668,37 @@ mod tests {
             "no temp file left"
         );
         owner_only(&p).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_file_keeps_its_permissions_and_a_link_stays_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("run.sh");
+        let link = dir.path().join("link.sh");
+        std::fs::write(&file, "old").unwrap();
+        std::os::unix::fs::symlink("run.sh", &link).unwrap();
+        for mode in [0o755, 0o600, 0o444] {
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+            for path in [&file, &link] {
+                write_atomic(path, b"new").unwrap();
+                let now = std::fs::metadata(&file).unwrap().permissions().mode();
+                assert_eq!(now & 0o777, mode, "{}", path.display());
+                assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+                assert_eq!(std::fs::read(&file).unwrap(), b"new");
+            }
+        }
+        let nowhere = dir.path().join("nowhere");
+        std::os::unix::fs::symlink("gone", &nowhere).unwrap();
+        assert!(write_atomic(&nowhere, b"new").is_err());
+        assert!(std::fs::symlink_metadata(&nowhere).unwrap().is_symlink());
+        assert!(!dir.path().join("gone").exists());
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            3,
+            "no leftovers"
+        );
     }
 
     /// Another program holding the file only delays the swap.

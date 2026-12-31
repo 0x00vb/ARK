@@ -1009,17 +1009,7 @@ impl Engine {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // Whole or not at all: a program reading the file never sees half of it.
-        let tmp = file.with_file_name(format!(
-            ".ark-restore-{}-{}",
-            art.id.short(),
-            std::process::id()
-        ));
-        std::fs::write(&tmp, &bytes)?;
-        if let Err(e) = std::fs::rename(&tmp, &file) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.into());
-        }
+        ark_os::fs::write_atomic(&file, &bytes)?;
         let record = serde_json::json!({ "to": art.id, "undo": undo });
         let key = format!("{}:{rel}", project.as_str());
         self.store

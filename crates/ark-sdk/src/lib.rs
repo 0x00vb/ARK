@@ -2036,6 +2036,34 @@ mod tests {
         restore(&before, &Expect::Anything);
         assert_eq!(text().trim(), "first");
 
+        // A restore and its undo keep the file's permissions, and a link stays a link.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let real = file.with_file_name("real.md");
+            std::fs::rename(&file, &real).unwrap();
+            std::os::unix::fs::symlink("real.md", &file).unwrap();
+            for mode in [0o755, 0o600] {
+                std::fs::write(&file, "mine").unwrap();
+                std::fs::set_permissions(&real, std::fs::Permissions::from_mode(mode)).unwrap();
+                let kept = |want: &str| {
+                    assert_eq!(text().trim(), want);
+                    let now = std::fs::metadata(&real).unwrap().permissions().mode();
+                    assert_eq!(now & 0o777, mode);
+                    assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+                };
+                let Restored::Done {
+                    undo: Some(undo), ..
+                } = restore(&before, &Expect::Anything)
+                else {
+                    panic!("a changed file is restored over");
+                };
+                kept("first");
+                restore(&undo, &Expect::Version(before.clone()));
+                kept("mine");
+            }
+        }
+
         // A version that names no file of the project is refused, and so is a path that leads
         // out of the folder.
         let note = engine

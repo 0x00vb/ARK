@@ -21,6 +21,16 @@ use ark_interact::links::State;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
+/// The anchor already made for `project`, if it still stands.
+pub(super) fn anchor_of(engine: &Engine, project: &ProjectId) -> anyhow::Result<Option<String>> {
+    let record = engine.store.get_record(HUB_ANCHOR, project.as_str())?;
+    let Some(session) = record.as_ref().and_then(|v| v["session"].as_str()) else {
+        return Ok(None);
+    };
+    let stands = unsaid_project(session) == Some(project.as_str())
+        || engine.store.get_session(session)?.is_some();
+    Ok(stands.then(|| session.to_string()))
+}
 /// The longest folder path kept from a computer.
 const PATH: usize = 1024;
 
@@ -272,21 +282,13 @@ impl Host {
     }
 
     /// The chat of `project` that anchors the runtime this one joined: the one made before,
-    /// else a new one.
+    /// else a new one. Nothing is stored for it until something is said there.
     fn hub_anchor(self: &Arc<Self>, project: &Project) -> anyhow::Result<String> {
-        if let Some(v) = self
-            .engine
-            .store
-            .get_record(HUB_ANCHOR, project.id.as_str())?
-        {
-            if let Some(session) = v["session"].as_str() {
-                if self.engine.store.get_session(session)?.is_some() {
-                    return Ok(session.to_string());
-                }
-            }
+        if let Some(session) = anchor_of(&self.engine, &project.id)? {
+            return Ok(session);
         }
-        let conv = self.open_sibling(None, &project.id)?;
-        let session = conv.session();
+        // Never the chat the person's window stands on: the hub may act on its anchor.
+        let session = Session::unsaid_anchor(&project.id).id().to_string();
         self.engine.store.put_record(
             HUB_ANCHOR,
             project.id.as_str(),

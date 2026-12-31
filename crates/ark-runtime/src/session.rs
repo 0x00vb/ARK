@@ -131,10 +131,15 @@ pub struct NewChat {
 }
 
 const UNSAID: &str = "unsaid-";
+/// Before the project in the id of [`Session::unsaid_anchor`].
+const ANCHOR: &str = "anchor_";
 
 /// The project of a chat to stand on ([`Session::unsaid`]), read from its id.
 pub fn unsaid_project(session: &str) -> Option<&str> {
     let rest = session.strip_prefix(UNSAID)?;
+    if let Some(project) = rest.strip_prefix(ANCHOR) {
+        return Some(project);
+    }
     Some(rest.split_once('~').map_or(rest, |(_, project)| project))
 }
 
@@ -869,6 +874,12 @@ impl Session {
             id = format!("{UNSAID}{}~{}", SessionId::new().as_str(), project.as_str());
         }
         Ok(Self::unsaid_as(id, project))
+    }
+
+    /// The unsaid chat `project` gives the runtime this one joined: never the one a window
+    /// stands on. Its id is one that runtime takes: letters, digits, - and _, at most 64.
+    pub fn unsaid_anchor(project: &ProjectId) -> Session {
+        Self::unsaid_as(format!("{UNSAID}{ANCHOR}{}", project.as_str()), project)
     }
 
     fn unsaid_as(id: String, project: &ProjectId) -> Session {

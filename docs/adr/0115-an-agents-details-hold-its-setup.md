@@ -56,7 +56,7 @@ when a view closed, and for words another screen wrote. Every start also stored 
 | A chat by its id | `ark.openSession(id)` asks `session_agent { session }` which agent it belongs to and opens it as that agent's. A finished task that was reported to a chat with no agent opens the chat of the agent that did it |
 | Words for the person | `ark.compose` writes in the box of the agent in view, else of the agent shown last |
 | New chat in a folder | A new agent there |
-| The chat to stand on | `Session::unsaid`: kept in memory until its first turn, with an id made from its project, so a place means the same after a restart. Every window uses it (`App::unsaid`); the terminal does not. "New chat" still stores one |
+| The chat to stand on | `Session::unsaid`: kept in memory until its first turn, with an id made from its project, so a place means the same after a restart. Every window uses it (`App::unsaid`); the terminal does not. "New chat" still stores one. A project's files with no chat of its own, and the anchor of a joined computer (`Session::unsaid_anchor`, apart from any window's), stand on such a chat too |
 | Old chats with no agent | Kept. Search lists those with messages under their own title, and they are read without a box to write in. Empty ones are listed nowhere |
 
 An app with the built-in assistant shows the same screens as before.

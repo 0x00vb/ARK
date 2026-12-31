@@ -91,11 +91,12 @@ repository used one checkout: the second one's branch was cut on top of the firs
 - A branch merged by squash is not seen as merged: its copy stays. So does one brought into a branch
   that is not the default, until that one is merged, and every copy of a repository with no
   `origin/HEAD`, `main` or `master`.
-- Commits the agent dropped itself (amend, reset, rebase) go with the copy. Ones it made on no branch
+- Commits the agent dropped itself (amend, reset, rebase) keep the copy on disk while its reflog
+  holds them; once git expires it, they go with the copy. Ones it made on no branch
   and left keep it.
 - When the person commits after a crash that cut a Bring, ARK leaves the files as they are.
-- A git killed with the computer leaves its own lock files (`index.lock`). ARK puts the files back
-  but does not delete the lock: the refusal names it.
+- A git killed with the computer leaves its own lock files (`index.lock`). ARK names the files and
+  does not delete the lock: the refusal names it.
 - The copy of a deleted chat stays on the disk, with its work, and the next message gets a new
   chat. Nothing in ARK lists the old copy yet.
 - A tracked file that only a command changed, and that the person edited afterwards, no longer

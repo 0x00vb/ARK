@@ -187,7 +187,7 @@ impl Bring {
                 files.join(", ")
             ),
             Bring::Halfway { files } => format!(
-                "It stopped halfway, and these files of your folder could not be put back: {}. Free some space, close what uses git there, and look again.",
+                "It stopped halfway, and these files of your folder could not be put back: {}. ARK leaves them as they are: put them back with git, or commit what you want to keep, then look again.",
                 files.join(", ")
             ),
         }

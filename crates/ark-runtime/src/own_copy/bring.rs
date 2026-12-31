@@ -205,7 +205,16 @@ fn move_forward(top: &Path, from: &str, target: &str, alone: &File) -> Result<()
     git::run(top, &["update-ref", FROM, from])?;
     git::run(top, &["update-ref", BRINGING, target])?;
     let quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
-    let merge = ["merge", "-q", "--ff-only", "--no-stat", target];
+    // The person's merge options for this branch must not stash or squash.
+    let merge = [
+        "merge",
+        "-q",
+        "--ff-only",
+        "--no-stat",
+        "--no-autostash",
+        "--no-squash",
+        target,
+    ];
     let moved = holding(alone, top, &[&quiet[..], &merge].concat());
     // Git stopped a moment ago and this process saw it: what is half written is git's.
     let left = put_back(top, true)?;

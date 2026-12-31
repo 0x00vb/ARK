@@ -272,6 +272,7 @@ export class Thread {
     if (t.after) turn.agent.append(t.after);
     turn.keepWorkingLast();
     turn.footer(t.footer, t.index);
+    if (t.model) turn.el.dataset.model = t.model;
     for (const p of t.posts || []) turn.el.append(p.kind === "message" ? messageView(p) : postView(p));
     return turn;
   }
@@ -310,6 +311,8 @@ export class Thread {
         t.withdraw(ev.text);
       } else if (ev.type === "steered") {
         t.userLine(ev.text, true);
+      } else if (ev.type === "model_call" && ev.role === "reason") {
+        t.el.dataset.model = ev.model; // the answer's menu names it
       } else if (msg.activity) {
         // `at` is when the host saw it: a step read back after a reload keeps its start.
         t.activity(msg.at ? { ...msg.activity, at: msg.at } : msg.activity, ev);

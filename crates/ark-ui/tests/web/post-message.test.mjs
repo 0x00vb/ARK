@@ -120,6 +120,24 @@ test("a stored answer sits after the turn it came after and does not animate", a
   await p.close();
 });
 
+test("a turn keeps the model that answered, stored or live, for its menu and never as words", async () => {
+  const p = await page();
+  const got = await p.evaluate(() => {
+    window.thread.renderStored([{ input: "Hi", index: 0, answer: "Hello.", model: "stored-model" }]);
+    const turn = () => [...document.querySelectorAll("article.turn")].pop();
+    const stored = turn().dataset.model;
+    window.thread.live = { el: turn() };
+    window.thread.scroll = () => {};
+    window.thread.event({ kind: "event", event: { type: "model_call", role: "reason", model: "live-model" } });
+    window.thread.event({ kind: "event", event: { type: "model_call", role: "plan", model: "planner" } });
+    return { stored, live: turn().dataset.model, words: turn().textContent };
+  });
+  assert.equal(got.stored, "stored-model");
+  assert.equal(got.live, "live-model");
+  assert.doesNotMatch(got.words, /-model|planner/);
+  await p.close();
+});
+
 test("a long unbroken answer wraps in a narrow window and in dark", async () => {
   for (const colorScheme of ["light", "dark"]) {
     const p = await page({ viewport: { width: 320, height: 600 }, colorScheme });

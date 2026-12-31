@@ -2586,7 +2586,8 @@ function appLike() {
     const turn = e.target.closest(".turn .user,.turn .agent");
     const viewer = e.target.closest(".fv");
     const scope = file || viewer;
-    const actions = scope ? controlActions(scope.querySelectorAll(file ? "button" : ".fv-tools button:not([hidden]),.wb-bar button:not([hidden])")) : turn ? [{ label: "Copy message", run: () => navigator.clipboard.writeText(turn.innerText).catch(error => toast(error.message)) }] : [];
+    const by = turn?.matches(".agent") && turn.parentElement.dataset.model;
+    const actions = scope ? controlActions(scope.querySelectorAll(file ? "button" : ".fv-tools button:not([hidden]),.wb-bar button:not([hidden])")) : turn ? [by && { heading: by }, { label: "Copy message", run: () => navigator.clipboard.writeText(turn.innerText).catch(error => toast(error.message)) }] : [];
     if (actions.length) contextMenu(e, scope?.querySelector("button") || turn, actions);
   };
   document.addEventListener("keydown", e => { if (e.key === "ContextMenu" || e.shiftKey && e.key === "F10") contextual(e); });

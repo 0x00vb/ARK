@@ -125,6 +125,9 @@ pub struct TaskNode {
     pub rules_held_back: usize,
     pub brief_tokens: u32,
     pub model: String,
+    /// The model that answered ([`TaskRecord::used_model`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub used_model: String,
     pub result: Option<String>,
     pub error: Option<String>,
     /// Why it stopped before its work was done, for the person ([`TaskRecord::stopped_early`]).
@@ -280,6 +283,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 rules_held_back: r.rules_held_back,
                 brief_tokens: r.brief_tokens,
                 model: r.model.clone(),
+                used_model: r.used_model.clone(),
                 result: r.result.as_deref().map(|x| clip(x, RESULT_CHARS)),
                 error: r.error.clone(),
                 stopped: r.stopped_early().map(str::to_string),

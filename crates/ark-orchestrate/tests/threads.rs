@@ -736,6 +736,166 @@ async fn each_conversation_gets_its_own_vendor_session_and_releases_it_when_its_
     );
 }
 
+/// What a vendor was sent: the session, whether it was opened, and the text.
+type Sent = Arc<Mutex<Vec<(String, bool, String)>>>;
+
+/// A vendor whose first call waits for the gate and then notes something; with `hang`, its
+/// second call never returns. Every other call answers.
+struct Restarted {
+    sent: Sent,
+    gate: Arc<Notify>,
+    hang: bool,
+    process: u32,
+}
+
+impl Restarted {
+    async fn reply(&self, vendor: &str, open: bool, messages: &[Message]) -> Completion {
+        let text: Vec<&str> = messages.iter().map(|m| m.content.as_str()).collect();
+        let n = {
+            let mut sent = self.sent.lock().unwrap();
+            sent.push((vendor.to_string(), open, text.join("\n")));
+            sent.len()
+        };
+        let mut reply = Completion {
+            content: "done".into(),
+            tool_calls: vec![],
+            usage: Usage::measured(100, 20),
+        };
+        if self.hang && n == 1 {
+            self.gate.notified().await;
+            reply.content = String::new();
+            reply.tool_calls = vec![ark_model::ToolCall {
+                id: "n1".into(),
+                name: "record_state".into(),
+                arguments: json!({ "kind": "note", "text": "noted" }),
+            }];
+        } else if self.hang {
+            std::future::pending::<()>().await;
+        }
+        reply
+    }
+}
+
+#[async_trait::async_trait]
+impl ark_model::session::SessionBackend for Restarted {
+    fn label(&self) -> String {
+        "fake:w".into()
+    }
+    fn model(&self) -> String {
+        "fake:w".into()
+    }
+    fn account(&self) -> String {
+        "fake".into()
+    }
+    async fn open(
+        &self,
+        _system: &str,
+        _tools: &[ToolDef],
+        messages: &[Message],
+    ) -> ark_model::Result<(String, Completion)> {
+        let vendor = format!("v{}-{}", self.process, self.sent.lock().unwrap().len());
+        let reply = self.reply(&vendor, true, messages).await;
+        Ok((vendor, reply))
+    }
+    async fn resume(
+        &self,
+        vendor: &str,
+        _base: ark_model::session::Base<'_>,
+        delta: &ark_model::session::Delta,
+    ) -> ark_model::Result<Completion> {
+        Ok(self.reply(vendor, false, &delta.messages).await)
+    }
+}
+
+/// A task stopped by a restart goes on with what the person added before it, in the main chat
+/// and in a side chat; a side chat's next turn (a build after a plan) opens clean.
+#[tokio::test]
+async fn a_restart_keeps_what_the_person_added_in_the_main_and_a_side_chat() {
+    use ark_model::session::{MemoryLedger, SessionBackend, SubscriptionRuntime};
+    const ADDED: &str = "use the harbour draft, not the old one";
+    for side in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Arc::new(MemoryLedger::default());
+        let gate = Arc::new(Notify::new());
+        let process = |number: u32, sent: Sent| {
+            let ark = Ark::builder()
+                .store_root(dir.path())
+                .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+                .planner(false)
+                .critic(false)
+                .build()
+                .unwrap();
+            let project = ark.find_or_create_project("team", "a test").unwrap();
+            let backend = Arc::new(Restarted {
+                sent,
+                gate: gate.clone(),
+                hang: number == 1,
+                process: number,
+            });
+            let subs = SubscriptionRuntime::builder()
+                .ledger(ledger.clone())
+                .backends(Arc::new(move |p: &str, _: &str| {
+                    (p == "fake").then(|| backend.clone() as Arc<dyn SessionBackend>)
+                }))
+                .build();
+            let o = Orchestrator::builder(&ark, &project)
+                .configure_models(|b| b.subscriptions(subs))
+                .build()
+                .unwrap();
+            (ark, o)
+        };
+        let before = Sent::default();
+        let (ark, o) = process(1, before.clone());
+        o.spawn(AgentSpec::new("w").model("fake:w")).await.unwrap();
+        let thread = side.then(|| o.start_thread("w").unwrap());
+        let spec = |objective: &str| match &thread {
+            Some(thread) => TaskSpec::new(objective).thread(thread),
+            None => TaskSpec::new(objective),
+        };
+        let id = o.submit("w", spec("write the chapter")).unwrap();
+        until("the first call", || before.lock().unwrap().len() == 1).await;
+        assert!(o
+            .message_thread("user", "w", thread.as_deref(), ADDED, "")
+            .unwrap());
+        gate.notify_one();
+        until("the second call", || before.lock().unwrap().len() == 2).await;
+        ark.engine().stop_soon();
+        until("the task to wait for the next process", || {
+            o.task(&id).unwrap().state == TaskState::Queued
+        })
+        .await;
+        drop((o, ark));
+
+        let after = Sent::default();
+        let (_ark, o) = process(2, after.clone());
+        let done = o.wait(&id).await.unwrap();
+        assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+        {
+            let after = after.lock().unwrap();
+            let (vendor, open, text) = &after[0];
+            if *open {
+                assert!(text.contains("write the chapter"), "side {side}: {text}");
+                assert!(text.contains(ADDED), "side {side}: {text}");
+            } else {
+                assert!(
+                    before
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|(v, _, t)| v == vendor && t.contains(ADDED)),
+                    "side {side}: the resumed session never got the message"
+                );
+            }
+        }
+        if side {
+            let calls = after.lock().unwrap().len();
+            let next = o.run("w", spec("build it")).await.unwrap();
+            assert_eq!(next.state, TaskState::Done, "{:?}", next.error);
+            assert!(after.lock().unwrap()[calls].1, "the build opens clean");
+        }
+    }
+}
+
 #[tokio::test]
 async fn an_empty_chat_is_unlisted_and_a_stopped_first_turn_keeps_its_chat() {
     let f = fixture().await;

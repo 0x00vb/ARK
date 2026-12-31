@@ -935,7 +935,6 @@ impl Harness {
         let mut call_seq: u32 = 0;
         let mut last_mutation: Option<u32> = None;
         let mut last_observation: Option<u32> = None;
-        // The last call that looked at something and succeeded.
         let mut mutations: u32 = 0;
         // The change the model was last asked to check (ADR 0108, per change since ADR 0127).
         let mut verify_nudged: Option<u32> = None;
@@ -986,6 +985,7 @@ impl Harness {
             ws.pin(self.task_message(refreshed));
             let state_digest = state.digest(STATE_DIGEST_ITEMS);
             let tail = state_message_with(&state_digest, &steered);
+            ws.wrote(&written);
             let (mut messages, est) = ws.assemble_with(&system, WorkingSet::message_tokens(&tail));
             let tail_tokens = WorkingSet::message_tokens(&tail);
             messages.push(tail);
@@ -2254,7 +2254,8 @@ impl Harness {
         for input in texts {
             let text = input.model_text();
             round.push(Message::user(format!(
-                "The user added this while you were working. Take it into account and continue:\n{text}"
+                "{} Take it into account and continue:\n{text}",
+                crate::budget::ADDED
             )));
             on_event(HarnessEvent::Steered {
                 text: input.text,

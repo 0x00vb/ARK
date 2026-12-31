@@ -6,6 +6,10 @@
 
 - Two chats at work in one git repository no longer share a checkout, also two chats of one agent: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). A chat with unfinished work in your folder stays there. A Bring that fails puts your folder back as it was (after a crash ARK changes nothing there and names the files), and a copy with anything not in the default branch stays. `Engine::workspace_dir` answers the folder of the run and `Engine::chat_dir` that of a chat; `Orchestrator::agent_copy` and `bring_agent` take the chat; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
 
+### Changed
+
+- Long work uses less of a subscription: an agent's provider session is renewed at 100k tokens at most (was 200k), and each request into it is sized for a 64k window. What you added while it worked, your answers and refusals, and the files it wrote stay in full.
+
 ## [0.90.0] - 2026-12-31
 
 ### Breaking

@@ -166,3 +166,12 @@ name fails) and the approvals of its tool. Test: `cli.rs`
 | Decision | The limit is three quarters of the model's window, never under 64k nor over 200k (`SessionPolicy::rotate_at`). A model with a small or unknown window keeps 64k. A limit set by hand wins |
 | Cost | Each call of a long session is billed for more tokens, most of them cached. It pays when the agent takes fewer steps |
 | Not decided | Whether 200k is the right most for a 1M window |
+
+## Amendment (2026-12-31): 100k at most, and a 16k request
+
+| Part | Detail |
+|---|---|
+| Problem | The average call carried 82k tokens of context, all billed |
+| Decision | A vendor session rotates at 100k at most, and each request into a reused one is sized for a 64k window (16k). A limit set by hand still wins the rotation |
+| Kept in the ledger | What the person added, answered or refused, in full, and every file written |
+| Cost | A request after a rotation holds less of what was read, so some reads repeat. The simulated saving is 13 to 16%, weighted by API prices; no live model measured it |

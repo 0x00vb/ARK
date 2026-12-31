@@ -31,6 +31,12 @@ const KEY_INPUTS: &[&str] = &[
     "path", "query", "command", "url", "name", "artifact", "id", "file",
 ];
 
+/// How a message the person added while the task ran opens. The ledger keeps those whole.
+pub(crate) const ADDED: &str = "The user added this while you were working.";
+
+/// Calls whose result is the person's answer; the ledger keeps it whole, like a refusal.
+const ANSWERS: &[&str] = &["vault.ask", "acquire_capability"];
+
 /// The request budget when the model's window is unknown, and the smallest one ARK sizes.
 pub const MIN_BUDGET: u32 = 6_000;
 /// The largest request budget ARK sizes from a window.
@@ -64,6 +70,8 @@ pub struct WorkingSet {
     pub last_compressed: usize,
     /// The ledger of the dropped rounds, rebuilt when more are dropped.
     ledger: Option<(usize, Message)>,
+    /// Files the task's calls wrote or edited, named by the ledger.
+    written: Vec<String>,
 }
 
 impl WorkingSet {
@@ -74,6 +82,16 @@ impl WorkingSet {
             budget: budget.max(1024),
             last_compressed: 0,
             ledger: None,
+            written: Vec::new(),
+        }
+    }
+
+    /// The files the task's calls have written or edited so far.
+    pub fn wrote(&mut self, paths: &[String]) {
+        for p in paths {
+            if !self.written.contains(p) {
+                self.written.push(p.clone());
+            }
         }
     }
 
@@ -185,7 +203,7 @@ impl WorkingSet {
         }
         let dropped = self.last_compressed;
         if dropped > 0 && self.ledger.as_ref().map(|(n, _)| *n) != Some(dropped) {
-            let text = ledger(&self.rounds[..dropped], self.ledger_lines());
+            let text = ledger(&self.rounds[..dropped], self.ledger_lines(), &self.written);
             self.ledger = Some((dropped, Message::user(text)));
         }
 
@@ -224,13 +242,16 @@ fn sent(m: &Message) -> Message {
 
 /// What the dropped `rounds` did, for the model: one line per call (its action, key input and
 /// the first line of its result), the newest `max` kept in order, and the model's last note
-/// among them. Deterministic: the same rounds give the same text, so the prefix cache keeps it.
-fn ledger(rounds: &[Vec<Message>], max: usize) -> String {
+/// among them. Whatever `max` is, what the person added, answered or refused stays whole and
+/// every written file is named. Deterministic: the same rounds give the same text, so the
+/// prefix cache keeps it.
+fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
     use std::collections::HashMap;
     use std::fmt::Write as _;
     let mut calls: HashMap<&str, (&str, String)> = HashMap::new();
     let mut lines: Vec<String> = Vec::new();
     let mut note: Option<&str> = None;
+    let mut person: Vec<String> = Vec::new();
     for m in rounds.iter().flatten() {
         match m.role {
             Role::Assistant => {
@@ -247,6 +268,13 @@ fn ledger(rounds: &[Vec<Message>], max: usize) -> String {
                     .get(id)
                     .map(|(n, i)| (n.to_string(), i.clone()))
                     .unwrap_or_else(|| (m.tool_name.clone().unwrap_or_default(), String::new()));
+                if ANSWERS.contains(&name.as_str())
+                    || m.content.starts_with("denied: ")
+                    || m.content.starts_with("refused: ")
+                {
+                    person.push(format!("- {name} {input}: {}", m.content));
+                    continue;
+                }
                 let (inv, result) = card_line(&m.content);
                 let mut line = format!("- {name}");
                 if !input.is_empty() {
@@ -260,6 +288,7 @@ fn ledger(rounds: &[Vec<Message>], max: usize) -> String {
                 }
                 lines.push(line);
             }
+            Role::User if m.content.starts_with(ADDED) => person.push(m.content.clone()),
             _ => {}
         }
     }
@@ -274,8 +303,18 @@ fn ledger(rounds: &[Vec<Message>], max: usize) -> String {
     for l in &lines[older..] {
         let _ = write!(s, "\n{l}");
     }
-    if lines.is_empty() {
+    if lines.is_empty() && person.is_empty() {
         s.push_str("\n  (no calls)");
+    }
+    if !person.is_empty() {
+        let _ = write!(
+            s,
+            "\nWhat the person added, answered or refused, in full:\n{}",
+            person.join("\n")
+        );
+    }
+    if !written.is_empty() {
+        let _ = write!(s, "\nFiles written or edited: {}", written.join(", "));
     }
     if let Some(n) = note {
         let _ = write!(
@@ -442,6 +481,53 @@ mod tests {
         assert!(
             msgs.iter().any(|m| m.content.len() > 10_000),
             "latest round kept despite size"
+        );
+    }
+
+    #[test]
+    fn the_persons_answers_and_refusals_outlast_the_ledgers_call_lines() {
+        let turn = |id: usize, name: &str, result: String| {
+            let call = ToolCall {
+                id: format!("c{id}"),
+                name: name.into(),
+                arguments: serde_json::json!({ "name": format!("item{id}") }),
+            };
+            vec![
+                Message::assistant_tool_calls(vec![call.clone()]),
+                Message::tool_result(&call, result),
+            ]
+        };
+        let answer = format!(
+            "the person did not give it {}END-OF-ANSWER",
+            "because ".repeat(50)
+        );
+        let mut ws = WorkingSet::new(2_000);
+        ws.push_round(turn(
+            0,
+            "db.drop",
+            "denied: the user declined this action. Do not retry it.".into(),
+        ));
+        ws.push_round(turn(
+            1,
+            "vault.ask",
+            format!("[inv:ab] vault.ask: {answer}"),
+        ));
+        for i in 2..70 {
+            ws.push_round(turn(
+                i,
+                "files.read",
+                format!("[inv:r{i}] files.read: {}", "text ".repeat(100)),
+            ));
+        }
+        let (msgs, _) = ws.assemble("sys");
+        let ledger = &msgs[0].content;
+        assert!(
+            ledger.contains("db.drop name=item0: denied: the user declined this action."),
+            "{ledger}"
+        );
+        assert!(
+            ledger.contains(&answer),
+            "the answer is kept whole: {ledger}"
         );
     }
 

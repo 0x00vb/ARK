@@ -364,7 +364,7 @@ ARK's state is canonical; a vendor session is a cache that can be thrown away.
 | Reuse | while healthy, a call resumes the agent's vendor session |
 | Incremental turns | a resumed call sends only user and tool messages the vendor has not seen, tool definitions it has not seen, and changed instructions (`<host_update>`) |
 | Context monitoring | the vendor's context size is read from each reply's measured usage |
-| Rotation | before a call would pass `max_context_tokens` (three quarters of the model's window, 64k to 200k, unless set) or `max_turns` (100), a new vendor session opens |
+| Rotation | before a call would pass `max_context_tokens` (three quarters of the model's window, 64k to 100k, unless set) or `max_turns` (100), a new vendor session opens |
 | Minimal rehydration | a new vendor session opens with the request the harness assembled, which is already under ARK's context budget, never the vendor's old history |
 | Crash recovery | lane state is in the store (`StoreLedger`). A lane found mid-call after a restart, or whose last call failed, rehydrates instead of resuming |
 | Idle cleanup | `Orchestrator::sweep_idle` / `spawn_sweeper` release sessions idle longer than `idle_secs` (30 min) |

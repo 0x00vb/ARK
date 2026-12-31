@@ -6,14 +6,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use ark_core::{ActionDescriptor, RiskTier};
+use ark_core::{ActionDescriptor, ArtifactKind, RiskTier};
 use ark_model::session::{Base, Delta, SessionBackend, SessionPolicy, SubscriptionRuntime};
 use ark_model::{Completion, Message, MockProvider, Provider, ToolCall, ToolDef, Usage};
 use ark_runtime::session::Goal;
 use ark_runtime::{
     AgentProfile, DistillerSet, Engine, Harness, HarnessEvent, ModelRouter, Steering,
 };
-use ark_tools::{ActionOutput, Adapter, Registry, RunCtx};
+use ark_tools::{ActionOutput, Adapter, ProducedArtifact, Registry, RunCtx};
 use serde_json::json;
 
 const REQUEST: &str =
@@ -30,11 +30,10 @@ impl Adapter for Docs {
         "docs"
     }
     fn actions(&self) -> Vec<ActionDescriptor> {
-        vec![ActionDescriptor::new(
-            "docs.read",
-            "read a page",
-            RiskTier::Read,
-        )]
+        vec![
+            ActionDescriptor::new("docs.read", "read a page", RiskTier::Read),
+            ActionDescriptor::new("docs.write", "write a page", RiskTier::Mutate),
+        ]
     }
     async fn run(
         &self,
@@ -43,6 +42,12 @@ impl Adapter for Docs {
         _c: &RunCtx<'_>,
     ) -> ark_tools::Result<ActionOutput> {
         let page = i["path"].as_str().unwrap_or("").to_string();
+        if _a == "docs.write" {
+            return Ok(ActionOutput::json(json!({ "saved": page })).with_artifact(
+                ProducedArtifact::bytes(ArtifactKind::Text, page.clone(), b"tokens".to_vec())
+                    .at(page),
+            ));
+        }
         Ok(ActionOutput::json(json!({
             "path": page,
             "body": format!("{page}: {}", "const token = theme.colour; ".repeat(200)),
@@ -52,8 +57,13 @@ impl Adapter for Docs {
 
 /// The page whole, as a file read gives a model its text.
 fn profile() -> AgentProfile {
+    profile_told("")
+}
+
+fn profile_told(instructions: &str) -> AgentProfile {
     AgentProfile::builder()
-        .core_actions(["docs.read"])
+        .instructions(instructions)
+        .core_actions(["docs.read", "docs.write"])
         .distillers(DistillerSet::with_common().with(Arc::new(
             |a: &str, out: &serde_json::Value| {
                 (a == "docs.read").then(|| {
@@ -69,7 +79,11 @@ fn profile() -> AgentProfile {
 
 /// Step `n` of the scripted model: a read of page `n` with its plan, then the answer.
 fn step(n: usize) -> Completion {
-    if n >= CALLS {
+    step_of(n, CALLS)
+}
+
+fn step_of(n: usize, total: usize) -> Completion {
+    if n >= total {
         return Completion {
             content: "Highlighting is in place.\n\nThe editor draws it from part3.js.".into(),
             tool_calls: vec![],
@@ -206,12 +220,17 @@ struct Vendor {
     opened: Mutex<Vec<Vec<Message>>>,
     thread: AtomicUsize,
     step: AtomicUsize,
+    steps: usize,
+    window: Option<u32>,
+    /// The thread's size at each call.
+    sizes: Mutex<Vec<usize>>,
 }
 
 impl Vendor {
     fn reply(&self, sent: u32) -> Completion {
         let size = self.thread.fetch_add(sent as usize, Ordering::SeqCst) + sent as usize;
-        let mut c = step(self.step.fetch_add(1, Ordering::SeqCst));
+        self.sizes.lock().unwrap().push(size);
+        let mut c = step_of(self.step.fetch_add(1, Ordering::SeqCst), self.steps);
         c.usage = Usage::measured(size as u32, 50);
         c
     }
@@ -235,14 +254,21 @@ impl SessionBackend for Vendor {
     fn account(&self) -> String {
         "vendor".into()
     }
+    fn context_window(&self) -> Option<u32> {
+        self.window
+    }
     async fn open(
         &self,
-        _system: &str,
+        system: &str,
         _tools: &[ToolDef],
         messages: &[Message],
     ) -> ark_model::Result<(String, Completion)> {
         self.opened.lock().unwrap().push(messages.to_vec());
-        self.thread.store(0, Ordering::SeqCst);
+        // With a real window the instructions count in the thread, as a vendor bills them.
+        let held = self
+            .window
+            .map_or(0, |_| ark_model::estimate_tokens(system));
+        self.thread.store(held as usize, Ordering::SeqCst);
         let n = self.opened.lock().unwrap().len();
         Ok((format!("v{n}"), self.reply(tokens(messages))))
     }
@@ -269,6 +295,9 @@ async fn a_vendor_session_that_rotates_starts_from_the_goal() {
         opened: Mutex::new(Vec::new()),
         thread: AtomicUsize::new(0),
         step: AtomicUsize::new(0),
+        steps: CALLS,
+        window: None,
+        sizes: Mutex::new(Vec::new()),
     });
     let session = rt.session_with("chat", vendor.clone()).await;
     let out = Harness::new(ModelRouter::single(session as Arc<dyn Provider>))
@@ -297,6 +326,92 @@ async fn a_vendor_session_that_rotates_starts_from_the_goal() {
                 "vendor session {i} started without the ledger"
             );
         }
+    }
+}
+
+/// What the person added and every file written stay in the request however many steps ago.
+#[tokio::test]
+async fn a_message_added_and_a_file_written_long_ago_stay_whole() {
+    let (_dir, engine, project) = engine();
+    let added = format!("{}END-OF-MESSAGE", "keep the theme's tokens. ".repeat(20));
+    let steer = Steering::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (s, c, text) = (steer.clone(), calls.clone(), added.clone());
+    let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(move |_| {
+        let n = c.fetch_add(1, Ordering::SeqCst);
+        if n == 1 {
+            s.push(&text);
+        }
+        let mut reply = step(n);
+        if n == 0 {
+            reply.tool_calls[0].name = "docs.write".into();
+            reply.tool_calls[0].arguments = json!({ "path": "web/js/theme.js" });
+        }
+        reply
+    }));
+    Harness::new(ModelRouter::single(model.clone() as Arc<dyn Provider>))
+        .planner(false)
+        .critic(false)
+        .allow_mutate(true)
+        .budget(6_000)
+        .max_steps(CALLS + 5)
+        .steering(Some(steer))
+        .ask(&engine, &profile(), &project, REQUEST, |_| {})
+        .await
+        .unwrap();
+    let requests = model.recorded();
+    let last = all_text(&requests[62].messages);
+    assert!(last.contains(&added), "the added message was cut: {last}");
+    assert!(
+        last.contains("web/js/theme.js"),
+        "the written file is gone: {last}"
+    );
+}
+
+/// Request sizes into a reused vendor thread over a long task, with a long system prompt: the
+/// instructions and the task head count against the 16k request.
+#[tokio::test]
+async fn a_long_task_sends_a_vendor_thread_small_requests() {
+    let (_dir, engine, project) = engine();
+    let rt = SubscriptionRuntime::builder()
+        .policy(SessionPolicy::default())
+        .build();
+    let vendor = Arc::new(Vendor {
+        opened: Mutex::new(Vec::new()),
+        thread: AtomicUsize::new(0),
+        step: AtomicUsize::new(0),
+        steps: 200,
+        window: Some(200_000),
+        sizes: Mutex::new(Vec::new()),
+    });
+    let session = rt.session_with("chat", vendor.clone()).await;
+    let harness = Harness::new(ModelRouter::single(session as Arc<dyn Provider>))
+        .planner(false)
+        .critic(false)
+        .max_steps(210);
+    let budget = harness.request_budget();
+    let rules = "Follow the house rules of this project. ".repeat(500);
+    let out = harness
+        .ask(&engine, &profile_told(&rules), &project, REQUEST, |_| {})
+        .await
+        .unwrap();
+    assert!(out.answer.starts_with("Highlighting is in place."));
+    let sizes = vendor.sizes.lock().unwrap();
+    let opened = vendor.opened.lock().unwrap();
+    let average = sizes.iter().sum::<usize>() / sizes.len();
+    let peak = sizes.iter().max().copied().unwrap_or(0);
+    println!(
+        "budget {budget}; {} calls; average {average} tokens per call; peak {peak}; {} vendor sessions; largest open {}",
+        sizes.len(),
+        opened.len(),
+        opened.iter().map(|m| tokens(m)).max().unwrap_or(0),
+    );
+    assert_eq!(budget, 16_000);
+    assert!(opened.len() > 1, "it rotated");
+    assert!(peak <= 100_000, "the thread passed the limit: {peak}");
+    for messages in opened.iter() {
+        assert!(messages[0].content.contains(REQUEST));
+        assert!(tokens(messages) < 16_000, "{}", tokens(messages));
     }
 }
 

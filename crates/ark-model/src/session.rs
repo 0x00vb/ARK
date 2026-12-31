@@ -203,12 +203,12 @@ impl Default for SessionPolicy {
 
 impl SessionPolicy {
     /// Where a thread on a model with this window rotates. A limit set by hand wins.
-    /// Otherwise three quarters of the window: rotating early made agents read again what
-    /// they had already read. Never under 64k, and never over 200k, since each call is
-    /// billed for the whole thread.
+    /// Otherwise three quarters of the window, never under 64k (rotating early makes agents
+    /// read again what they had already read) and never over 100k, since each call is billed
+    /// for the whole thread.
     pub fn rotate_at(&self, window: Option<u32>) -> u32 {
         match self.max_context_tokens {
-            0 => window.map_or(64_000, |w| (w / 4 * 3).clamp(64_000, 200_000)),
+            0 => window.map_or(64_000, |w| (w / 4 * 3).clamp(64_000, 100_000)),
             set => set,
         }
     }
@@ -843,14 +843,14 @@ impl Provider for ManagedSession {
         self.backend.caches_system_prompt_whole()
     }
 
-    /// The vendor thread is billed whole on every call, and it rotates at
-    /// [`SessionPolicy::max_context_tokens`]: that is the window a request should be sized for.
+    /// The vendor thread is billed whole on every call: a request into a reused one is sized
+    /// for at most a 64k window (a 16k request), and never past where the thread rotates.
     fn context_window(&self) -> Option<u32> {
         let w = self.backend.context_window();
         if !self.policy.reuse {
             return w;
         }
-        w.map(|w| w.min(self.policy.rotate_at(Some(w))))
+        w.map(|w| w.min(self.policy.rotate_at(Some(w))).min(64_000))
     }
 
     fn describe(&self) -> String {

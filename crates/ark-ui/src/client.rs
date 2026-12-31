@@ -190,7 +190,9 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
         .map(|entry| entry.agent.scope.as_str())
         .collect();
     let sessions = host.call("sessions", json!({ "all": true })).await?;
-    let internal = host.client_internal_execution_sessions()?;
+    let mut internal = host.client_internal_execution_sessions()?;
+    // The chat that only stands for another computer's project (ADR 0139) is no chat.
+    internal.extend(host.client_mirror_sessions());
     let mut rows = sessions
         .as_array()
         .into_iter()

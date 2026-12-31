@@ -3903,3 +3903,109 @@ async fn a_computers_agent_rows_follow_its_link_and_go_when_it_is_removed() {
     drop(stop);
     thread.join().unwrap();
 }
+
+/// One account, two computers: with one off, the phone still reads the other through the hub,
+/// and keeps the rows of the one that is off, marked as not answering.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn with_one_computer_off_the_phone_reads_the_other() {
+    let dirs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+    let [h, a, b] = &dirs;
+    let hub = hub(h.path()).await;
+    // The desk has a runtime of its own, so it can be turned off.
+    let desk_power = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let dir = a.path().to_path_buf();
+    let desk = desk_power
+        .spawn(async move { computer(&dir).await })
+        .await
+        .unwrap();
+    let laptop = computer(b.path()).await;
+    for (there, dir, name, agent) in [
+        (&desk, a.path(), "desk", "writer"),
+        (&laptop, b.path(), "laptop", "scout"),
+    ] {
+        let spec = json!({ "spec": { "name": agent, "title": agent } });
+        project_call(there, "spawn_agent", spec).await;
+        let code = invite(&hub).await;
+        join(dir, &hub.url, &code, name).await.unwrap();
+    }
+    let links = hub.host.links();
+    let ok = Some(ark_interact::links::State::Ok);
+    assert!(
+        until(30, async || links.state("desk") == ok
+            && links.state("laptop") == ok)
+        .await
+    );
+
+    let phone = Tokens::in_store(h.path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = ark_os::http::client();
+    let get = async |path: String| {
+        let res = http
+            .get(format!("{}{path}", hub.url))
+            .bearer_auth(&phone)
+            .send()
+            .await
+            .unwrap();
+        let status = res.status().as_u16();
+        let body = res.text().await.unwrap();
+        (status, serde_json::from_str::<Value>(&body).unwrap())
+    };
+    let agent = async |name: &str| {
+        let (_, v) = get("/client/v1/agents".into()).await;
+        let mut rows = v["agents"].as_array().unwrap().iter();
+        rows.find(|r| r["name"] == name).cloned()
+    };
+    assert!(
+        until(30, async || agent("writer").await.is_some()
+            && agent("scout").await.is_some())
+        .await,
+        "the phone lists the agents of both computers"
+    );
+    let writer = agent("writer").await.unwrap();
+
+    desk_power.shutdown_background();
+    drop(desk);
+    assert!(until(60, async || links.state("desk") != ok).await);
+
+    // The laptop: listed, its chats listed and opened.
+    let scout = agent("scout").await.unwrap();
+    assert_eq!(scout["online"], true, "{scout}");
+    let project = scout["project"].as_str().unwrap();
+    let (status, chats) = get(format!("/client/v1/agents/{project}/scout/conversations")).await;
+    assert_eq!(status, 200, "{chats}");
+    let (status, chat) = get(format!("/client/v1/chats/agent:{project}:scout")).await;
+    assert_eq!(status, 200, "{chat}");
+
+    // The desk: its row as last known, and an honest answer for what only it has.
+    let off = agent("writer")
+        .await
+        .expect("the row of a computer that is off stays");
+    assert_eq!(off["online"], false, "{off}");
+    assert_eq!(off["place"], "desk");
+    assert_eq!(off["title"], writer["title"]);
+    let project = off["project"].as_str().unwrap();
+    for path in [
+        format!("/client/v1/agents/{project}/writer/conversations"),
+        format!("/client/v1/chats/agent:{project}:writer"),
+    ] {
+        let (status, v) = get(path).await;
+        assert_eq!(status, 503, "{v}");
+        println!("off: {v}");
+    }
+    let (_, computers) = get("/client/v1/computers".into()).await;
+    println!("computers: {computers}");
+    let (_, chats) = get("/client/v1/chats".into()).await;
+    let listed = chats["chats"].as_array().unwrap();
+    // Only real chats: nothing that only stands for a computer's project (no time of its own).
+    assert!(
+        listed
+            .iter()
+            .all(|c| c["updatedAt"] != "1970-01-01T00:00:00Z"),
+        "{chats}"
+    );
+}

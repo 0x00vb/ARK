@@ -17,6 +17,7 @@
 - A ticket's history no longer repeats its own title after "started it".
 - Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
 - An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
+- The phone's chat list no longer shows an empty chat for each project of another computer.
 
 ## [0.89.1] - 2026-12-30
 

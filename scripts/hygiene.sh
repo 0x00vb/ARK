@@ -47,7 +47,7 @@ crates/ark-bench/src/workload.rs|run|211
 crates/ark-computer/src/lib.rs|run|295
 crates/ark-files/src/formula.rs|call|297
 crates/ark-interact/src/team.rs|check|397
-crates/ark-interact/src/team.rs|apply|221
+crates/ark-interact/src/team.rs|apply|212
 crates/ark-interact/src/trace.rs|entry|235
 crates/ark-interact/src/work.rs|view|203
 crates/ark-orchestrate/src/conversation_tests.rs|work_contexts_isolate_state_and_explicit_files_and_survive_reopen_and_compaction|219

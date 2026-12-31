@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::{bail, ensure, Result};
 use ark_orchestrate::{
-    names_the_person, valid_name, AgentRecord, AgentSpec, AgentState, Budget, Due, ModelResolver,
+    names_the_person, valid_name, words_of, AgentRecord, AgentSpec, AgentState, Due, ModelResolver,
     Orchestrator, ScheduleChange, ScheduleRecord, TaskRecord, TaskSpec, TaskState, When,
     WorkChange, WorkItem, WorkState, STANDING_MAX_CHARS,
 };
@@ -705,26 +705,6 @@ fn open_outside(o: &Orchestrator) -> usize {
         .count()
 }
 
-/// The limits of work from outside: an unattended run's.
-fn bounds(o: &Orchestrator, agent: &str) -> Budget {
-    let own = o.agent(agent).map(|a| a.spec.budget).unwrap_or_default();
-    Budget::resolve(&Budget::default(), &own)
-}
-
-pub(crate) fn work_of(o: &Orchestrator, program: &str, agent: &str, objective: String) -> TaskSpec {
-    let mut task = TaskSpec::new(objective).budget(bounds(o, agent));
-    task.outside = program.to_string();
-    task
-}
-
-/// What an agent is asked for a program's item: its title, and its details when they say more.
-pub(crate) fn words_of(title: &str, details: &str) -> String {
-    match details.is_empty() || details == title {
-        true => title.to_string(),
-        false => format!("{title}\n{details}"),
-    }
-}
-
 /// Make what [`check`] decided, for `program`.
 pub async fn apply(
     o: &Orchestrator,
@@ -880,27 +860,18 @@ pub async fn apply(
                 &item.id,
                 WorkChange::default().blocked(format!("waits for: {}", blocked.join(", "))),
             )?;
+            o.start_after(&item.id, None)?;
             continue;
         }
-        let task =
-            work_of(o, program, &t.agent, words_of(&t.title, &t.details)).item(item.id.clone());
-        let at = match Due::parse(&t.due) {
-            Some(Due::At(at)) if at > jiff::Zoned::now() => Some(at),
-            _ => None,
-        };
-        match at {
+        match Due::parse(&t.due) {
             // It starts at its time, as a board item with a time does.
-            Some(at) => {
-                let when = When {
-                    at: Some(at.strftime("%H:%M").to_string()),
-                    date: Some(at.date().to_string()),
-                    tz: at.time_zone().iana_name().map(str::to_string),
-                    once: true,
-                    ..Default::default()
-                };
-                schedule(o, program, &t.agent, task.after(after), when)?;
+            Some(Due::At(at)) if at > jiff::Zoned::now() => {
+                o.start_after(&item.id, Some(after))?;
             }
-            None => {
+            _ => {
+                let task = o
+                    .outside_task(program, &t.agent, words_of(&t.title, &t.details))
+                    .item(item.id.clone());
                 let id = o.submit(&t.agent, task.after(after))?;
                 running.insert(key, id.clone());
                 report.started.push(Started {
@@ -939,7 +910,7 @@ pub async fn apply(
                 report.changed.push(line);
             }
             None => {
-                let task = work_of(o, program, &s.agent, s.task.clone());
+                let task = o.outside_task(program, &s.agent, s.task.clone());
                 schedule(o, program, &s.agent, task, when)?;
                 report.made.push(line);
             }
@@ -986,7 +957,9 @@ pub fn send(
         open_outside(o) < OPEN_OUTSIDE_TASKS,
         "at most {OPEN_OUTSIDE_TASKS} unfinished tasks from outside"
     );
-    let mut task = work_of(o, program, agent, text.to_string()).after(after);
+    let mut task = o
+        .outside_task(program, agent, text.to_string())
+        .after(after);
     task.title = (!title.is_empty()).then(|| title.to_string());
     Ok(o.submit(agent, task)?)
 }

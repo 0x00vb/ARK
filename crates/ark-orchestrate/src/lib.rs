@@ -132,6 +132,7 @@ pub enum OrchError {
     Move(#[from] MoveRefusal),
 }
 
+pub use orchestrator::{words_of, PERSON_SCHEDULES};
 pub use orchestrator::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
 pub use plugin_tools::{PLUGINS_GUIDE, PLUGINS_OFFER};
 pub use schedule::ScheduleRunReceipt;

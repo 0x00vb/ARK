@@ -70,6 +70,8 @@ mod resolution;
 mod results;
 pub use resolution::{WorkFailure, WorkRunRef};
 mod threads;
+mod timed;
+pub use timed::{words_of, PERSON_SCHEDULES};
 mod unanswered;
 pub use exchange::{known, said, Known, Said};
 pub use threads::{
@@ -1706,9 +1708,19 @@ impl Orchestrator {
         self.inner.change_board(by, id, change)
     }
 
-    /// Remove a board and its items. Tasks run for them stay as they are.
+    /// Remove a board, its items and their starts. Tasks run for them stay as they are.
     pub fn remove_board(&self, id: &str) -> Result<Board, OrchError> {
-        self.inner.remove_board(id)
+        let items: Vec<String> = self
+            .board()
+            .into_iter()
+            .filter(|item| item.board == id)
+            .map(|item| item.id)
+            .collect();
+        let board = self.inner.remove_board(id)?;
+        for item in &items {
+            self.drop_start(item)?;
+        }
+        Ok(board)
     }
 
     pub fn work_item(&self, id: &str) -> Option<WorkItem> {
@@ -1716,55 +1728,6 @@ impl Orchestrator {
         let mut item = st.work.get(id).cloned()?;
         board::shown(&mut item, |id| st.tasks.get(id).map(|t| &t.record));
         Some(item)
-    }
-
-    /// Add an item, at the end of its column unless `change.before` places it. `by` is who adds
-    /// it: an agent, [`board::PERSON`], or `chat`.
-    pub fn add_work(
-        &self,
-        by: &str,
-        title: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.add_work(by, "", title, change)
-    }
-
-    /// [`add_work`](Self::add_work) by a program outside ARK, or by an agent working for one:
-    /// whatever is run for the item is work from outside (ADR 0163).
-    pub fn add_work_from(
-        &self,
-        program: &str,
-        by: &str,
-        title: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.add_work(by, program, title, change)
-    }
-
-    /// Change an item: its words, column, place, owner or what blocks it. An item an agent works
-    /// on keeps that agent as owner until its task ends.
-    pub fn change_work(
-        &self,
-        by: &str,
-        id: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.change_work(by, id, change)
-    }
-
-    pub(crate) fn change_work_as_agent(
-        &self,
-        agent: &str,
-        outside: &str,
-        id: &str,
-        change: WorkChange,
-    ) -> Result<WorkItem, OrchError> {
-        self.inner.change_work_as_agent(agent, outside, id, change)
-    }
-
-    /// Remove an item. Tasks run for it stay as they are.
-    pub fn remove_work(&self, id: &str) -> Result<WorkItem, OrchError> {
-        self.inner.remove_work(id)
     }
 }
 

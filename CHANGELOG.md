@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
+
 ## [0.89.0] - 2026-12-30
 
 ### Breaking

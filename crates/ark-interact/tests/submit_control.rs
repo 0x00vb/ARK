@@ -54,17 +54,7 @@ async fn a_moved_start_still_waits_for_the_work_before_it() {
             },
         )
         .unwrap();
-    let when = When {
-        at: Some("09:00".into()),
-        date: Some("2030-01-02".into()),
-        tz: Some("UTC".into()),
-        once: true,
-        ..Default::default()
-    };
-    let task = TaskSpec::new("write")
-        .item(&item.id)
-        .after(vec![first.clone()]);
-    o.schedule("writer", task, when).unwrap();
+    o.start_after(&item.id, Some(vec![first.clone()])).unwrap();
     control(
         &o,
         Control::ChangeWork {

@@ -101,21 +101,39 @@ export function markdown(src, { files = false, lines = false } = {}) {
 
 const itemType = (line) => (/^[-*•]\s+/.test(line) ? "ul" : /^\d+[.)]\s+/.test(line) ? "ol" : null);
 
+const indentOf = (raw) => raw.match(/^\s*/)[0].replaceAll("\t", "    ").length;
+
+const outermost = (list) => (list.up ? outermost(list.up) : list);
+
 function render(src) {
   const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
   let html = "";
   let para = [];
   let paraFrom = 0;
-  let list = null; // { type, items: [], from, start }
+  let list = null; // { type, items: [{ text, below }], from, start, indent, up: the list it is inside }
   // A paragraph or list ends at the line being read.
   let now = 0;
   const flushPara = () => {
     if (para.length) html += `<p${at(paraFrom, now)}>${inline(para.join(" "))}</p>`;
     para = [];
   };
+  const drawn = (l, place = "") => `<${l.type}${l.start > 1 ? ` start="${l.start}"` : ""}${place}>${l.items.map((item) => `<li>${inline(item.text)}${item.below}</li>`).join("")}</${l.type}>`;
+  // A list inside an item is finished: it goes under that item.
+  const closeInner = () => {
+    list.up.items.at(-1).below += drawn(list);
+    list = list.up;
+  };
   const flushList = () => {
-    if (list) html += `<${list.type}${list.start > 1 ? ` start="${list.start}"` : ""}${at(list.from, now)}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.type}>`;
+    while (list?.up) closeInner();
+    if (list) html += drawn(list, at(list.from, now));
     list = null;
+  };
+  const listItem = (type, text, start, indent, from) => {
+    while (list?.up && indent < list.indent) closeInner();
+    const inside = list && indent >= list.indent + 2;
+    if (list && !inside && list.type !== type) list.up ? closeInner() : flushList();
+    if (inside || !list || list.type !== type || indent >= list.indent + 2) list = { type, items: [], from, start, indent, up: list };
+    list.items.push({ text, below: "" });
   };
   for (let i = 0; i < lines.length; i++) {
     now = i;
@@ -137,7 +155,9 @@ function render(src) {
       flushPara();
       // Models often put a blank line between list items: the next item continues the list.
       const next = lines.slice(i + 1).find((l) => l.trim());
-      if (list && next && itemType(next.trim()) === list.type) continue;
+      const type = next && itemType(next.trim());
+      const outer = list && outermost(list);
+      if (outer && type && (type === outer.type || indentOf(next) >= outer.indent + 2)) continue;
       flushList();
       continue;
     }
@@ -175,14 +195,11 @@ function render(src) {
     const ol = line.match(/^\d+[.)]\s+(.*)/);
     if (ul || ol) {
       flushPara();
-      const type = ul ? "ul" : "ol";
-      if (list && list.type !== type) flushList();
-      if (!list) list = { type, items: [], from: i, start: ol ? parseInt(line, 10) : 1 };
-      list.items.push((ul || ol)[1]);
+      listItem(ul ? "ul" : "ol", (ul || ol)[1], ol ? parseInt(line, 10) : 1, indentOf(raw), i);
       continue;
     }
     if (list && /^\s{2,}/.test(raw)) {
-      list.items[list.items.length - 1] += " " + line;
+      list.items.at(-1).text += " " + line;
       continue;
     }
     flushList();

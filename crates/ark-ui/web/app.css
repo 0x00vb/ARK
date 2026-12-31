@@ -920,6 +920,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .prose h4, .prose h5 { font-size: 15px; }
 .prose ul, .prose ol { margin: 0 0 0.8em; padding-left: 1.35em; }
 .prose li { margin: 0.25em 0; }
+.prose li > :is(ul, ol) { margin-bottom: 0; }
 .prose li::marker { color: var(--text-3); }
 .prose code { font: 0.87em var(--mono); background: var(--code-bg); padding: 0.12em 0.4em; border-radius: 6px; }
 .prose pre.md-code {

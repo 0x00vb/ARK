@@ -62,6 +62,8 @@ pub struct Engine {
     work: Option<String>,
     /// Who makes this engine's calls ([`owned_by`](Engine::owned_by)).
     owner: Option<String>,
+    /// The task this engine's calls are made in ([`for_task`](Engine::for_task)).
+    task: Option<String>,
     /// Earlier runs of that work this one continues ([`continuing`](Engine::continuing)).
     continues: Vec<String>,
     /// What the agent said when it made the calls this engine runs ([`narrating`](Engine::narrating)).
@@ -186,6 +188,7 @@ impl Engine {
             shown: Arc::default(),
             work: None,
             owner: None,
+            task: None,
             continues: Vec::new(),
             narration: None,
             work_root: Arc::default(),
@@ -211,6 +214,7 @@ impl Engine {
             shown: self.shown.clone(),
             work: self.work.clone(),
             owner: self.owner.clone(),
+            task: self.task.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             work_root: self.work_root.clone(),
@@ -244,6 +248,7 @@ impl Engine {
             shown: self.shown.clone(),
             work: Some(work.into()),
             owner: self.owner.clone(),
+            task: self.task.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             work_root: self.work_root.clone(),
@@ -272,6 +277,20 @@ impl Engine {
     pub fn owned_by(mut self, owner: impl Into<String>) -> Engine {
         self.owner = Some(owner.into());
         self
+    }
+
+    /// This engine, making `owner`'s calls ([`owned_by`](Engine::owned_by)) in the task
+    /// `task`, which the tools are told.
+    pub fn for_task(mut self, owner: impl Into<String>, task: impl Into<String>) -> Engine {
+        self.task = Some(task.into());
+        self.owned_by(owner)
+    }
+
+    /// Tell the tools that a task is over ([`Adapter::task_ended`](ark_tools::Adapter::task_ended)).
+    pub fn task_ended(&self, task: &str, stopped: bool) {
+        for adapter in self.tools().adapters() {
+            adapter.task_ended(task, stopped);
+        }
     }
 
     /// This engine, telling the tools its work continues `works`, runs of it that stopped
@@ -1303,6 +1322,7 @@ impl Engine {
             .with_workspace(self.workspace_dir(project)?)
             .with_work(self.work.clone(), self.continues.clone())
             .with_owner(self.owner.clone())
+            .with_task(self.task.clone())
             .with_invocation(inv.id.as_str())
             .with_project(project.as_str())
             .with_commit_fence(fence)

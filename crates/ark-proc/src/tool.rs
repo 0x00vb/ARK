@@ -8,7 +8,7 @@ use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
 use async_trait::async_trait;
 use serde_json::{json, Value as Json};
 
-use crate::{Info, Processes, Start, State};
+use crate::{By, Info, Processes, Start, State};
 
 pub const START: &str = "process.start";
 pub const LIST: &str = "process.list";
@@ -75,6 +75,11 @@ impl ProcessTool {
                 .and_then(|p| u16::try_from(p).ok()),
             open: input.get("open").and_then(Json::as_str).map(str::to_string),
             owner: ctx.owner.clone(),
+            by: match (&ctx.task, &ctx.work) {
+                (Some(task), _) => By::Task(task.clone()),
+                (None, Some(turn)) => By::Turn(turn.clone()),
+                (None, None) => By::NoTask,
+            },
         };
         let wait = input
             .get("wait")
@@ -195,6 +200,10 @@ fn only_shows_a_picture(command: &str) -> bool {
 impl Adapter for ProcessTool {
     fn name(&self) -> &str {
         "process"
+    }
+
+    fn task_ended(&self, task: &str, stopped: bool) {
+        self.0.task_ended(task, stopped);
     }
 
     fn summary(&self) -> Option<&str> {

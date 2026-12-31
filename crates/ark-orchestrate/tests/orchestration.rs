@@ -672,6 +672,75 @@ async fn cancelling_a_task_cancels_what_it_delegated() {
     assert_eq!(o.agent("w").unwrap().state, AgentState::Idle);
 }
 
+/// A tool that keeps which task each call named, and the ends it heard.
+#[derive(Default)]
+struct Ends {
+    called: Mutex<Vec<Option<String>>>,
+    ended: Mutex<Vec<(String, bool)>>,
+}
+
+#[async_trait::async_trait]
+impl Adapter for Ends {
+    fn name(&self) -> &str {
+        "doc"
+    }
+    fn actions(&self) -> Vec<ActionDescriptor> {
+        vec![ActionDescriptor::new("doc.read", "read", RiskTier::Read)]
+    }
+    async fn run(
+        &self,
+        _: &str,
+        _: serde_json::Value,
+        ctx: &RunCtx<'_>,
+    ) -> ark_tools::Result<ActionOutput> {
+        self.called.lock().unwrap().push(ctx.task.clone());
+        Ok(ActionOutput::json(json!({})))
+    }
+    fn task_ended(&self, task: &str, stopped: bool) {
+        self.ended.lock().unwrap().push((task.into(), stopped));
+    }
+}
+
+#[tokio::test]
+async fn tools_hear_which_task_calls_them_and_when_it_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let ends = Arc::new(Ends::default());
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .tool(ends.clone())
+        .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("p", "").unwrap();
+    let quick = Script::new(
+        "quick",
+        vec![calls(vec![("doc.read", json!({}))]), answer("done")],
+    );
+    let gate = Arc::new(Notify::new());
+    let held = Script::with("held", vec![answer("x")], Duration::ZERO, Some(gate));
+    let o = Orchestrator::builder(&ark, &project)
+        .configure_models(move |b| {
+            b.provider("quick", quick as Arc<dyn Provider>)
+                .provider("held", held as Arc<dyn Provider>)
+        })
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("a").model("quick")).await.unwrap();
+    o.spawn(AgentSpec::new("b").model("held")).await.unwrap();
+    let done = o.submit("a", TaskSpec::new("x")).unwrap();
+    assert_eq!(o.wait(&done).await.unwrap().state, TaskState::Done);
+    let stopped = o.submit("b", TaskSpec::new("y")).unwrap();
+    o.cancel(&stopped).unwrap();
+    assert_eq!(o.wait(&stopped).await.unwrap().state, TaskState::Cancelled);
+    assert_eq!(*ends.called.lock().unwrap(), [Some(done.clone())]);
+    assert_eq!(
+        *ends.ended.lock().unwrap(),
+        [(done, false), (stopped, true)]
+    );
+}
+
 #[tokio::test]
 async fn terminate_closes_the_agent() {
     let f = fixture();

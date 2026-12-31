@@ -116,6 +116,9 @@ pub struct RunCtx<'a> {
     /// Who makes the call: the chat, or an agent's chat (`per_agent::Owner::name`). Stable from
     /// one turn to the next, so an adapter can tell one's things from another's.
     pub owner: Option<String>,
+    /// The task this call is made in, when it is one: the adapter hears its end
+    /// ([`Adapter::task_ended`]).
+    pub task: Option<String>,
     /// Earlier work this call's work continues: runs of it that stopped before they finished.
     /// An adapter can take up a record they left open instead of making another.
     pub continues: Vec<String>,
@@ -137,6 +140,7 @@ impl<'a> RunCtx<'a> {
             workspace: None,
             work: None,
             owner: None,
+            task: None,
             continues: Vec::new(),
             invocation: None,
             project: None,
@@ -156,6 +160,11 @@ impl<'a> RunCtx<'a> {
     /// Name who makes this call.
     pub fn with_owner(mut self, owner: Option<String>) -> Self {
         self.owner = owner;
+        self
+    }
+    /// Name the task this call is made in.
+    pub fn with_task(mut self, task: Option<String>) -> Self {
+        self.task = task;
         self
     }
     /// Name the durable invocation which owns this call.
@@ -343,6 +352,10 @@ pub trait Adapter: Send + Sync {
     fn continued(&self, _works: &[String]) -> Vec<String> {
         Vec::new()
     }
+
+    /// The task `task` ([`RunCtx::task`]) is over, `stopped` when it was stopped before its
+    /// end: what was kept for it may go, and what a stopped one left running ends.
+    fn task_ended(&self, _task: &str, _stopped: bool) {}
 
     /// A few words on what its actions are for, shown beside their names in the tool index a
     /// model reads before it loads any schema ("run a project's commands: tests, builds").

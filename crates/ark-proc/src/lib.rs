@@ -17,12 +17,13 @@
 //!
 //! Nothing is contained: a process runs as the person. That is what the approval says.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use ark_os::memory::Room;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 use tokio::sync::{broadcast, Notify};
@@ -39,18 +40,9 @@ pub use tool::{distill, ProcessTool, LIST, START, STOP};
 
 /// Output kept per process, for the window and the agent.
 const KEEP: usize = 256 * 1024;
-/// Processes that one owner (a chat) runs at once.
-const LIMIT: usize = 8;
-/// Ended processes kept in the list for everyone, and the most that run at once.
-const TOTAL: usize = 40;
-
-/// Processes that run at once for everyone: two per GiB of memory this process may use, at least
-/// what one owner may run.
-fn total() -> usize {
-    (2 * ark_os::memory::gib() as usize).clamp(LIMIT, TOTAL)
-}
-/// Ended processes of one owner kept in the list.
-const KEEP_EXITED: usize = 8;
+/// Ended processes that no task holds, kept in the list: of one owner, and of everyone.
+const KEEP_ENDED: usize = 8;
+const KEEP_ENDED_ALL: usize = 40;
 /// From SIGTERM to SIGKILL.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// The record of running processes, for the sweep after a crash.
@@ -120,13 +112,36 @@ pub struct Start {
     pub port: Option<u16>,
     /// A path (or local address) to show the person once ready.
     pub open: Option<String>,
-    /// The chat it is started from: each has a limit of its own. `None`: the person, or ARK.
+    /// The chat it is started from. `None`: the person, or ARK.
     pub owner: Option<String>,
+    /// What it is started for: its result is kept while that lasts.
+    pub by: By,
 }
 
-/// Drop the oldest ended ones among `these`, past the `keep` newest.
+/// Who asked for a process.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum By {
+    /// Nobody whose end is told: the person, ARK, or work that is over.
+    #[default]
+    NoTask,
+    /// A task, until it ends ([`Processes::task_ended`]).
+    Task(String),
+    /// A chat's turn, until a later turn of that chat starts a command.
+    Turn(String),
+}
+
+/// Drop the oldest ended processes that nobody holds, past what the list keeps.
+fn trim(procs: &mut Vec<Arc<Proc>>) {
+    let owners: HashSet<Option<String>> = procs.iter().map(|p| p.owner.clone()).collect();
+    for owner in owners {
+        forget(procs, KEEP_ENDED, |p| p.owner == owner);
+    }
+    forget(procs, KEEP_ENDED_ALL, |_| true);
+}
+
+/// Drop the oldest ended ones among `these` that nobody holds, past the `keep` newest.
 fn forget(procs: &mut Vec<Arc<Proc>>, keep: usize, these: impl Fn(&Proc) -> bool) {
-    let ended = |p: &Proc| these(p) && !p.running();
+    let ended = |p: &Proc| these(p) && !p.running() && !p.held();
     let mut drop = procs
         .iter()
         .filter(|p| ended(p))
@@ -149,11 +164,8 @@ pub enum Refused {
         /// Why the last install of that tool failed (exit, end of its output), when one did.
         failed: Option<String>,
     },
-    /// The same owner runs too many already: these.
-    Limit(Vec<String>),
-    /// `total` run on this computer, for everyone. `yours` are the same owner's.
+    /// The computer has no memory for another one. `yours`: the same owner's that run.
     Full {
-        total: usize,
         yours: Vec<String>,
     },
     /// The folder is not inside the project, or does not exist.
@@ -181,19 +193,13 @@ impl std::fmt::Display for Refused {
                 f,
                 "`{program}` is not installed on this computer, and ARK does not know how to install it. Tell the person what is missing."
             ),
-            Refused::Limit(yours) => write!(
+            Refused::Full { yours } if yours.is_empty() => write!(
                 f,
-                "{} of your commands run already: {}. Wait for one to end (process.list with its id and `wait`), or stop one you no longer need",
-                yours.len(),
-                yours.join(", ")
+                "this computer has no memory free for another command: try again in a minute, and do not stop one you did not start"
             ),
-            Refused::Full { total, yours } if yours.is_empty() => write!(
+            Refused::Full { yours } => write!(
                 f,
-                "{total} commands run already on this computer, none of them yours. Try again in a minute; do not stop one you did not start"
-            ),
-            Refused::Full { total, yours } => write!(
-                f,
-                "{total} commands run already on this computer. Yours: {}. Wait for one of those to end, or try again in a minute; do not stop one you did not start",
+                "this computer has no memory free for another command: wait for one of yours to end ({}; process.list with its id and `wait`), stop one you no longer need, or try again in a minute",
                 yours.join(", ")
             ),
             Refused::Folder(why) => write!(f, "{why}"),
@@ -210,6 +216,8 @@ struct Proc {
     root: PathBuf,
     folder: String,
     owner: Option<String>,
+    /// Everyone who asked for it and has not stopped since.
+    asked: Mutex<Vec<By>>,
     pid: u32,
     started: SystemTime,
     port: Option<u16>,
@@ -247,6 +255,15 @@ impl Proc {
         matches!(self.st.lock().unwrap().state, State::Running | State::Ready)
     }
 
+    /// Whether a task or a turn may still ask for its result.
+    fn held(&self) -> bool {
+        self.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|by| *by != By::NoTask)
+    }
+
     /// The kept output as text, without colour codes, and whether its start is still there.
     fn text(&self) -> (String, bool) {
         let st = self.st.lock().unwrap();
@@ -258,8 +275,8 @@ impl Proc {
 
 struct Inner {
     dir: PathBuf,
-    /// See [`total`].
-    total: usize,
+    /// What says how many more fit ([`Processes::room`]).
+    room: Room,
     shell: Shell,
     procs: Mutex<Vec<Arc<Proc>>>,
     events: broadcast::Sender<Event>,
@@ -317,7 +334,7 @@ impl Processes {
         Some(Processes {
             inner: Arc::new(Inner {
                 dir,
-                total: total(),
+                room: Arc::new(ark_os::memory::room),
                 shell,
                 procs: Mutex::new(Vec::new()),
                 events,
@@ -328,9 +345,44 @@ impl Processes {
         })
     }
 
-    /// How many run at once for everyone here.
-    pub fn at_once(&self) -> usize {
-        self.inner.total
+    /// What says how many more fit (default [`ark_os::memory::room`]). Set it before the
+    /// service is shared.
+    pub fn room(mut self, room: Room) -> Self {
+        if let Some(inner) = Arc::get_mut(&mut self.inner) {
+            inner.room = room;
+        }
+        self
+    }
+
+    /// The task `task` is over: its results join the list's history. A `stopped` one also
+    /// stops what only it asked for.
+    pub fn task_ended(&self, task: &str, stopped: bool) {
+        let ended = By::Task(task.into());
+        let mut stop = Vec::new();
+        {
+            let mut procs = self.inner.procs.lock().unwrap();
+            for p in procs.iter() {
+                let mut asked = p.asked.lock().unwrap();
+                let Some(at) = asked.iter().position(|by| *by == ended) else {
+                    continue;
+                };
+                if !stopped {
+                    asked[at] = By::NoTask;
+                    continue;
+                }
+                asked.remove(at);
+                if asked.is_empty() {
+                    stop.push(p.id.clone());
+                }
+            }
+            trim(&mut procs);
+        }
+        for id in stop {
+            let processes = self.clone();
+            tokio::spawn(async move {
+                processes.stop(&id).await;
+            });
+        }
     }
 
     /// Every event from now on.
@@ -495,6 +547,10 @@ impl Processes {
 
     /// The running process with this command in this folder, if one is.
     pub fn running_like(&self, root: &Path, folder: &str, command: &str) -> Option<Info> {
+        self.like(root, folder, command).map(|p| p.info())
+    }
+
+    fn like(&self, root: &Path, folder: &str, command: &str) -> Option<Arc<Proc>> {
         self.inner
             .procs
             .lock()
@@ -503,7 +559,21 @@ impl Processes {
             .find(|p| {
                 p.root == root && p.folder == folder && p.command == command.trim() && p.running()
             })
-            .map(|p| p.info())
+            .cloned()
+    }
+
+    /// A new turn of a chat: what its earlier turns asked for is theirs no more.
+    fn end_turns(&self, owner: &Option<String>, now: &By) {
+        for p in self.inner.procs.lock().unwrap().iter() {
+            if p.owner != *owner {
+                continue;
+            }
+            for by in p.asked.lock().unwrap().iter_mut() {
+                if matches!(by, By::Turn(_)) && by != now {
+                    *by = By::NoTask;
+                }
+            }
+        }
     }
 
     /// Start a process in `root` (the project folder). Answers at once; [`Processes::settle`]
@@ -515,23 +585,25 @@ impl Processes {
         }
         let folder = clean_folder(&req.folder);
         let cwd = inside(root, &folder)?;
-        if let Some(same) = self.running_like(root, &folder, &command) {
-            return Ok(same);
+        if matches!(req.by, By::Turn(_)) {
+            self.end_turns(&req.owner, &req.by);
         }
-        {
+        if let Some(same) = self.like(root, &folder, &command) {
+            let mut asked = same.asked.lock().unwrap();
+            if !asked.contains(&req.by) {
+                asked.push(req.by.clone());
+            }
+            drop(asked);
+            return Ok(same.info());
+        }
+        if (self.inner.room)() <= 0 {
             let procs = self.inner.procs.lock().unwrap();
-            let running = || procs.iter().filter(|p| p.running());
-            let yours: Vec<String> = running()
-                .filter(|p| p.owner == req.owner)
+            let yours = procs
+                .iter()
+                .filter(|p| p.running() && p.owner == req.owner)
                 .map(|p| p.id.clone())
                 .collect();
-            if yours.len() >= LIMIT {
-                return Err(Refused::Limit(yours));
-            }
-            let total = self.inner.total;
-            if running().count() >= total {
-                return Err(Refused::Full { total, yours });
-            }
+            return Err(Refused::Full { yours });
         }
         let env = self.inner.shell.env().await;
         if let Some(program) = shell::program_of(&command) {
@@ -584,6 +656,7 @@ impl Processes {
             root: root.to_path_buf(),
             folder,
             owner: req.owner.clone(),
+            asked: Mutex::new(vec![req.by.clone()]),
             pid,
             started: SystemTime::now(),
             port: req.port,
@@ -600,8 +673,7 @@ impl Processes {
         {
             let mut procs = self.inner.procs.lock().unwrap();
             procs.push(proc.clone());
-            forget(&mut procs, KEEP_EXITED, |p| p.owner == req.owner);
-            forget(&mut procs, TOTAL, |_| true);
+            trim(&mut procs);
         }
         self.record();
         let _ = self.inner.events.send(Event::Started {

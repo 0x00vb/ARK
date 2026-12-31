@@ -5380,7 +5380,7 @@ impl Inner {
         } else {
             self.engine.scoped_for(&scope, registry)
         }
-        .owned_by(owner_name);
+        .for_task(owner_name, id);
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
         // through another: not through a group, nor by work handed on in Ask first (ADR 0175).
@@ -6253,6 +6253,7 @@ impl Inner {
         };
         self.save_task(&rec);
         token.release_drained_children();
+        self.engine.task_ended(id, end == Outcome::Cancelled);
         let owner = rec.owner.clone();
         self.update_agent(&owner, |a| {
             a.stop_running(id);

@@ -32,6 +32,7 @@
 - A long message to an agent shows its first 8 lines and a round arrow that opens it.
 - On the first screen, the third example asks for work that repeats every week.
 - A task that has not started says why, in grey: "Next, after …", "After <agent>: …" or "Starts when a place is free", instead of "Waiting to start" in amber.
+- An agent is no longer limited to 8 background commands (40 on a computer): one starts while this computer has memory for it, and a task keeps the results of its commands until it ends.
 
 ### Fixed
 

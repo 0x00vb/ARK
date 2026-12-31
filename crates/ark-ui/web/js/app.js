@@ -2852,7 +2852,7 @@ function listAgents(shared = false) {
   return listing.rows;
 }
 
-/// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
+/// The person's work across projects, when the app runs agents: Now, Tasks and Notes, over one
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
 let lists = null;

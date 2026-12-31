@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.90.0] - 2026-12-31
+
 ### Breaking
 
 - `ark_orchestrate` `Brief` has a new field, `said`.

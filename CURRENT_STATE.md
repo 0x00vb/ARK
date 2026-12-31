@@ -1,12 +1,13 @@
-# Next release: an agent says what it does while it works (2026-12-31)
+# Core 0.90.0: one sign-in of an AI serves all your computers, an agent says what it does, work goes on after a restart (2026-12-31)
 
 | Item | State |
 |---|---|
-| Asked | The owner: see the agent talk while it works, not only its steps, and no slower |
-| Change | `CHANGELOG.md` Unreleased, ADR 0131 amended |
-| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`; independent qa review; bench baseline regenerated (the instruction adds about 135 input tokens to each model call) |
-| Limits | The first command often has no purpose, so its row stays general; a single step before a message does not fold; text of an agent run by another program on a delegated task is live only and only ARK Desktop draws it |
-| Not verified | Desktop app, models other than Claude Sonnet, iPhone |
+| Latest tag | v0.90.0 (2026-12-31), over v0.89.1 |
+| Asked | The owner: one login for every machine, see the agent talk while it works, messages that never go away, no run left hanging |
+| Change | `CHANGELOG.md` 0.90.0, ADR 0131 amended, protocol 1.18 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit; three independent security reviews of the shared sign-in; bench baseline made again (+3.8% tokens, +6.3% cost per task in the simulated runs, from the instruction to say what it does and its reminder) |
+| Limits | The first command often has no purpose, so its row stays general; the phone does not list the plain chats of other computers yet; a reload of a very long chat settles in about 1.4 s |
+| Not verified | A real iPhone on protocol 1.18, a real usage limit of a subscription, models other than Claude |
 
 # Core 0.89.1: a row of Now opens its work with the ticket and what the agent says, a question closes alone, tasks of every computer on the phone (2026-12-30)
 

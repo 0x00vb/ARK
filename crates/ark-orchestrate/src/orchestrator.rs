@@ -2047,6 +2047,18 @@ fn as_they_ended(mut calls: Vec<ark_core::Invocation>) -> Vec<ark_core::Invocati
     calls
 }
 
+/// The sentences these calls came with, each once: the person has read them.
+fn said_to_the_person(calls: &[ark_core::Invocation]) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    for words in calls.iter().filter_map(|i| i.narration.as_deref()) {
+        let words = clip(words.trim(), 300);
+        if !words.is_empty() && !said.contains(&words) {
+            said.push(words);
+        }
+    }
+    said
+}
+
 /// The changes a resumed run had under way when it stopped, and a line each for its brief.
 fn cut_by_restart(
     calls: &[ark_core::Invocation],
@@ -5583,10 +5595,16 @@ impl Inner {
             .collect();
         let (cut, cut_lines) = cut_by_restart(&done, resumed);
         let done_lines = changes_made(&done);
+        let said = if resumed {
+            said_to_the_person(&done)
+        } else {
+            Vec::new()
+        };
         let earlier_lines = changes_made(&earlier);
         let dep_refs: Vec<&TaskRecord> = deps.iter().collect();
         let brief = Brief {
             done: &done_lines,
+            said: &said,
             cut: &cut_lines,
             earlier: &earlier_lines,
             task: &task,

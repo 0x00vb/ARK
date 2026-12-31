@@ -1303,6 +1303,7 @@ async fn a_change_made_before_a_restart_is_not_made_twice() {
     // The stopped run had saved "a".
     let mut inv = ark_core::Invocation::new("doc.save", RiskTier::Mutate, json!({"text": "a"}));
     inv.mark_ok(json!({"saved": "a"}));
+    inv.narration = Some("I'll save it.".into());
     r.ark.engine().store.put_invocation(&scope, &inv).unwrap();
 
     let o = r.orch(&m, None);
@@ -1311,6 +1312,7 @@ async fn a_change_made_before_a_restart_is_not_made_twice() {
     assert_eq!(r.runs.load(Ordering::SeqCst), 1, "only \"b\" ran");
     let texts = m.texts();
     assert!(texts[0].contains("you already did, do not do again: doc.save"));
+    assert!(texts[0].contains("you already told the person, do not say it again: I'll save it."));
     assert!(texts[1].contains("not run again"));
 }
 

@@ -27,7 +27,7 @@
 - The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
 - A question about a command written for one time (several lines or commands, a heredoc, an inline script) no longer offers "Always allow": the saved rule would never match again. Rules already saved stay.
 - Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
-- An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. While a turn runs, the steps fold under the message that started them.
+- An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. One that starts with no words is asked for some along with its first results. While a turn runs, the steps fold under the message that started them.
 - A command's row says what it is for (`process.start` takes an optional `purpose`).
 - A long message to an agent shows its first 8 lines and a round arrow that opens it.
 - On the first screen, the third example asks for work that repeats every week.

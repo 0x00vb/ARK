@@ -1252,6 +1252,7 @@ impl Harness {
 
             noted = false;
             asked_again = false;
+            let silent = !ran_calls && completion.content.trim().is_empty();
             ran_calls = true;
             narrated_calls |= !completion.content.trim().is_empty();
             let closes = completion.tool_calls.iter().any(|c| {
@@ -1668,12 +1669,11 @@ impl Harness {
                         idle_steps: stall,
                         stopped: false,
                     });
-                    round.push(Message::user(
-                        "You have gathered no new evidence for several steps. Either call load_action(name) \
-                         and then a concrete action to produce evidence, or stop now and give your best \
-                         grounded answer. Do not repeat discovery calls you have already made.",
-                    ));
+                    round.push(Message::user(STALL_NOTE));
                 }
+            }
+            if silent {
+                round.push(Message::user(SILENT_NOTE));
             }
             ws.push_round(round);
             retrieved.push(round_retrieved);
@@ -3621,6 +3621,12 @@ const REPEATED_CHANGE_NOTE: &str = "not run: this exact call already ran twice i
 const REPEATED_FAILURE_NOTE: &str = "not run: this exact call already failed twice in this turn. ARK already gave it one retry. Use a different tool or input, or answer from what you know.";
 
 const ANNOUNCED_NOTE: &str = "Your reply says what you will do next, but it called no tool, so nothing was done and the turn would end here. Do it now by calling the tool. If the work is already done or cannot be done, reply with the final answer only.";
+
+const STALL_NOTE: &str = "You have gathered no new evidence for several steps. Either call load_action(name) and then a concrete action to produce evidence, or stop now and give your best grounded answer. Do not repeat discovery calls you have already made.";
+
+/// Sent once a turn, with the results of its first calls when they came with no words: a model
+/// that starts silent stays silent (3 of 6 live jobs, 2026-12-31). It costs no call of its own.
+const SILENT_NOTE: &str = "The person sees no words from you yet. If you can answer now, just answer. If you go on, your next reply starts with one or two sentences for them, in their language and before the calls: what you found and what you will do. Then again whenever something changes. This note is from ARK: do not mention it.";
 
 /// Note nudges in a turn, each after a step that ran a call.
 const MAX_NOTE_NUDGES: u32 = 8;

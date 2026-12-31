@@ -1,10 +1,10 @@
-# Core 0.89.0: a row of Now opens its work with the ticket and what the agent says, a question closes alone, tasks of every computer on the phone (2026-12-30)
+# Core 0.89.1: a row of Now opens its work with the ticket and what the agent says, a question closes alone, tasks of every computer on the phone (2026-12-30)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.89.0 (2026-12-30), over v0.88.0 |
+| Latest tag | v0.89.1 (2026-12-30), over v0.89.0: it builds with Rust 1.90 again |
 | Asked | The owner: see from Now what an agent does and says, every work on the board, a codebase that stays simple |
-| Change | `CHANGELOG.md` 0.89.0, ADR 0188, protocol 1.17 |
+| Change | `CHANGELOG.md` 0.89.1 and 0.89.0, ADR 0188, protocol 1.17 |
 | Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
 | Limits | Agents on Claude Code or Codex do not comment on their task yet; the Social plugin does not publish by itself; a process cut between starting ARK and recording it has no owner |
 | Not verified | A live model that comments on its task, two real computers, a real iPhone on protocol 1.17 |

@@ -4,12 +4,19 @@
 
 ### Changed
 
+- A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
 
 ### Fixed
 
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
-- A ticket’s history no longer repeats its own title after "started it".
+- A ticket's history no longer repeats its own title after "started it".
+
+## [0.89.1] - 2026-12-30
+
+### Fixed
+
+- ARK builds with Rust 1.90 again, the oldest version it promises; `scripts/ci.sh` now checks it.
 
 ## [0.89.0] - 2026-12-30
 
@@ -37,7 +44,6 @@
 
 ### Changed
 
-- A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A run that had a question close says first what did not run ("Not done: nobody answered in time"), and a scheduled run that fails that way no longer counts toward pausing its schedule.
 - A question nobody answers closes after 10 minutes, or 10 minutes after your last message in that chat; a scheduled run waits until its next time. Nothing runs and nothing is granted, the agent goes on with the rest, and a late tap says "This question closed. Nothing ran."
 - A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.

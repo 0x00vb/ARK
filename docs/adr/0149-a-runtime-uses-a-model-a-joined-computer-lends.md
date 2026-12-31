@@ -74,14 +74,14 @@ who owns the runtime: the ARK Account the runtime was started for. Unknown means
 
 | Part | Rule |
 |---|---|
-| Whose computer | A join code carries the account it was made for, and the runtime keeps it with the computer. The program that signed the person in gives it (`computers::invite_for`), or it is the owner's when the owner asks for the code in Settings, Computers (`computer_invite`). The joining computer never says it. A code with no account counts as somebody else's |
-| Joining again | A computer that shows the live credential this runtime gave it is the same installation. With a code for the same account it keeps its id, name, agents and chats, and gets a new credential; the one before ends. The credential is sent only to the address that gave it. A name, an id or a credential with another account's code never takes a place: that computer is a new one ("NAME 2") |
+| Whose computer | A join code carries the account it was made for, and the runtime keeps it with the computer. Only the program that signed the person in gives it (`computers::invite_for`). A code shown in Settings, Computers (`computer_invite`) names nobody, whoever asks for it: the owner gives those to teammates too. The joining computer never says it. A code with no account counts as somebody else's |
+| Joining again | A computer that shows the live credential this runtime gave it is the same installation. With a code for the same account, or one that names nobody, it keeps its id, name, account, agents and chats, and gets a new credential. The one before works until the first dial with the new one, and ends then: the answer to a join can be lost. Until that dial the runtime also keeps calling it with the token it had. Removing the computer ends both. The credential is sent only to the address that gave it. A name, an id or a credential with another account's code never takes a place: that computer is a new one ("NAME 2") |
 | Who lends | Only a joined computer of the owner's account |
 | Who is calling | Said once, where the caller is known (`per_agent::started_by_owner`): the app's window, a request with the owner's token, session or paired device (`serve::handle`), a paired device's change that waited (`resume_client_mutations`), the terminal, and a joined computer by its account. A call nobody said this of is not the owner's (`owners_call`) |
 | Whose work | Written on the work when it is made (`StartedBy`) and followed to its start (`TaskRecord::started_by_owner`): what the owner asks, their schedules, group messages and tickets, what continues such work and what their agents give. Another person's, an outside program's and work whose start is not found are refused |
 | A schedule | Its own times are its maker's. A run somebody asks for now is of whoever asks, and so is what carries it on. Only the owner resumes the owner's paused schedule. Another person who changes it makes it theirs |
 | Work run again | Of whoever asks, unless both are the owner |
-| Words of others | A message of another person does not join an owner's turn that may be lent a sign-in, also as a later model of a chain, nor its brief. It waits for a turn that is not. The result of work a chat started goes back to that chat |
+| Words of others | A message of another person does not join an owner's turn that may be lent a sign-in, also as a later model of a chain, nor its brief. It waits for a turn that is not. The result of work a chat started goes back to that chat, into a turn of the person whose work it is and no other: in a chat several people write in, each person's results continue that person's last turn |
 | Where it is asked | The list of models leaves lent ones out for another person, the lender is asked only for the owner's computers, and the call checks again |
 | Refused work | Ends at once with one line; it is not tried again |
 
@@ -91,9 +91,9 @@ A client cannot say whose its work is: the runtime writes it from who is calling
 
 | Kept | Read as |
 |---|---|
-| A schedule, and its runs | The owner's, so it goes on, unless it says another computer asked for it (`from_computer`). A version before 0.77 did not write that, so a teammate's schedule from then reads as the owner's. One the owner made from their second computer cannot be told from a teammate's: it is refused until they make it again |
+| A schedule, and its runs | The owner's, so it goes on, unless it says another computer asked for it (`from_computer`). A version before 0.77 did not write that, so a teammate's schedule from then reads as the owner's. One the owner made from their second computer cannot be told from a teammate's: it is refused until they make it again, and the refusal says so |
 | A waiting message | The owner's when it says it was sent here; one from before 0.77 does not say, and is not |
-| A message to an agent, not yet read | Goes into the next turn, as before |
+| A message to an agent or a result, not yet read | Goes into the next turn, as before |
 | A computer that joined | Its account is not known, so it does not lend. A runtime that has an owner asks it to join again in the answer to its dial (`ark-join: again`, kept as `Membership::join_again`). An app where the person is signed in does that by itself, with a code for them, and the computer keeps its place |
 
 ### Not covered
@@ -104,8 +104,11 @@ A client cannot say whose its work is: the runtime writes it from who is calling
 - The account is the one of the join. A computer that later signs out or changes account counts as
   the first one's until it is removed. The work itself keeps "the owner", not an account id: a
   store moved to a runtime of another account would read it as that owner's.
-- A code shown in Settings, Computers is for the owner's own computers. Given to somebody else, it
-  makes their computer count as the owner's.
+- A computer joined by hand, with a code from Settings, Computers, is nobody's, also when it is the
+  owner's own. It has its agents, chats and files as any joined computer, but it does not lend its
+  AI sign-in, and what is asked from it does not use the one the owner lends. In an app where the
+  owner is signed in it joins again by itself and is then theirs; elsewhere it takes a code made
+  with `invite_for`.
 - What others write where the owner's agents read it (a ticket, a file, a note) still reaches
   those runs.
 - Who makes the code with the account (the cloud service and the desktop app) is outside this

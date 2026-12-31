@@ -1043,6 +1043,8 @@ async fn ended(hub: &Hub, task: &Value) -> String {
 fn refused_at_once(record: &str) {
     assert!(record.contains(r#""state":"failed""#), "{record}");
     assert!(record.contains(NOT_YOURS), "{record}");
+    let what_to_do = "If this is a schedule you made before, make it again.";
+    assert!(record.contains(what_to_do), "{record}");
     assert!(record.contains(r#""attempts":1,"#), "{record}");
 }
 
@@ -1275,28 +1277,50 @@ async fn a_ticket_the_owner_gives_an_agent_runs_on_their_sign_in() {
     assert_eq!(lent_today(&owner).await, 1);
 }
 
+/// The owner gives the code of their window to a teammate too, so it names nobody.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
-async fn a_code_the_owners_window_shows_makes_the_computer_theirs() {
+async fn a_computer_that_joined_with_the_windows_code_lends_nothing_and_is_nobodys() {
     let _one = ONE.lock().await;
-    let _fake = Fake::new("window-code", "Hello from the owner's Claude.");
+    let fake = Fake::new("window-code", "Hello from the owner's Claude.");
     let hub = hub().await;
+    cloud_agent(&hub).await;
     let shown = hub.owner.call("computer_invite", json!({})).await.unwrap();
-    let mine = joined_with(&hub, "mine", shown["code"].as_str().unwrap()).await;
+    let teammate = joined_with(&hub, "teammate", shown["code"].as_str().unwrap()).await;
     let (_, done) = send(&hub.host, "hi").await;
-    assert_eq!(done["ok"], true, "{done}");
-    assert_eq!(lent_today(&mine).await, 1);
+    assert!(done.to_string().contains(NO_LENDER), "{done}");
+    assert_eq!(lent_today(&teammate).await, 0);
+
+    let owner = mac(&hub, "mac").await;
+    let schedule =
+        json!({ "agent": "cloud", "objective": "report", "when": { "every_minutes": 60 } });
+    let id = owner_op(&hub, "schedule_set", schedule).await["id"].clone();
+    let run = op_from(&teammate, "schedule_run", json!({ "schedule": id }))
+        .await
+        .unwrap();
+    refused_at_once(&ended(&hub, &run["task"]).await);
+    assert_eq!(fake.starts(), 0, "what it asks for is not the owner's");
+    assert_eq!(lent_today(&owner).await, 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
-async fn a_code_nobody_is_known_to_ask_for_names_no_account() {
+async fn the_owners_computer_that_joins_again_with_the_windows_code_stays_theirs() {
     let _one = ONE.lock().await;
-    let _fake = Fake::new("unknown-code", "Hello from a Claude.");
+    let _fake = Fake::new("window-again", "Hello from the owner's Claude.");
     let hub = hub().await;
-    let shown = hub.host.call("computer_invite", json!({})).await.unwrap();
-    let unknown = joined_with(&hub, "unknown", shown["code"].as_str().unwrap()).await;
+    let mac = mac(&hub, "mac").await;
+    let before = place_of(&mac);
+    let shown = hub.owner.call("computer_invite", json!({})).await.unwrap();
+    let secrets = FileSecrets::in_store(mac.dir.path()).unwrap();
+    let code = shown["code"].as_str().unwrap();
+    let after = ark_ui::dial::join(mac.dir.path(), &secrets, &hub.url, code, "mac")
+        .await
+        .unwrap();
+    assert_eq!(after.computer, before.computer);
+    assert!(until(30, async || live_id(&hub, &before.credential).is_none()).await);
+    assert!(answers(&hub, "mac").await);
     let (_, done) = send(&hub.host, "hi").await;
-    assert!(done.to_string().contains(NO_LENDER), "{done}");
-    assert_eq!(lent_today(&unknown).await, 0);
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&mac).await, 1);
 }
 
 fn place_of(mac: &Mac) -> ark_ui::dial::Membership {
@@ -1358,12 +1382,12 @@ async fn a_computer_from_before_accounts_is_asked_to_join_again_and_then_lends_i
     let after = rejoin(&hub, &mac, "another name", OWNER).await.unwrap();
     assert_eq!(after.computer, before.computer, "its id");
     assert_eq!(computer_names(&hub).await, ["mac"], "its name, once");
-    assert_eq!(live_id(&hub, &before.credential), None, "the old one ended");
     assert_eq!(live_id(&hub, &after.credential), Some(before.computer));
     let kept = mac.tokens.list().unwrap();
     assert!(kept.iter().all(|t| t.name != before.token_name));
 
-    tokio::time::sleep(Duration::from_secs(4)).await;
+    let ended = until(30, async || live_id(&hub, &before.credential).is_none()).await;
+    assert!(ended, "the old one ends when the new one dials");
     assert!(answers(&hub, "mac").await);
     let (_, done) = send(&hub.host, "hi").await;
     assert_eq!(done["ok"], true, "{done}");

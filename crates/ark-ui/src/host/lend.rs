@@ -544,7 +544,7 @@ impl Lender for HubLender {
             return Err(ProviderError::Away {
                 words: format!(
                     "ARK cannot tell that you are the person who lends {}, so it was not used. \
-                     Choose another AI.",
+                     Choose another AI. If this is a schedule you made before, make it again.",
                     lent::person_name(&call.provider)
                 ),
                 choose: true,

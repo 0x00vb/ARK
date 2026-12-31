@@ -1293,7 +1293,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
             }) else {
                 return respond(&mut sock, "400 Bad Request", "text/plain", b"websocket").await;
             };
-            let again = computers.asks_again(&id);
+            let again = computers.dialed(&id, req.bearer_token())?;
             sock.write_all(crate::dial::upgrade_answer(key, again).as_bytes())
                 .await?;
             let ws = crate::dial::server(sock).await;

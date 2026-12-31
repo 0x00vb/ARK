@@ -971,20 +971,45 @@ impl Tokens {
         }
     }
 
-    /// The computer that just joined as `new` is the one kept as `kept`: its credential is
-    /// `kept`'s from now on, and the one before ends. Whether `kept` was live to take it.
-    pub(crate) fn rejoin_computer(&self, new: &str, kept: &str) -> anyhow::Result<bool> {
+    /// The computer that just joined as `new` is the one whose live credential is `was`: it has
+    /// both until it dials with the new one ([`Self::end_older_credentials`]). One given in
+    /// between that never dialed ends now. Whether `was` was live.
+    pub(crate) fn rejoin_computer(&self, new: &str, was: &str) -> anyhow::Result<bool> {
+        let was = hash(was);
         self.update(|file| {
             let codes = &mut file.computer_tokens;
-            let live = |t: &Entry| t.info.name == kept && t.info.expires_ms.is_none();
-            if !codes.iter().any(live) {
+            let live = |t: &&Entry| same(&t.sha256, &was) && t.info.expires_ms.is_none();
+            let Some(kept) = codes.iter().find(live).map(|t| t.info.name.clone()) else {
                 return Ok(false);
-            }
-            codes.retain(|t| t.info.name != kept);
+            };
+            codes.retain(|t| t.info.name != kept || same(&t.sha256, &was));
             for t in codes.iter_mut().filter(|t| t.info.name == new) {
-                t.info.name = kept.to_string();
+                t.info.name = kept.clone();
             }
             Ok(true)
+        })
+    }
+
+    /// Whether `credential` is live and the last one its computer was given.
+    pub(crate) fn newest_credential(&self, credential: &str) -> bool {
+        self.read()
+            .is_ok_and(|file| newest(&file.computer_tokens, credential).is_some())
+    }
+
+    /// End every credential the computer of `credential` had before it.
+    pub(crate) fn end_older_credentials(&self, credential: &str) -> anyhow::Result<()> {
+        let codes = self.read()?.computer_tokens;
+        let one = |id: &str| codes.iter().filter(|t| t.info.name == id).count() < 2;
+        if newest(&codes, credential).is_none_or(one) {
+            return Ok(());
+        }
+        let h = hash(credential);
+        self.update(|file| {
+            if let Some(id) = newest(&file.computer_tokens, credential).map(str::to_string) {
+                file.computer_tokens
+                    .retain(|t| t.info.name != id || same(&t.sha256, &h));
+            }
+            Ok(())
         })
     }
 
@@ -1115,6 +1140,15 @@ fn hash(token: &str) -> String {
 /// Compare without stopping at the first difference.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// The id of the computer whose last credential in `codes` (kept in the order they were given)
+/// is `credential`, when that is live.
+fn newest<'a>(codes: &'a [Entry], credential: &str) -> Option<&'a str> {
+    let h = hash(credential);
+    let mine = codes.iter().find(|t| same(&t.sha256, &h))?;
+    let last = codes.iter().rfind(|t| t.info.name == mine.info.name)?;
+    (same(&last.sha256, &h) && last.info.expires_ms.is_none()).then_some(last.info.name.as_str())
 }
 
 #[cfg(test)]

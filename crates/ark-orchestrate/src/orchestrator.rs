@@ -4187,8 +4187,8 @@ impl Inner {
     /// Whether the owner started `id` here ([`TaskRecord::started_by_owner`]).
     fn owners_work(&self, id: &str) -> bool {
         let st = self.state.lock().unwrap();
-        let task = |id: &str| st.tasks.get(id).map(|t| &t.record);
-        task(id).is_some_and(|t| t.started_by_owner(task))
+        let task = st.tasks.get(id);
+        task.is_some_and(|t| threads::owners_work(&st, &t.record))
     }
 
     fn start(&self, id: &str) -> Result<(), OrchError> {
@@ -8076,7 +8076,11 @@ impl Inner {
                 })
                 .collect();
             // Only its own: what waits for another turn does not close the box to the owner.
-            let waiting = a.record.inbox.iter().filter(|mail| mail.by == by);
+            let waiting = a
+                .record
+                .inbox
+                .iter()
+                .filter(|mail| !mail.result && mail.by == by);
             let queued: usize = waiting.map(|mail| mail.context.len()).sum();
             let running: usize = steering.iter().map(|(_, s)| s.context_bytes()).sum();
             if queued.saturating_add(running).saturating_add(context.len())

@@ -547,10 +547,15 @@ pub struct Mail {
 }
 
 impl Mail {
-    /// Whether a turn takes it; `owner_only`: the turn may run on a sign-in lent to the owner.
-    /// The result of work its own chat started always goes back there.
-    pub(crate) fn enters(&self, owner_only: bool) -> bool {
-        !owner_only || self.result || self.by != StartedBy::Other
+    /// Whether a turn of the owner (`owners`) or of somebody else takes it; `owner_only`: the
+    /// turn may run on a sign-in lent to the owner. A result goes back to the person whose work
+    /// it is, also in a chat others write in; one kept before that was written goes to the next.
+    pub(crate) fn enters(&self, owners: bool, owner_only: bool) -> bool {
+        match (self.result, self.by) {
+            (_, StartedBy::Unsaid) => true,
+            (true, by) => by == StartedBy::of(owners),
+            (false, by) => !owner_only || by == StartedBy::Owner,
+        }
     }
 }
 

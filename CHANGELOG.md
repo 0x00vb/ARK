@@ -25,8 +25,8 @@
 
 ### Changed
 
-- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account: by the owner in Settings, Computers, or with `computers::invite_for`. One that joined before is asked to join again and keeps its place.
-- A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends. A join that fails leaves the place it had.
+- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account with `computers::invite_for`; a code from Settings, Computers names nobody. In a chat several people write in, the result of each person's work goes back to that person's turn. One that joined before is asked to join again and keeps its place.
+- A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends when it first dials with the new one. A join that fails, or whose answer is lost, leaves the place it had.
 - Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
 - A program that asks how a team stands (`team_status`) gets its unfinished tasks, the last 10 finished and a count of the older ones, not every task it ever sent. `get_result` still reads any one by its id.
 - For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.

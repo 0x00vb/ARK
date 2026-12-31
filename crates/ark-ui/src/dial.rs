@@ -698,9 +698,14 @@ pub async fn join(
         removed: false,
         join_again: false,
     };
-    secrets.set(&secret_name(&m.computer), &m.credential)?;
-    if let Err(e) = keep(store, &m) {
-        let _ = secrets.delete(&secret_name(&m.computer));
+    let secret = secret_name(&m.computer);
+    let kept = secrets.set(&secret, &m.credential);
+    if let Err(e) = kept.map_err(Into::into).and_then(|()| keep(store, &m)) {
+        // The place it had goes on with the credential it had there.
+        let _ = match before.filter(|old| old.computer == m.computer) {
+            Some(old) => secrets.set(&secret, &old.credential),
+            None => secrets.delete(&secret),
+        };
         let _ = tokens.revoke(&m.token_name);
         return Err(e);
     }

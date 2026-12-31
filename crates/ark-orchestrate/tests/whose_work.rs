@@ -370,3 +370,85 @@ async fn work_nobody_said_who_started_is_not_the_owners() {
     o.wait(&task).await.unwrap();
     assert_eq!(m.read("hello"), [false]);
 }
+
+fn starts(agent: &str, objective: &str) -> Completion {
+    Completion {
+        content: String::new(),
+        tool_calls: vec![ToolCall {
+            id: "c0".into(),
+            name: "agents.start".into(),
+            arguments: json!({ "to": agent, "objective": objective }),
+        }],
+        usage: Usage::measured(10, 5),
+    }
+}
+
+/// `first` and then `second` ask in one chat, and each has a helper at work when both turns have
+/// ended. Each result continues the turn of the person who asked, and only that.
+async fn results_go_back_to_who_asked(teammate_first: bool) {
+    let m = Lent::new();
+    let app = App::new(m.clone());
+    let o = app.orch();
+    let chief = AgentSpec::new("chief").model("m");
+    o.spawn(chief.delegates_to(["mine", "theirs"]))
+        .await
+        .unwrap();
+    for helper in ["mine", "theirs"] {
+        o.spawn(AgentSpec::new(helper).model("m")).await.unwrap();
+    }
+    let o = &o;
+    let ask = |helper: &'static str| async move {
+        let mut chat = TaskSpec::new(format!("ask {helper}"));
+        chat.person = true;
+        let turn = o.submit("chief", chat).unwrap();
+        o.wait(&turn).await.unwrap();
+    };
+    let helper = |name: &str| {
+        let tasks = o.tasks();
+        tasks.into_iter().find(|t| t.owner == name).map(|t| t.id)
+    };
+    let mut people = [("mine", true), ("theirs", false)];
+    if teammate_first {
+        people.reverse();
+    }
+    let mut asked = 0;
+    for (name, owners) in people {
+        let words = format!("part of {name}");
+        m.replies.lock().unwrap().push_back(starts(name, &words));
+        let turn = started_by_owner(owners, serving(!owners, ask(name)));
+        // The turn's two calls answer; its helper's waits.
+        let answers = async {
+            until("the turn asks", || m.calls().len() > asked).await;
+            m.gate.add_permits(1);
+            until("it goes on", || m.calls().len() >= asked + 3).await;
+            m.gate.add_permits(2);
+        };
+        tokio::join!(turn, answers);
+        asked = m.calls().len();
+    }
+    m.open();
+    for name in ["mine", "theirs"] {
+        o.wait(&helper(name).unwrap()).await.unwrap();
+    }
+    let continued = || -> Vec<TaskRecord> {
+        let tasks = o.tasks().into_iter();
+        tasks.filter(|t| t.continues.is_some()).collect()
+    };
+    until("both go on", || {
+        continued().len() == 2 && continued().iter().all(|t| t.state.is_final())
+    })
+    .await;
+    assert_eq!(m.read("finished: part of mine"), [true]);
+    assert_eq!(m.read("finished: part of theirs"), [false]);
+    assert!(o.agent("chief").unwrap().inbox.is_empty());
+}
+
+#[tokio::test]
+async fn results_in_a_shared_chat_go_back_to_who_asked_when_the_teammate_wrote_last() {
+    results_go_back_to_who_asked(false).await;
+}
+
+#[tokio::test]
+async fn results_in_a_shared_chat_go_back_to_who_asked_when_the_owner_wrote_last() {
+    results_go_back_to_who_asked(true).await;
+}

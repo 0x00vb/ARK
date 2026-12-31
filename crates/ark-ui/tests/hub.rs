@@ -11,7 +11,7 @@ use ark_interact::App;
 use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
 use ark_sdk::prelude::ark_model::{self, MockProvider};
 use ark_sdk::prelude::*;
-use ark_ui::access::{CredentialScope, Tokens};
+use ark_ui::access::{ComputerCheck, CredentialScope, Tokens};
 use ark_ui::computers::ComputerSetup;
 use ark_ui::remote::Client;
 use ark_ui::{Access, ArkUi, Host};
@@ -3104,6 +3104,115 @@ async fn a_computer_that_joins_again_keeps_its_agents_and_chats() {
             .is_ok()
     });
     assert!(reached.await, "the chat there answers the hub");
+}
+
+/// A join of `a`'s computer whose answer never reached it: what the hub answered.
+async fn lost_join(a: &Anchored) -> Value {
+    let store = a._dirs[1].path();
+    let token = Tokens::in_store(store).create_hub("hub lost").unwrap();
+    let was = membership(store).unwrap().credential;
+    let body =
+        json!({ "code": invite(&a.hub).await, "name": "laptop", "token": token, "was": was });
+    let sent = reqwest::Client::new()
+        .post(format!("{}{}", a.hub.url, ark_ui::dial::JOIN_PATH))
+        .json(&body);
+    let answer = sent.send().await.unwrap().json().await.unwrap();
+    Tokens::in_store(store).revoke("hub lost").unwrap();
+    answer
+}
+
+/// The hub lists the agent of `a`'s computer once and reaches its chat.
+async fn has_its_agents_and_chats(a: &Anchored) -> bool {
+    let op = a.params("file", "", "files", json!({ "path": "" }));
+    until(30, async || {
+        let agents = a.hub.owner.call("agents", json!({ "all": true })).await;
+        let links = a.hub.host.links();
+        agents.unwrap().to_string().contains("scout")
+            && computers(&a.hub).await.len() == 1
+            && links
+                .chat("laptop", "chat_resource", op.clone())
+                .await
+                .is_ok()
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_again_whose_answer_was_lost_leaves_the_place_and_the_next_one_takes_it() {
+    let a = anchored().await;
+    let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
+    let before = membership(store).unwrap();
+    let check = |credential: &str| Tokens::in_store(hub_dir).check_computer(credential);
+    let live = ComputerCheck::Live(before.computer.clone());
+
+    let lost = lost_join(&a).await;
+    assert_eq!(lost["computer"], json!(before.computer));
+    let lost = lost["credential"].as_str().unwrap();
+    assert_eq!(check(&before.credential), live, "the old one still works");
+    assert!(has_its_agents_and_chats(&a).await, "with nothing done");
+
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, before.computer);
+    assert_eq!(
+        check(lost),
+        ComputerCheck::Unknown,
+        "nobody has the lost one"
+    );
+    let ended = until(30, async || {
+        check(&before.credential) == ComputerCheck::Unknown
+    });
+    assert!(ended.await, "the old one ends once the new one dialed");
+    assert_eq!(check(&again.credential), live);
+    assert!(has_its_agents_and_chats(&a).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_again_that_cannot_be_saved_leaves_the_place_the_computer_had() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let before = membership(store).unwrap();
+    let blocked = store.join("hub.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    let code = invite(&a.hub).await;
+    assert!(join(store, &a.hub.url, &code, "laptop").await.is_err());
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(membership(store).unwrap(), before);
+    assert!(has_its_agents_and_chats(&a).await);
+
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, before.computer);
+    assert!(has_its_agents_and_chats(&a).await);
+}
+
+/// Two credentials are live between a join and its first dial: removing the computer ends both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_removed_between_its_join_and_its_first_dial_has_no_way_back() {
+    let a = anchored().await;
+    let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
+    let before = membership(store).unwrap();
+    let lost = lost_join(&a).await;
+    let lost = lost["credential"].as_str().unwrap();
+    assert!(ark_ui::computers::remove_joined(hub_dir, &before.computer).unwrap());
+    for credential in [before.credential.as_str(), lost] {
+        let said = Tokens::in_store(hub_dir).check_computer(credential);
+        assert_eq!(said, ComputerCheck::Removed);
+        let dial = reqwest::Client::new()
+            .get(format!("{}{}", a.hub.url, ark_ui::dial::PATH))
+            .header("ark-dial", "1")
+            .bearer_auth(credential);
+        let refused = dial.send().await.unwrap();
+        assert_eq!(refused.status(), 401);
+        assert!(refused.text().await.unwrap().contains("removed"));
+        let token = Tokens::in_store(store).create_hub("hub back").unwrap();
+        let body = json!({ "code": invite(&a.hub).await, "name": "back", "token": token, "was": credential });
+        let sent = reqwest::Client::new()
+            .post(format!("{}{}", a.hub.url, ark_ui::dial::JOIN_PATH))
+            .json(&body);
+        let answer: Value = sent.send().await.unwrap().json().await.unwrap();
+        assert_ne!(answer["computer"], json!(before.computer));
+    }
 }
 
 /// Leave drops what the hub subscribed to: a computer that joins later (the same hub again)

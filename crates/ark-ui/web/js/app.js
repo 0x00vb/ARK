@@ -204,7 +204,7 @@ const api = {
   compose: async (text, { append = false, images = [] } = {}) => {
     if (!assistant()) return composeToAgent(text, images);
     leaveStart();
-    const draft = append ? composer.input.value : "";
+    const draft = append ? composer.written() : "";
     if (!await showConversation()) return;
     composer.set(draft ? `${draft}\n\n${text}` : text);
     if (images.length) composer.addImages(images);
@@ -593,7 +593,7 @@ function captureDraft(location) {
     if (!text) return;
     if (target) {
       target.addLine(text, { focus: false });
-      saveDraft(location.session, target.input.value, runtime);
+      saveDraft(location.session, target.written(), runtime);
     } else {
       const draft = savedDraft(location.session, runtime).replace(/\s+$/, "");
       saveDraft(location.session, draft ? `${draft}\n${text}` : text, runtime);

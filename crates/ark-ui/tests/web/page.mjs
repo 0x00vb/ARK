@@ -3178,6 +3178,49 @@ scenarios.dictation = async (page) => {
   await mic.click();
   await page.waitForFunction(() => document.querySelector("#input").value === "Puesto Texto dictado.");
 
+  // Whatever saved the box while words were in it: leaving saves it again without them.
+  dictationFixture.previewText = "hola";
+  await input.fill("Antes");
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
+  for (let i = 0; i < 3; i++) await sample();
+  await page.waitForFunction(() => document.querySelector("#input").value.includes("hola"));
+  await page.evaluate(() => {
+    const box = document.querySelector("#input");
+    window.__saved = [];
+    box.addEventListener("input", () => window.__saved.push(box.value));
+    box.dispatchEvent(new Event("input"));
+  });
+  await newChat();
+  assert.ok((await page.evaluate(() => window.__saved)).includes("Antes"), "the box is saved again, without the half-heard words");
+  await fixtureWait(() => dictationFixture.active.size === 0);
+  await input.fill("");
+
+  // A line another part adds while listening saves the box: never with the half-heard words.
+  dictationFixture.previewText = "hola";
+  await input.fill("Antes");
+  const saved = await session();
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
+  for (let i = 0; i < 3; i++) await sample();
+  await page.waitForFunction(() => document.querySelector("#input").value.includes("hola"));
+  await page.evaluate(() => window.ark.compose("Puesto", { append: true }));
+  await newChat();
+  await page.waitForFunction((id) => Object.keys(localStorage).some((k) => k.endsWith(`:${id}`) && localStorage.getItem(k).includes("Texto")), saved);
+  assert.ok(!(await draftOf(saved)).includes("hola"), `no half-heard words are kept: ${await draftOf(saved)}`);
+  dictationFixture.previewText = "";
+
+  // A chat that is no longer on screen does not keep the microphone open.
+  await input.fill("");
+  await mic.click();
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
+  await sample();
+  await page.evaluate(() => { window.__trackStopped = false; document.querySelector("#dictate").parentElement.hidden = true; });
+  await page.waitForFunction(() => window.__trackStopped, null, { timeout: 3000 });
+  await page.evaluate(() => { document.querySelector("#dictate").parentElement.hidden = false; });
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "ready");
+  await input.fill("");
+
   // Begin still on its way when the person leaves: nothing was heard, so nothing is kept.
   dictationFixture.beginWait = new Promise((resolve) => { dictationFixture.releaseBegin = resolve; });
   await input.fill("");

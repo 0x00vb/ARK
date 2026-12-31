@@ -129,7 +129,11 @@ export class DictationController {
         return null; // Begin failure must release capture even without Stop.
       });
       rec.statusTimer = setInterval(() => void this.providerLine(rec), 700);
-      rec.flushTimer = setInterval(() => void this.flush(rec), FLUSH_MS);
+      rec.flushTimer = setInterval(() => {
+        // A chat no longer on screen does not keep the microphone open.
+        if (this.button.parentElement?.closest?.("[hidden]")) this.leave();
+        else void this.flush(rec);
+      }, FLUSH_MS);
       this.options.beginLive?.();
       this.paint("recording");
       void this.preview_loop(rec);

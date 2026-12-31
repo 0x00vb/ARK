@@ -130,14 +130,27 @@ export class Composer {
     return true;
   }
 
+  /// The draft without the words still being heard: what may be saved or added to.
+  written() {
+    const value = this.input.value;
+    const at = this.live?.text ? this.liveAt() : -1;
+    return at < 0 ? value : value.slice(0, at) + value.slice(at + this.live.text.length);
+  }
+
   showLive(text) {
     if (this.live) this.writeLive(String(text).trim());
   }
 
   endLive() {
     if (!this.live) return;
+    const heard = this.live.text;
     this.writeLive("");
     this.unlock();
+    if (!heard) return;
+    // The chat may have saved the box while the words were in it: it saves it again.
+    const caret = this.caret;
+    this.input.dispatchEvent(new Event("input"));
+    this.caret = caret;
   }
 
   /// Typing works again, unless the chat reads only while its computer is away.

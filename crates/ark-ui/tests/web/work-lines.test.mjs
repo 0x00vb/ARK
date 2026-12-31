@@ -280,6 +280,24 @@ test("while a turn runs the chat holds what the agent says and one line, which o
   await context.close();
 });
 
+test("a question shows while the steps are closed, and the live line comes back once it is answered", async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    const activity = [{ kind: "tool", label: "Saving", call: "q1", action: "files.write" }];
+    const ask = { id: "q", title: "ARK wants to:", line: "Save notes.md", request: { action: "files.write" } };
+    window.draw = (approvals) => window.view.render([{ key: "ask", input: "Save it", activity, approvals, working: { label: "Working", since: Date.now() } }]);
+    window.draw([ask]);
+  });
+  assert.equal(await page.locator(".approval").isVisible(), true);
+  assert.equal(await page.locator(".act:visible, .working-line:visible").count(), 0);
+  await page.evaluate(() => window.draw([]));
+  await page.locator(".working-line").waitFor();
+  assert.equal(await page.locator(".approval").count(), 0);
+  await page.close();
+});
+
 test("steps opened while the turn runs stay open when it ends", async () => {
   const page = await browser.newPage();
   const box = await running(page, "kept");

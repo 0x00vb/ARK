@@ -1203,10 +1203,11 @@ function itemList(items) {
 /// agent and its task; the conversation's own has the keyboard hints. A request that lists what
 /// it changes (`items`) shows them as rows; one whose answers mark a `safe_default` has no key
 /// default but that answer. Escape inside a card that offers "no" answers it.
-/// A new question takes the keys on its safe answer (Not now) when it has one, else on Allow.
+/// A new question takes the keys on its safe answer (Not now) when it has one, else on Allow,
+/// but never from an open card that has them: a key meant for it would answer the new one.
 export function takeKeys(card) {
   // A password field never takes the keys on its own: what is being typed would land in it.
-  if (card.classList.contains("vault-card")) return;
+  if (card.classList.contains("vault-card") || document.activeElement?.closest(".approval:not(.decided)")) return;
   card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true });
 }
 

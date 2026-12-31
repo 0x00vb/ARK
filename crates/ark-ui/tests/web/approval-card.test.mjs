@@ -200,6 +200,25 @@ test("with two cards, Escape answers only the one that holds the focus", async (
   await context.close();
 });
 
+test("a question that arrives never takes the keys from a card that has them", async () => {
+  const { context, page, errors } = await open();
+  // The frames in which cards take the keys are held, so they run after the person is in the first.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window);
+    const held = [];
+    window.requestAnimationFrame = (run) => held.push(run);
+    window.release = () => { window.requestAnimationFrame = frame; for (const run of held.splice(0)) run(); };
+  });
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await ask(page, { items: [FIVE[0]], choices: CHOICES, line: "Put redagro-cmo in Auto" });
+  await page.locator('.approval[data-id="q1"] .approval-list').focus();
+  await page.evaluate(() => window.release());
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.decided), [["q1", "deny"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("Not now leaves one quiet line and the keys go back to the composer", async () => {
   const { context, page, errors } = await open();
   await ask(page, { items: FIVE, choices: CHOICES });

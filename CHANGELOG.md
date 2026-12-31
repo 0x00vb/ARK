@@ -43,6 +43,7 @@
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
 - A deleted agent of another computer no longer comes back when that computer answers a question asked before the delete.
+- A new question no longer takes the keys from the question you are answering.
 - Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
 - An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
 - The phone's chat list no longer shows an empty chat for each project of another computer.

@@ -322,7 +322,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     requestAnimationFrame(() => {
       for (const id of keys) {
         const card = root.querySelector(`.approval[data-id="${CSS.escape(id)}"]`);
-        if (card && !card.contains(document.activeElement) && waitsForKeys()) takeKeys(card);
+        if (card && waitsForKeys()) takeKeys(card);
       }
       keys.clear();
     });

@@ -26,8 +26,18 @@
 - A paired phone can add a task to a project, with a day or a time (`task.create`, protocol 1.18).
 - A paired phone can change or clear the day and time of a task (`task.change` with `due`, protocol 1.18).
 
+### Breaking
+
+- `ark_orchestrate::TaskSpec` and `TaskRecord` have a new field, `started_by` (`StartedBy`), `Mail` has `by`, and `ark_runtime::steer::SteeringInput` has `owners`.
+- `ark_model::Provider` has a new method, `may_be_lent`, false by default: a provider that wraps others forwards it.
+- `ark_ui::access::Tokens::computer_code` and `computer_code_named` are gone: use `computer_code_for`, which takes the name and the ARK Account.
+- An app that calls `Host::call` or an `Orchestrator` for its person says so with `per_agent::started_by_owner(true, ...)`; otherwise that work is not lent a sign-in.
+
 ### Changed
 
+- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account with `computers::invite_for`; a code from Settings, Computers names nobody. In a chat several people write in, the result of each person's work goes back to that person's turn. One that joined before is asked to join again and keeps its place.
+- A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends when it first dials with the new one. A join that fails, or whose answer is lost, leaves the place it had.
+- Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
 - Copies of a project now also leave out an untracked `credentials.json`, `.git-credentials` or `.aws/credentials`, as they do other files that hold keys.
 - A program that asks how a team stands (`team_status`) gets its unfinished tasks, the last 10 finished and a count of the older ones, not every task it ever sent. `get_result` still reads any one by its id.
 - For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.

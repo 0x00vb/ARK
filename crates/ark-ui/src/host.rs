@@ -72,7 +72,9 @@ use ark_interact::{
 };
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld};
+use ark_sdk::prelude::ark_runtime::per_agent::{
+    owners_call, serving, serving_peer, started_by_owner, SignInHeld,
+};
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, unsaid_project, Expect, Restored, STATE_DIGEST_ITEMS,
 };
@@ -2620,7 +2622,9 @@ impl Host {
                     .to_string(),
                 input: record["input"].clone(),
             };
-            let _ = self.apply_client_mutation(device, &request).await;
+            // Only a device the owner signed in leaves one (`serve::handle`).
+            let change = Box::pin(self.apply_client_mutation(device, &request));
+            let _ = started_by_owner(true, change).await;
         }
         Ok(())
     }
@@ -8045,12 +8049,15 @@ impl Host {
             });
         }
         let host = self.clone();
-        let peer = serving_peer();
+        let (peer, owners) = (serving_peer(), owners_call());
         tokio::spawn(async move {
-            let turn = tokio::spawn(serving(
-                peer,
-                host.clone()
-                    .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
+            let turn = tokio::spawn(started_by_owner(
+                owners,
+                serving(
+                    peer,
+                    host.clone()
+                        .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
+                ),
             ));
             if let Err(e) = turn.await {
                 host.turn_crashed(&conv, &ctl, &state, &e.to_string()).await;

@@ -51,6 +51,8 @@ pub(super) struct ScheduleAdmission<'a> {
     pub slot: u64,
     pub now: u64,
     pub due: bool,
+    /// Whether the run may be the owner's, when the schedule is.
+    pub owners: bool,
     pub request: Option<&'a str>,
 }
 
@@ -727,7 +729,7 @@ impl Inner {
                         current.admission_error = None; current.admission_retry_ms = None; current.admission_failures = 0;
                         if schedule.due { current.admission_slot_ms = None; }
                         current.apply(ScheduleEvent::Start)?;
-                        task.schedule = Some(current.id.clone()); task.slot = Some(schedule.slot);
+                        task.schedule = Some(current.id.clone()); task.slot = Some(schedule.slot); task.started_by = StartedBy::of(schedule.owners && current.task.owners());
                         current.runs = current.runs.saturating_add(1); current.last_ms = Some(schedule.now); current.last_task = Some(task.id.clone());
                         if schedule.due { current.advance(schedule.slot, admitted_at)?; }
                         current.version = current.version.checked_add(1).ok_or_else(|| OrchError::NotAllowed("the schedule version limit was reached".into()))?;

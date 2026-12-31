@@ -40,6 +40,7 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::assets::Assets;
 use crate::host::Host;
+use ark_sdk::prelude::ark_runtime::per_agent::started_by_owner;
 
 struct UiAssets {
     ark: Arc<Assets>,
@@ -437,9 +438,8 @@ async fn ark_call(
     if method.starts_with("dictation_") && params.is_object() {
         params["_dictation_owner"] = serde_json::json!(format!("window:{}", webview.label()));
     }
-    state
-        .0
-        .call(&method, params)
+    let call = Box::pin(state.0.call(&method, params));
+    started_by_owner(true, call)
         .await
         .map_err(|e| format!("{e:#}"))
 }

@@ -5074,9 +5074,26 @@ impl PhoneRuntime {
             .unwrap()
             .to_string();
         let sent = self.chat_send(&session, "Hello.").await;
-        assert!(sent["status"] != "refused", "{sent}");
+        self.completed(&sent).await;
         self.idle(&session).await;
         session
+    }
+
+    /// The kept receipt of `sent` once its message ran. A phone is answered `accepted` when the
+    /// turn is not stored within a second.
+    async fn completed(&self, sent: &Value) -> Value {
+        let mut last = sent.clone();
+        for _ in 0..500 {
+            if last["status"] != "accepted" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let kept = self.store.list_records("client_mutation", None).unwrap();
+            let mut receipts = kept.into_iter().map(|mut record| record["receipt"].take());
+            last = receipts.find(|r| r["id"] == sent["id"]).unwrap();
+        }
+        assert_eq!(last["status"], "completed", "{last}");
+        last
     }
 
     async fn idle(&self, session: &str) {
@@ -5976,7 +5993,7 @@ async fn files_a_phone_stages_go_with_its_message_and_stay_its_own() {
         json!({"body":"Look at these.","uploadId":"phone-upload-1"}),
     );
     let sent = runtime.phone.send(&send).await;
-    assert_eq!(sent["status"], "completed", "{sent}");
+    let sent = runtime.completed(&sent).await;
     assert_eq!(runtime.phone.send(&send).await, sent);
     runtime.idle(&chat).await;
     let turns = runtime.store.list_session_turns(&chat, None).unwrap();

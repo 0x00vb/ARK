@@ -67,6 +67,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use ark_interact::{App, ChannelApprover, Start};
+use ark_sdk::prelude::ark_runtime::per_agent::started_by_owner;
 use serde_json::Value;
 
 /// What an app's [`computers::ComputerSetup`] is made of.
@@ -487,7 +488,8 @@ impl ArkUi {
             }
         }
         if self.pick_default_model {
-            tokio::spawn(host.clone().settle_default_model());
+            // Chosen for the owner, whose computers may lend one.
+            tokio::spawn(started_by_owner(true, host.clone().settle_default_model()));
         }
         // Messages that waited for a turn when the last process stopped (ADR 0143).
         let resumed = host.clone();

@@ -359,7 +359,7 @@ async fn closing_does_not_wait_for_the_command_an_agent_waits_for() {
             *kept.lock().unwrap() = Some(orch.clone());
             Ok(orch)
         });
-    let host = ArkUi::new(app).open().await.unwrap().0;
+    let _host = ArkUi::new(app).open().await.unwrap().0;
     let orch = again.lock().unwrap().clone().unwrap();
     until(|| orch.tasks()[0].state.is_final()).await;
     let session = orch.agent("nora").unwrap().session.unwrap();

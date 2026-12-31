@@ -24,6 +24,8 @@ use ark_sdk::prelude::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::access::{ComputerCheck, RedeemedComputer};
+
 /// Whether the store at `store_root` keeps the computer `name`, or kept it and the person
 /// removed it since: an app that moved its own copy here ([`crate::ArkUi::keep_computer`])
 /// forgets that copy then, and never moves it again.
@@ -41,7 +43,27 @@ pub fn invite(store_root: &std::path::Path, name: &str) -> anyhow::Result<String
         !name.is_empty() && name.chars().count() <= 64,
         "a computer needs a name of 1 to 64 characters"
     );
-    crate::access::Tokens::in_store(store_root).computer_code_named(INVITE, name)
+    crate::access::Tokens::in_store(store_root).computer_code_for(INVITE, name, "")
+}
+
+/// [`invite`] for a computer of the person whose ARK Account is `account`, as the program that
+/// signed them in knows it (never as the joining computer says). Only such a computer of this
+/// runtime's own owner lends to them and counts as theirs (ADR 0149).
+pub fn invite_for(
+    store_root: &std::path::Path,
+    name: &str,
+    account: &str,
+) -> anyhow::Result<String> {
+    let (name, account) = (name.trim(), account.trim());
+    anyhow::ensure!(
+        !name.is_empty() && name.chars().count() <= 64,
+        "a computer needs a name of 1 to 64 characters"
+    );
+    anyhow::ensure!(
+        !account.is_empty() && account.len() <= 500,
+        "an account id has 1 to 500 characters"
+    );
+    crate::access::Tokens::in_store(store_root).computer_code_for(INVITE, name, account)
 }
 
 /// Remove the computer `id` (`c` and 12 hex characters) that joined the runtime serving the
@@ -107,9 +129,17 @@ struct Record {
     /// link is a socket here that the dial carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dial: Option<String>,
+    /// The ARK Account it joined as; empty when not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    account: String,
+    /// It joined again and has not dialed with its new credential yet: the account it has from
+    /// then on ([`Computers::dialed`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next: Option<String>,
 }
 
 pub(crate) struct Computers {
+    owner: std::sync::OnceLock<String>,
     setup: ComputerSetup,
     engine: Arc<Engine>,
     links: Arc<Links>,
@@ -145,6 +175,11 @@ fn secret_name(name: &str) -> String {
     format!("computer:{name}")
 }
 
+/// The secret for the token of [`Record::next`].
+fn next_secret_name(name: &str) -> String {
+    format!("computer:{name}:next")
+}
+
 /// A folder of this user's only, with a short path: socket paths are limited to about 100
 /// bytes, which a store under `~/Library/Application Support` can exceed.
 pub(crate) fn short_dir() -> PathBuf {
@@ -168,6 +203,7 @@ pub(crate) fn short_dir() -> PathBuf {
 impl Computers {
     pub(crate) fn new(setup: ComputerSetup, engine: Arc<Engine>, links: Arc<Links>) -> Arc<Self> {
         Arc::new(Computers {
+            owner: Default::default(),
             setup,
             engine,
             links,
@@ -202,14 +238,15 @@ impl Computers {
         cfg!(unix) && self.tokens.get().is_some()
     }
 
-    /// A code a computer trades to join, good for ten minutes, and when it ends.
+    /// A code a computer trades to join, good for ten minutes, and when it ends. It names no
+    /// account: the owner also gives it to others ([`invite_for`] names one).
     pub(crate) fn invite(&self) -> anyhow::Result<(String, u64)> {
         let tokens = self
             .tokens
             .get()
             .filter(|_| cfg!(unix))
             .ok_or_else(|| anyhow::anyhow!("computers cannot join this runtime"))?;
-        let code = tokens.computer_code(INVITE)?;
+        let code = tokens.computer_code_for(INVITE, "", "")?;
         let ends = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
@@ -219,10 +256,21 @@ impl Computers {
     }
 
     /// A computer traded its code: keep it as `name` (another number when taken), with the
-    /// token it gave for this runtime, and link it. Its name here.
-    pub(crate) fn joined(&self, id: &str, name: &str, token: &str) -> anyhow::Result<String> {
+    /// token it gave for this runtime, and link it. One that sent the credential of its place
+    /// here (`was`) keeps that place ([`Self::rejoined`]). Its id and name here.
+    pub(crate) fn joined(
+        &self,
+        new: &RedeemedComputer,
+        was: &str,
+        name: &str,
+        token: &str,
+    ) -> anyhow::Result<(String, String)> {
         anyhow::ensure!(!token.is_empty(), "the computer sent no token");
         let _one = self.joining.lock().unwrap();
+        if let Some(kept) = self.rejoined(new, was, token)? {
+            return Ok(kept);
+        }
+        let (id, account) = (new.id.as_str(), new.account.as_str());
         let base: String = name
             .chars()
             .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
@@ -248,6 +296,7 @@ impl Computers {
             target: name.clone(),
             linger: true,
             dial: Some(id.to_string()),
+            account: account.to_string(),
             ..Default::default()
         };
         self.engine
@@ -259,11 +308,110 @@ impl Computers {
             let _ = self.setup.secrets.delete(&secret_name(&name));
             return Err(e);
         }
-        Ok(name)
+        Ok((id.to_string(), name))
+    }
+
+    /// The place of a computer that joins again, by its id and name: it proved to be the same
+    /// installation with the live credential this runtime gave it, and its code is for the same
+    /// account or names none, or it joined before accounts were kept. A name, an id or another
+    /// account's code never takes a place (ADR 0149). What it had works until it dials with its
+    /// new credential ([`Self::dialed`]): the answer to this join may never reach it.
+    fn rejoined(
+        &self,
+        new: &RedeemedComputer,
+        was: &str,
+        token: &str,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let Some(tokens) = self.tokens.get() else {
+            return Ok(None);
+        };
+        let ComputerCheck::Live(id) = tokens.check_computer(was) else {
+            return Ok(None);
+        };
+        let same = |r: &Record| {
+            let account = [r.account.as_str(), ""].contains(&new.account.as_str());
+            r.dial.as_deref() == Some(&id) && (r.account.is_empty() || account)
+        };
+        let Some(mut kept) = self.records().into_iter().find(same) else {
+            return Ok(None);
+        };
+        if !tokens.rejoin_computer(&new.id, was)? {
+            return Ok(None);
+        }
+        let account = match new.account.as_str() {
+            "" => kept.account.clone(),
+            named => named.to_string(),
+        };
+        self.setup
+            .secrets
+            .set(&next_secret_name(&kept.name), token)?;
+        kept.next = Some(account);
+        self.engine
+            .store
+            .put_record(KIND, &kept.name, "", &serde_json::to_value(&kept)?)?;
+        Ok(Some((id, kept.name)))
+    }
+
+    /// The computer `id` dials with `credential`. Whether it should join again.
+    pub(crate) fn dialed(&self, id: &str, credential: &str) -> anyhow::Result<bool> {
+        self.settle(id, credential)?;
+        Ok(self.asks_again(id))
+    }
+
+    /// The first dial with the credential its last join gave the computer `id` proves that the
+    /// answer arrived: the token and account of that join count from now on, and the credential
+    /// before ends.
+    fn settle(&self, id: &str, credential: &str) -> anyhow::Result<()> {
+        let Some(tokens) = self.tokens.get() else {
+            return Ok(());
+        };
+        let _one = self.joining.lock().unwrap();
+        if !tokens.newest_credential(credential) {
+            return Ok(());
+        }
+        let joined = |r: &Record| r.dial.as_deref() == Some(id) && r.next.is_some();
+        if let Some(mut kept) = self.records().into_iter().find(joined) {
+            let secrets = &self.setup.secrets;
+            let next = next_secret_name(&kept.name);
+            let token = secrets
+                .get(&next)?
+                .ok_or_else(|| anyhow::anyhow!("no token kept for {}", kept.name))?;
+            secrets.set(&secret_name(&kept.name), &token)?;
+            kept.account = kept.next.take().unwrap_or_default();
+            // Before the record: when it fails, the join still waits and the next dial tries again.
+            self.connect(&kept)?;
+            self.engine
+                .store
+                .put_record(KIND, &kept.name, "", &serde_json::to_value(&kept)?)?;
+            let _ = secrets.delete(&next);
+        }
+        tokens.end_older_credentials(credential)
+    }
+
+    /// Whether the computer `id` should join again: this runtime has an owner, and does not know
+    /// whose that computer is.
+    fn asks_again(&self, id: &str) -> bool {
+        let unknown = |r: &Record| r.dial.as_deref() == Some(id) && r.account.is_empty();
+        self.owner.get().is_some() && self.records().iter().any(unknown)
     }
 
     fn dial_socket(&self, id: &str) -> std::io::Result<PathBuf> {
         Ok(self.private("dial")?.join(format!("{id}.sock")))
+    }
+
+    /// The ARK Account that owns this runtime, when it was started for one.
+    pub(crate) fn owned_by(&self, account: &str) {
+        let _ = self.owner.set(account.to_string());
+    }
+
+    /// Whether the joined computer `name` is its owner's: it joined as their ARK Account.
+    pub(crate) fn owners(&self, name: &str) -> bool {
+        let Some(owner) = self.owner.get() else {
+            return false;
+        };
+        self.records()
+            .iter()
+            .any(|r| r.name == name && r.dial.is_some() && r.account == *owner)
     }
 
     /// The names of the computers that dial in.
@@ -600,6 +748,8 @@ impl Computers {
             token: token_name.to_string(),
             url: None,
             dial: None,
+            account: String::new(),
+            next: None,
         };
         if let Some(t) = done.started.linger_terminal {
             self.terminals.lock().unwrap().insert(r.target.clone(), t);
@@ -716,6 +866,7 @@ impl Computers {
                 done.map_err(|f| anyhow::anyhow!(f.words))?;
             }
         }
+        let _one = self.joining.lock().unwrap();
         if let (Some(id), Some(tokens)) = (&r.dial, self.tokens.get()) {
             tokens.revoke_computer(id)?;
             if let Some(d) = self.dials.lock().unwrap().remove(id) {
@@ -730,6 +881,7 @@ impl Computers {
         self.tunnels.lock().unwrap().remove(name);
         self.links.remove(name);
         let _ = self.setup.secrets.delete(&secret_name(name));
+        let _ = self.setup.secrets.delete(&next_secret_name(name));
         self.engine.store.delete_record(KIND, name)?;
         // Its chats were there: they leave this computer's lists too.
         for c in ark_interact::held::list(&self.engine, None) {

@@ -4,7 +4,7 @@
 use super::Orchestrator;
 use crate::board::{Due, WorkChange, WorkItem, WorkState, PERSON};
 use crate::schedule::{ScheduleRecord, When};
-use crate::spec::{Budget, TaskSpec};
+use crate::spec::{Budget, StartedBy, TaskSpec};
 use crate::OrchError;
 
 /// Schedules a project keeps that a person, their apps or their tickets make.
@@ -16,6 +16,14 @@ pub fn words_of(title: &str, details: &str) -> String {
         true => title.to_string(),
         false => format!("{title}\n{details}"),
     }
+}
+
+/// What an item's start hands to the one that replaces it.
+#[derive(Clone, Default)]
+struct Kept {
+    after: Vec<String>,
+    from_computer: bool,
+    started_by: StartedBy,
 }
 
 impl Orchestrator {
@@ -77,7 +85,7 @@ impl Orchestrator {
     }
 
     fn started(&self, work: WorkItem) -> Result<WorkItem, OrchError> {
-        if let Err(error) = self.start_on_time(&work, Vec::new(), false) {
+        if let Err(error) = self.start_on_time(&work, Kept::default()) {
             self.inner.remove_work(&work.id)?;
             return Err(error);
         }
@@ -117,7 +125,13 @@ impl Orchestrator {
     /// Make the item's start wait for the tasks `after`; `None` takes its start away.
     pub fn start_after(&self, id: &str, after: Option<Vec<String>>) -> Result<(), OrchError> {
         match (after, self.stored_work(id)) {
-            (Some(after), Some(work)) => self.start_on_time(&work, after, false),
+            (Some(after), Some(work)) => self.start_on_time(
+                &work,
+                Kept {
+                    after,
+                    ..Kept::default()
+                },
+            ),
             _ => self.drop_start(id),
         }
     }
@@ -136,9 +150,13 @@ impl Orchestrator {
     ) -> Result<WorkItem, OrchError> {
         let before = self.stored_work(id);
         // Read before the item changes: a change of its time or owner drops it.
-        let (after, from_computer) = self
+        let kept = self
             .start_of(id)
-            .map(|s| (s.task.after, s.task.from_computer))
+            .map(|s| Kept {
+                after: s.task.after,
+                from_computer: s.task.from_computer,
+                started_by: s.task.started_by,
+            })
             .unwrap_or_default();
         let work = apply()?;
         let Some(before) = before else {
@@ -153,7 +171,7 @@ impl Orchestrator {
         if same {
             return Ok(work);
         }
-        let Err(error) = self.start_on_time(&work, after.clone(), from_computer) else {
+        let Err(error) = self.start_on_time(&work, kept.clone()) else {
             return Ok(work);
         };
         let back = WorkChange {
@@ -168,10 +186,9 @@ impl Orchestrator {
             comment: None,
         };
         let restored = self.inner.change_work(by, id, back)?;
-        self.start_on_time(&restored, after, from_computer)
-            .map_err(|lost| {
-                OrchError::NotAllowed(format!("{error}, and its earlier start was lost: {lost}"))
-            })?;
+        self.start_on_time(&restored, kept).map_err(|lost| {
+            OrchError::NotAllowed(format!("{error}, and its earlier start was lost: {lost}"))
+        })?;
         Err(error)
     }
 
@@ -184,12 +201,7 @@ impl Orchestrator {
 
     /// One schedule per item, made, moved and removed with it. An item with only a day, or one
     /// that is the person's, starts nothing. Work under way keeps the run it has.
-    fn start_on_time(
-        &self,
-        work: &WorkItem,
-        after: Vec<String>,
-        from_computer: bool,
-    ) -> Result<(), OrchError> {
+    fn start_on_time(&self, work: &WorkItem, kept: Kept) -> Result<(), OrchError> {
         if work.state() == WorkState::Doing {
             // The change dropped the start; a run that made it Doing is kept.
             return Ok(());
@@ -211,7 +223,7 @@ impl Orchestrator {
         .normalized()
         .map_err(OrchError::NotAllowed)?;
         let program = work.outside.as_str();
-        let mut task = self.work_task(work, agent).after(after);
+        let mut task = self.work_task(work, agent).after(kept.after);
         if self.start_of(&work.id).is_some_and(|s| {
             s.agent == agent
                 && s.when == when
@@ -221,7 +233,8 @@ impl Orchestrator {
             return Ok(());
         }
         self.drop_start(&work.id)?;
-        task.from_computer = from_computer;
+        task.from_computer = kept.from_computer;
+        task.started_by = kept.started_by;
         task.report_to = Some(match program {
             "" => self.default_thread(agent)?,
             _ => self.outside_thread(agent, program)?,

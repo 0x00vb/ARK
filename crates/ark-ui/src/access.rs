@@ -70,6 +70,8 @@ pub struct RedeemedComputer {
     pub credential: String,
     /// The name the code was made for; empty when the code named none.
     pub name: String,
+    /// The ARK Account the code was made for; empty when not known.
+    pub account: String,
 }
 
 /// A session a link was traded for.
@@ -127,6 +129,9 @@ struct Entry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Link {
     name: String,
+    /// A computer code: the ARK Account of the person who asked for it, when the maker knows.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    account: String,
     sha256: String,
     expires_ms: u64,
     /// How long the session it becomes lasts.
@@ -175,7 +180,7 @@ struct File {
     /// credential opens no other route, and an older binary ignores them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     computer_tokens: Vec<Entry>,
-    /// Codes a computer trades for its credential ([`Tokens::computer_code`]).
+    /// Codes a computer trades for its credential ([`Tokens::computer_code_for`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     computer_codes: Vec<Link>,
     /// Tokens this computer gave the runtime it joined ([`Tokens::create_hub`]). Kept apart:
@@ -439,6 +444,7 @@ impl Tokens {
             }
             let code = secret("arkl_");
             file.links.push(Link {
+                account: String::new(),
                 name: name.to_string(),
                 sha256: hash(&code),
                 expires_ms: now_ms() + valid_for.as_millis() as u64,
@@ -510,6 +516,7 @@ impl Tokens {
             file.links_mut(scope)
                 .ok_or_else(|| anyhow::anyhow!("a hub token is never made from a code"))?
                 .push(Link {
+                    account: String::new(),
                     name: name.to_string(),
                     sha256: hash(&raw),
                     expires_ms: now_ms() + valid_for.as_millis() as u64,
@@ -854,14 +861,15 @@ impl Tokens {
     }
 
     /// A code a computer trades once for its credential (ADR 0138): `K7Q4-ZP2M`, good for
-    /// `valid_for`. Wrong codes count with every other typed code ([`PAIR_TRIES`]).
-    pub fn computer_code(&self, valid_for: Duration) -> anyhow::Result<String> {
-        self.computer_code_named(valid_for, "")
-    }
-
-    /// [`computer_code`](Self::computer_code) for a computer this runtime names `name` (not
-    /// empty: the name it gets here, whatever it calls itself when it joins).
-    pub fn computer_code_named(&self, valid_for: Duration, name: &str) -> anyhow::Result<String> {
+    /// `valid_for`. Wrong codes count with every other typed code ([`PAIR_TRIES`]). `name` is
+    /// the name it gets here, whatever it calls itself when it joins (empty: its own), and
+    /// `account` the ARK Account of the person whose computer it is (empty: not known).
+    pub fn computer_code_for(
+        &self,
+        valid_for: Duration,
+        name: &str,
+        account: &str,
+    ) -> anyhow::Result<String> {
         let name = name.trim().to_string();
         self.update(|file| {
             let raw: String = uuid::Uuid::new_v4()
@@ -872,6 +880,7 @@ impl Tokens {
                 .collect();
             file.computer_codes.push(Link {
                 name,
+                account: account.to_string(),
                 sha256: hash(&raw),
                 expires_ms: now_ms() + valid_for.as_millis() as u64,
                 session_ms: 0,
@@ -936,6 +945,7 @@ impl Tokens {
                 id,
                 credential,
                 name: code.name,
+                account: code.account,
             }))
         })
     }
@@ -959,6 +969,48 @@ impl Tokens {
             Some(_) => ComputerCheck::Removed,
             None => ComputerCheck::Unknown,
         }
+    }
+
+    /// The computer that just joined as `new` is the one whose live credential is `was`: it has
+    /// both until it dials with the new one ([`Self::end_older_credentials`]). One given in
+    /// between that never dialed ends now. Whether `was` was live.
+    pub(crate) fn rejoin_computer(&self, new: &str, was: &str) -> anyhow::Result<bool> {
+        let was = hash(was);
+        self.update(|file| {
+            let codes = &mut file.computer_tokens;
+            let live = |t: &&Entry| same(&t.sha256, &was) && t.info.expires_ms.is_none();
+            let Some(kept) = codes.iter().find(live).map(|t| t.info.name.clone()) else {
+                return Ok(false);
+            };
+            codes.retain(|t| t.info.name != kept || same(&t.sha256, &was));
+            for t in codes.iter_mut().filter(|t| t.info.name == new) {
+                t.info.name = kept.clone();
+            }
+            Ok(true)
+        })
+    }
+
+    /// Whether `credential` is live and the last one its computer was given.
+    pub(crate) fn newest_credential(&self, credential: &str) -> bool {
+        self.read()
+            .is_ok_and(|file| newest(&file.computer_tokens, credential).is_some())
+    }
+
+    /// End every credential the computer of `credential` had before it.
+    pub(crate) fn end_older_credentials(&self, credential: &str) -> anyhow::Result<()> {
+        let codes = self.read()?.computer_tokens;
+        let one = |id: &str| codes.iter().filter(|t| t.info.name == id).count() < 2;
+        if newest(&codes, credential).is_none_or(one) {
+            return Ok(());
+        }
+        let h = hash(credential);
+        self.update(|file| {
+            if let Some(id) = newest(&file.computer_tokens, credential).map(str::to_string) {
+                file.computer_tokens
+                    .retain(|t| t.info.name != id || same(&t.sha256, &h));
+            }
+            Ok(())
+        })
     }
 
     /// Whether the computer `id` has a credential that is live (not ended).
@@ -1090,6 +1142,15 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
+/// The id of the computer whose last credential in `codes` (kept in the order they were given)
+/// is `credential`, when that is live.
+fn newest<'a>(codes: &'a [Entry], credential: &str) -> Option<&'a str> {
+    let h = hash(credential);
+    let mine = codes.iter().find(|t| same(&t.sha256, &h))?;
+    let last = codes.iter().rfind(|t| t.info.name == mine.info.name)?;
+    (same(&last.sha256, &h) && last.info.expires_ms.is_none()).then_some(last.info.name.as_str())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1144,7 +1205,9 @@ mod tests {
     fn a_computer_is_live_until_its_credential_ends() {
         let dir = tempfile::tempdir().unwrap();
         let t = Tokens::in_store(dir.path());
-        let code = t.computer_code(Duration::from_secs(60)).unwrap();
+        let code = t
+            .computer_code_for(Duration::from_secs(60), "", "")
+            .unwrap();
         let joined = t.redeem_computer_named(&code).unwrap().unwrap();
         assert!(t.computer_live(&joined.id));
         assert!(

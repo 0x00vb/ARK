@@ -8,10 +8,10 @@ use std::time::Duration;
 
 use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
-use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
+use ark_sdk::prelude::ark_connect::{ConnectError, FileSecrets, MemorySecrets, Secrets};
 use ark_sdk::prelude::ark_model::{self, MockProvider};
 use ark_sdk::prelude::*;
-use ark_ui::access::{CredentialScope, Tokens};
+use ark_ui::access::{ComputerCheck, CredentialScope, Tokens};
 use ark_ui::computers::ComputerSetup;
 use ark_ui::remote::Client;
 use ark_ui::{Access, ArkUi, Host};
@@ -128,10 +128,15 @@ struct Hub {
 }
 
 async fn hub(dir: &Path) -> Hub {
+    hub_keeping(dir, setup().secrets).await
+}
+
+/// A hub that keeps its secrets in `secrets`.
+async fn hub_keeping(dir: &Path, secrets: Arc<dyn Secrets>) -> Hub {
     let tokens = Tokens::in_store(dir);
     let owner = tokens.create("owner").unwrap();
     let (host, served) = ArkUi::new(app(dir))
-        .computers(setup())
+        .computers(ComputerSetup { secrets, ..setup() })
         .access(Access::Tokens(tokens))
         .serve_background("127.0.0.1:0")
         .await
@@ -2098,6 +2103,12 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
     }
     // No other route exists on a stream: not the page, not the client protocol, not a token.
     for request in [
+        "GET /client/v1/notes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n".into(),
+        "GET /client/v1/tasks HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n".into(),
+        format!(
+            "GET /client/v1/chats/{}/changes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n",
+            cloud["location"]["session"].as_str().unwrap()
+        ),
         "GET / HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n".to_string(),
         "GET /client/v1/agents HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n".to_string(),
         post("/client/v1/pair", &json!({})),
@@ -3175,6 +3186,199 @@ async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
     .await
     .unwrap_or(false);
     assert!(heard_it, "the hub hears the Terminal of its anchor");
+}
+
+/// A computer that joins again is the same one: the agents and chats the hub has there go on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_that_joins_again_keeps_its_agents_and_chats() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let agents = json!({ "all": true });
+    let before = a.hub.owner.call("agents", agents.clone()).await.unwrap();
+    assert!(before.to_string().contains("scout"), "{before}");
+    let id = membership(store).unwrap().computer;
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, id);
+    let names: Vec<_> = computers(&a.hub).await;
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(names[0]["name"], "laptop");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let known = until(30, async || {
+        let now = a.hub.owner.call("agents", agents.clone()).await.unwrap();
+        now.to_string().contains("scout")
+    });
+    assert!(known.await, "its agent is still listed");
+    let links = a.hub.host.links();
+    let op = a.params("file", "", "files", json!({ "path": "" }));
+    let reached = until(30, async || {
+        links
+            .chat("laptop", "chat_resource", op.clone())
+            .await
+            .is_ok()
+    });
+    assert!(reached.await, "the chat there answers the hub");
+}
+
+/// A join of the computer of `store` whose answer never reached it: what the hub answered, and the
+/// `token` the computer sent.
+async fn lost_join(hub: &Hub, store: &Path) -> Value {
+    let token = Tokens::in_store(store).create_hub("hub lost").unwrap();
+    let was = membership(store).unwrap().credential;
+    let body = json!({ "code": invite(hub).await, "name": "laptop", "token": token, "was": was });
+    let sent = reqwest::Client::new()
+        .post(format!("{}{}", hub.url, ark_ui::dial::JOIN_PATH))
+        .json(&body);
+    let mut answer: Value = sent.send().await.unwrap().json().await.unwrap();
+    answer["token"] = json!(token);
+    Tokens::in_store(store).revoke("hub lost").unwrap();
+    answer
+}
+
+/// The hub lists the agent of `a`'s computer once and reaches its chat.
+async fn has_its_agents_and_chats(a: &Anchored) -> bool {
+    let op = a.params("file", "", "files", json!({ "path": "" }));
+    until(30, async || {
+        let agents = a.hub.owner.call("agents", json!({ "all": true })).await;
+        let links = a.hub.host.links();
+        agents.unwrap().to_string().contains("scout")
+            && computers(&a.hub).await.len() == 1
+            && links
+                .chat("laptop", "chat_resource", op.clone())
+                .await
+                .is_ok()
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_again_whose_answer_was_lost_leaves_the_place_and_the_next_one_takes_it() {
+    let a = anchored().await;
+    let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
+    let before = membership(store).unwrap();
+    let check = |credential: &str| Tokens::in_store(hub_dir).check_computer(credential);
+    let live = ComputerCheck::Live(before.computer.clone());
+
+    let lost = lost_join(&a.hub, a._dirs[1].path()).await;
+    assert_eq!(lost["computer"], json!(before.computer));
+    let lost = lost["credential"].as_str().unwrap();
+    assert_eq!(check(&before.credential), live, "the old one still works");
+    assert!(has_its_agents_and_chats(&a).await, "with nothing done");
+
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, before.computer);
+    assert_eq!(
+        check(lost),
+        ComputerCheck::Unknown,
+        "nobody has the lost one"
+    );
+    let ended = until(30, async || {
+        check(&before.credential) == ComputerCheck::Unknown
+    });
+    assert!(ended.await, "the old one ends once the new one dialed");
+    assert_eq!(check(&again.credential), live);
+    assert!(has_its_agents_and_chats(&a).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_again_that_cannot_be_saved_leaves_the_place_the_computer_had() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let before = membership(store).unwrap();
+    let blocked = store.join("hub.json.tmp");
+    std::fs::create_dir(&blocked).unwrap();
+    let code = invite(&a.hub).await;
+    assert!(join(store, &a.hub.url, &code, "laptop").await.is_err());
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(membership(store).unwrap(), before);
+    assert!(has_its_agents_and_chats(&a).await);
+
+    let code = invite(&a.hub).await;
+    let again = join(store, &a.hub.url, &code, "laptop").await.unwrap();
+    assert_eq!(again.computer, before.computer);
+    assert!(has_its_agents_and_chats(&a).await);
+}
+
+/// Secrets where the token of the computer `laptop` cannot be read while `locked`.
+#[derive(Default)]
+struct Locks {
+    kept: MemorySecrets,
+    locked: std::sync::atomic::AtomicBool,
+}
+
+impl Secrets for Locks {
+    fn get(&self, key: &str) -> Result<Option<String>, ConnectError> {
+        if key == "computer:laptop" && self.locked.load(Ordering::SeqCst) {
+            return Err(ConnectError::Secrets("locked".into()));
+        }
+        self.kept.get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), ConnectError> {
+        self.kept.set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), ConnectError> {
+        self.kept.delete(key)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_first_dial_that_fails_at_the_hub_is_done_by_the_next_one() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let secrets = Arc::new(Locks::default());
+    let hub = hub_keeping(a.path(), secrets.clone()).await;
+    let code = invite(&hub).await;
+    let before = join(b.path(), &hub.url, &code, "laptop").await.unwrap();
+    let new = lost_join(&hub, b.path()).await;
+    let dial = async || {
+        let request = reqwest::Client::new()
+            .get(format!("{}{}", hub.url, ark_ui::dial::PATH))
+            .header("ark-dial", "1")
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .bearer_auth(new["credential"].as_str().unwrap());
+        request.send().await.is_ok_and(|r| r.status() == 101)
+    };
+    let old = || Tokens::in_store(a.path()).check_computer(&before.credential);
+    secrets.locked.store(true, Ordering::SeqCst);
+    assert!(!dial().await);
+    assert_eq!(old(), ComputerCheck::Live(before.computer.clone()));
+
+    secrets.locked.store(false, Ordering::SeqCst);
+    assert!(dial().await);
+    assert_eq!(hub_token(&hub, "laptop"), new["token"].as_str().unwrap());
+    assert_eq!(old(), ComputerCheck::Unknown);
+}
+
+/// Two credentials are live between a join and its first dial: removing the computer ends both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computer_removed_between_its_join_and_its_first_dial_has_no_way_back() {
+    let a = anchored().await;
+    let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
+    let before = membership(store).unwrap();
+    let lost = lost_join(&a.hub, a._dirs[1].path()).await;
+    let lost = lost["credential"].as_str().unwrap();
+    assert!(ark_ui::computers::remove_joined(hub_dir, &before.computer).unwrap());
+    for credential in [before.credential.as_str(), lost] {
+        let said = Tokens::in_store(hub_dir).check_computer(credential);
+        assert_eq!(said, ComputerCheck::Removed);
+        let dial = reqwest::Client::new()
+            .get(format!("{}{}", a.hub.url, ark_ui::dial::PATH))
+            .header("ark-dial", "1")
+            .bearer_auth(credential);
+        let refused = dial.send().await.unwrap();
+        assert_eq!(refused.status(), 401);
+        assert!(refused.text().await.unwrap().contains("removed"));
+        let _ = Tokens::in_store(store).revoke("hub back");
+        let token = Tokens::in_store(store).create_hub("hub back").unwrap();
+        let body = json!({ "code": invite(&a.hub).await, "name": "back", "token": token, "was": credential });
+        let sent = reqwest::Client::new()
+            .post(format!("{}{}", a.hub.url, ark_ui::dial::JOIN_PATH))
+            .json(&body);
+        let answer: Value = sent.send().await.unwrap().json().await.unwrap();
+        assert_ne!(answer["computer"], json!(before.computer));
+    }
 }
 
 /// Leave drops what the hub subscribed to: a computer that joins later (the same hub again)

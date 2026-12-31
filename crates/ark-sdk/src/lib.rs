@@ -599,6 +599,7 @@ impl Ark {
                         let retained = ark_runtime::steer::SteeringInput {
                             text: text.clone(),
                             context: context.clone(),
+                            owners: false,
                         }
                         .model_text();
                         if let Err(e) = stored.steered_now(store, &retained) {

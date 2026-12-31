@@ -1197,7 +1197,12 @@ impl Host {
         method: &str,
         params: Value,
     ) -> anyhow::Result<Value> {
-        super::learn::as_peer(self.member_call_scoped(computer, method, params)).await
+        let owners = self
+            .computers_handle()
+            .and_then(|c| c.dial_name(computer).map(|name| c.owners(&name)))
+            .unwrap_or(false);
+        let call = super::learn::as_peer(self.member_call_scoped(computer, method, params));
+        started_by_owner(owners, call).await
     }
 
     async fn member_call_scoped(

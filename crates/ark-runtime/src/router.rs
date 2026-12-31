@@ -126,6 +126,11 @@ impl ModelRouter {
         }
     }
 
+    /// Whether a call of either tier may go to a sign-in another computer lends.
+    pub fn may_be_lent(&self) -> bool {
+        self.fast.may_be_lent() || self.strong.may_be_lent()
+    }
+
     /// Whether both tiers are models, not [`ark_model::NoModel`].
     pub fn chosen(&self) -> bool {
         self.fast.chosen() && self.strong.chosen()

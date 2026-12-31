@@ -347,6 +347,7 @@ impl Inner {
                     };
                     task.apply(TaskEvent::Retry)
                         .map_err(|refused| OrchError::NotAllowed(refused.to_string()))?;
+                    task.asked_again();
                     task.error = None;
                     task.finished_ms = None;
                     task.started_ms = None;

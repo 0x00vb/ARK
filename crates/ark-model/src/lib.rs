@@ -526,6 +526,11 @@ pub trait Provider: Send + Sync {
     fn caches_system_prompt_whole(&self) -> bool {
         false
     }
+    /// Whether a call may go to a sign-in another computer lends ([`lent`]). The default is no;
+    /// wrappers forward to what they wrap.
+    fn may_be_lent(&self) -> bool {
+        false
+    }
     /// Whether this is a model at all. [`NoModel`] is not: nothing was chosen and nothing is
     /// connected. Wrappers forward to what they wrap.
     fn chosen(&self) -> bool {

@@ -225,6 +225,7 @@ mod tests {
             handoff_key: None,
             elsewhere: None,
             from_computer: false,
+            by_owner: false,
             submission: None,
             run: None,
             execution_scope: None,

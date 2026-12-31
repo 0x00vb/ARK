@@ -15,7 +15,9 @@ use serde_json::{json, Value};
 use super::{Conv, Host};
 use ark_interact::ark_orchestrate::OrchError;
 use ark_interact::ark_sdk::prelude::ark_core::ExecutionMode;
-use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer};
+use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{
+    owners_call, serving, serving_peer, started_by_owner,
+};
 
 const QUEUE: &str = "chat_queue";
 /// The turn does not start in a mode other than the one the client showed.
@@ -98,6 +100,7 @@ impl Message {
             "revision": self.mode.map(|(_, revision)| revision),
             "request": self.request,
             "peer": serving_peer(),
+            "owners": owners_call(),
         })
     }
 
@@ -309,7 +312,9 @@ impl Host {
         let text = m.text.clone();
         // A waiting message that does not say who sent it is another computer's.
         let peer = item["peer"] != json!(false);
-        let started = serving(peer, self.start_message(conv.clone(), m)).await;
+        let owners = item["owners"] == json!(true);
+        let start = serving(peer, self.start_message(conv.clone(), m));
+        let started = started_by_owner(owners, start).await;
         if let Err(error) = &started {
             // The app is closing to restart: the message stays queued and starts after the
             // relaunch (`resume_chat_queues`).

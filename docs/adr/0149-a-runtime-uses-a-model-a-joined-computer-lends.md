@@ -69,17 +69,18 @@ scenario `models`.
 
 ## Who may use a lent sign-in (2026-12-30)
 
-A lent sign-in is one person's plan, and a shared ARK has others in it. A call is lent only for
-work the owner of the runtime started there: a chat turn from its own window or paired phone,
-and what continues that turn. Unknown means no.
+A lent sign-in is one person's plan, and a shared ARK has others in it. It serves only the person
+who owns the runtime: the ARK Account the runtime was started for. Unknown means no.
 
-Refused: anything a joined computer asked for, group chats, schedules, tasks an agent started
-(the owner's colleagues too), board and handed-off work, and a call nothing was said about. The
-list of models leaves lent ones out for another computer, and the call checks again before it
-goes to the lender (`per_agent::started_by_owner`, `may_borrow`).
+| Part | Rule |
+|---|---|
+| Whose computer | A computer code carries the account it was made for (`computers::invite_for`), given by the program that signed the person in, never by the joining computer. The runtime keeps it with the computer. A code with no account, and a computer that joined before this, count as somebody else's until they join again |
+| Who lends | Only a joined computer of the owner's account |
+| Whose work | Followed to its start (`started_by_owner`): the owner's own window or paired phone; what a computer of theirs asks, their schedules and their group messages (kept as `by_owner`); and what continues such work or was given by their agents. Another person's computer, message or schedule, an outside program and a start that is not found are refused |
+| Where it is asked | The list of models leaves lent ones out for another person, the lender is asked only for the owner's computers, and the call checks again (`per_agent::may_borrow`) |
+| Refused work | Ends at once with one line; it is not tried again |
 
-A joined computer is refused even when it is the owner's: the runtime does not keep whose a
-computer is. Telling them apart needs the person recorded when a computer joins and the
-asking computer kept on each turn.
+A client cannot set `by_owner`: the runtime writes it from who is calling.
 
-Not covered: the runtime does not know that a joined computer that lends belongs to its owner.
+Not covered: a runtime started for no account lends nothing from a joined computer. Who makes the
+code with the account (the cloud service and the desktop app) is outside this repository.

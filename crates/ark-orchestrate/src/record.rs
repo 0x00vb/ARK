@@ -575,6 +575,9 @@ pub struct TaskRecord {
     /// [`crate::TaskSpec::from_computer`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_computer: bool,
+    /// [`crate::TaskSpec::by_owner`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_owner: bool,
     /// The pictures the person attached, as admitted ([`crate::TaskSpec::images`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<TaskImage>,
@@ -784,26 +787,32 @@ impl TaskRecord {
         self.is_chat_turn() && self.person && !self.group_turn
     }
 
-    /// Whether the owner of this ARK started this work here: their own chat turn, or what
-    /// continues it. Another computer's, a schedule's, an agent's and work whose start is not
-    /// found are not. `task` looks up an earlier task by id.
+    /// Whether the owner of this ARK started this work, followed to its start (ADR 0149): their
+    /// chat turn here, or what they made from a computer of theirs (a turn, a schedule, a group
+    /// message), and the work that continues it or that its agents gave. Another person's, an
+    /// outside program's and work whose start is not found are not. `task` looks up an earlier
+    /// task by id.
     pub(crate) fn started_by_owner<'a>(
         &'a self,
         task: impl Fn(&str) -> Option<&'a TaskRecord>,
     ) -> bool {
         let mut at = self;
-        // A turn is continued a few times at most; a longer chain is not followed.
+        // A chain is a few tasks long; a longer one is not followed.
         for _ in 0..32 {
-            if at.from_computer || at.handed.is_some() || !at.outside.is_empty() {
+            let elsewhere = at.from_computer || at.handed.is_some();
+            if !at.outside.is_empty() || (elsewhere && !at.by_owner) {
                 return false;
             }
-            match &at.continues {
-                None => return at.own_chat_turn(),
-                Some(before) if at.origin == Origin::External => match task(before) {
+            let before = at
+                .started_from()
+                .or(at.continues.as_deref())
+                .or(at.work.as_deref().filter(|_| at.later));
+            match before {
+                Some(before) => match task(before) {
                     Some(before) => at = before,
                     None => return false,
                 },
-                Some(_) => return false,
+                None => return at.by_owner || at.own_chat_turn(),
             }
         }
         false
@@ -893,6 +902,7 @@ impl TaskRecord {
             group_turn: spec.group_turn,
             handed: spec.handed,
             from_computer: spec.from_computer || ark_runtime::per_agent::serving_peer(),
+            by_owner: ark_runtime::per_agent::may_borrow(),
             images: Vec::new(),
             parent: None,
             children: Vec::new(),
@@ -1358,6 +1368,49 @@ pub(crate) mod tests {
             assert!(!t.started_by_owner(none), "{what}");
             assert!(!next.started_by_owner(|_| Some(&t)), "continues {what}");
         }
+    }
+
+    #[test]
+    fn what_the_owner_made_elsewhere_is_theirs_and_so_is_the_work_it_gives() {
+        fn none<'a>(_: &str) -> Option<&'a TaskRecord> {
+            None
+        }
+        let by_agent = |task: &mut TaskRecord| {
+            task.person = false;
+            task.origin = Origin::Agent {
+                agent: "a".into(),
+                task: "t-0".into(),
+            };
+        };
+        type Change = fn(&mut TaskRecord);
+        let cases: [(&str, Change); 3] = [
+            ("second computer", |t| t.from_computer = true),
+            ("schedule", |t| t.schedule = Some("s".into())),
+            ("own chat", |_| {}),
+        ];
+        for (what, change) in cases {
+            let mut mine = person_turn();
+            change(&mut mine);
+            mine.by_owner = true;
+            assert!(mine.started_by_owner(none), "{what}");
+            let mut given = person_turn();
+            by_agent(&mut given);
+            assert!(given.started_by_owner(|_| Some(&mine)), "given by {what}");
+
+            // The same of a teammate.
+            let mut theirs = mine.clone();
+            theirs.by_owner = false;
+            theirs.from_computer = true;
+            assert!(!theirs.started_by_owner(none), "{what}");
+            assert!(
+                !given.started_by_owner(|_| Some(&theirs)),
+                "given by {what}"
+            );
+        }
+        let mut outside = person_turn();
+        outside.by_owner = true;
+        outside.outside = "mcp".into();
+        assert!(!outside.started_by_owner(none));
     }
 
     #[test]

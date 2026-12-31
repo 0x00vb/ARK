@@ -1307,6 +1307,9 @@ impl Orchestrator {
             task.expect = expect.clone();
         }
         task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
+        // A start kept from another person's computer stays theirs, whoever moves it.
+        task.by_owner =
+            ark_runtime::per_agent::owners_call() && (!task.from_computer || task.by_owner);
         task.from_computer |= ark_runtime::per_agent::serving_peer();
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
         if rec.next_ms().is_none() {
@@ -1459,6 +1462,7 @@ impl Orchestrator {
         };
         self.inner.change(id, |s| {
             s.task.from_computer |= ark_runtime::per_agent::serving_peer();
+            s.task.by_owner &= ark_runtime::per_agent::owners_call();
             if let Some(patterns) = &expect {
                 s.task.expect = patterns.clone();
             }
@@ -1961,13 +1965,15 @@ fn close_open_calls(t: &mut TaskRecord) {
 
 /// A run's failure that trying again cannot fix: no credit left, a project or action that is not
 /// there. Anything else (the model unreachable or overloaded, a reply it could not get right, a
-/// store or tool error) may pass, so a task with attempts left tries again.
+/// store or tool error) may pass, so a task with attempts left tries again. A lent sign-in
+/// refused to work that is not the owner's stays refused.
 fn final_error(e: &ark_runtime::AgentError) -> bool {
     use ark_runtime::AgentError as E;
-    matches!(
-        e,
-        E::OutOfCredit { .. } | E::ProjectNotFound(_) | E::UnknownAction(_) | E::Plugin(_)
-    )
+    match e {
+        E::ModelAway { .. } => !ark_runtime::per_agent::may_borrow(),
+        E::OutOfCredit { .. } | E::ProjectNotFound(_) | E::UnknownAction(_) | E::Plugin(_) => true,
+        _ => false,
+    }
 }
 
 /// What a finished task reports to its chat: (ok, text). Nothing for one that was cancelled
@@ -7848,10 +7854,11 @@ impl Inner {
                 .running
                 .iter()
                 .filter_map(|id| st.tasks.get(id))
-                // Another computer's words never join a running turn on a lent sign-in: they
+                // Another person's words never join a running turn on a lent sign-in: they
                 // wait for a turn of their own.
                 .filter(|t| {
-                    !(ark_runtime::per_agent::serving_peer() && t.record.model.starts_with("lent"))
+                    ark_runtime::per_agent::owners_call()
+                        || !ark_model::lent::is_lent(&t.record.model)
                 })
                 .filter_map(|t| {
                     let own = threads::own_thread(&t.record, session.as_deref());

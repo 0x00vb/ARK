@@ -388,6 +388,9 @@ async fn serve_with(
                 // Computers may dial in, and this runtime dials the one it joined (ADR 0138).
                 if let Some(c) = host.computers_handle() {
                     c.use_tokens(tokens.clone());
+                    if let Some(pairing) = &account_pairing {
+                        c.owned_by(&pairing.owner_subject);
+                    }
                     host.resume_handoffs();
                     host.watch_removed_computers();
                 }
@@ -1093,14 +1096,14 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 id,
                 credential,
                 name,
+                account,
             } = redeemed;
-            // The name the code was made for wins over the name the computer gives itself.
             let asked = if name.is_empty() {
                 body["name"].as_str().unwrap_or("")
             } else {
                 name.as_str()
             };
-            let name = match computers.joined(&id, asked, token) {
+            let name = match computers.joined(&id, asked, token, &account) {
                 Ok(name) => name,
                 Err(e) => {
                     let _ = tokens.revoke_computer(&id);

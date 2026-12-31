@@ -373,6 +373,8 @@ impl HubLender {
         self.computers
             .dialed_recent()
             .into_iter()
+            // Only the owner's own computers lend to them: another person's never serves.
+            .filter(|name| self.computers.owners(name))
             .filter(|name| self.links.state(name) == Some(State::Ok))
             .collect()
     }

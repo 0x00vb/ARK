@@ -96,15 +96,25 @@ pub async fn started_by_owner<F: std::future::Future>(own: bool, call: F) -> F::
     OWNERS.scope(own, call).await
 }
 
-/// Whether the running work may use a lent sign-in. Unknown is no.
-pub fn may_borrow() -> bool {
-    !serving_peer() && OWNERS.try_with(|own| *own).unwrap_or(false)
+/// What [`started_by_owner`] said of the running call, if anything did.
+pub fn owner_scope() -> Option<bool> {
+    OWNERS.try_with(|own| *own).ok()
 }
 
-/// Whether lent models are listed for the running call: never to another computer, nor to work
-/// that could not use one. A list asked for outside any turn is the owner's window or phone.
+/// Whether the running call is the owner's: what was said of it, and else whether it is not
+/// another computer's (the owner's own window or phone).
+pub fn owners_call() -> bool {
+    owner_scope().unwrap_or(!serving_peer())
+}
+
+/// Whether the running work may use a lent sign-in. Unknown is no.
+pub fn may_borrow() -> bool {
+    owner_scope().unwrap_or(false)
+}
+
+/// Whether lent models are listed for the running call: never to work that could not use one.
 pub fn offered_lent() -> bool {
-    !serving_peer() && OWNERS.try_with(|own| *own).unwrap_or(true)
+    owners_call()
 }
 
 /// Who a turn's tools act for.

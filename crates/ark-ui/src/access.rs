@@ -70,6 +70,8 @@ pub struct RedeemedComputer {
     pub credential: String,
     /// The name the code was made for; empty when the code named none.
     pub name: String,
+    /// The ARK Account the code was made for; empty when not known.
+    pub account: String,
 }
 
 /// A session a link was traded for.
@@ -127,6 +129,9 @@ struct Entry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Link {
     name: String,
+    /// A computer code: the ARK Account of the person who asked for it, when the maker knows.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    account: String,
     sha256: String,
     expires_ms: u64,
     /// How long the session it becomes lasts.
@@ -439,6 +444,7 @@ impl Tokens {
             }
             let code = secret("arkl_");
             file.links.push(Link {
+                account: String::new(),
                 name: name.to_string(),
                 sha256: hash(&code),
                 expires_ms: now_ms() + valid_for.as_millis() as u64,
@@ -510,6 +516,7 @@ impl Tokens {
             file.links_mut(scope)
                 .ok_or_else(|| anyhow::anyhow!("a hub token is never made from a code"))?
                 .push(Link {
+                    account: String::new(),
                     name: name.to_string(),
                     sha256: hash(&raw),
                     expires_ms: now_ms() + valid_for.as_millis() as u64,
@@ -862,6 +869,17 @@ impl Tokens {
     /// [`computer_code`](Self::computer_code) for a computer this runtime names `name` (not
     /// empty: the name it gets here, whatever it calls itself when it joins).
     pub fn computer_code_named(&self, valid_for: Duration, name: &str) -> anyhow::Result<String> {
+        self.computer_code_for(valid_for, name, "")
+    }
+
+    /// [`computer_code_named`](Self::computer_code_named) for a computer of the person whose
+    /// ARK Account is `account` (empty: not known).
+    pub fn computer_code_for(
+        &self,
+        valid_for: Duration,
+        name: &str,
+        account: &str,
+    ) -> anyhow::Result<String> {
         let name = name.trim().to_string();
         self.update(|file| {
             let raw: String = uuid::Uuid::new_v4()
@@ -872,6 +890,7 @@ impl Tokens {
                 .collect();
             file.computer_codes.push(Link {
                 name,
+                account: account.to_string(),
                 sha256: hash(&raw),
                 expires_ms: now_ms() + valid_for.as_millis() as u64,
                 session_ms: 0,
@@ -936,6 +955,7 @@ impl Tokens {
                 id,
                 credential,
                 name: code.name,
+                account: code.account,
             }))
         })
     }

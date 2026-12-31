@@ -246,6 +246,11 @@ fn lenders() -> Vec<Arc<dyn Lender>> {
         .collect()
 }
 
+/// Whether the model spec `spec` is one a computer lends.
+pub fn is_lent(spec: &str) -> bool {
+    crate::session::split_spec(spec).0 == PROVIDER
+}
+
 /// What the person calls a provider's models.
 pub fn person_name(provider: &str) -> &'static str {
     match provider.split('~').next() {

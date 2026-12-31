@@ -44,6 +44,26 @@ pub fn invite(store_root: &std::path::Path, name: &str) -> anyhow::Result<String
     crate::access::Tokens::in_store(store_root).computer_code_named(INVITE, name)
 }
 
+/// [`invite`] for a computer of the person whose ARK Account is `account`, as the program that
+/// signed them in knows it (never as the joining computer says). Only such a computer of this
+/// runtime's own owner lends to them and counts as theirs (ADR 0149).
+pub fn invite_for(
+    store_root: &std::path::Path,
+    name: &str,
+    account: &str,
+) -> anyhow::Result<String> {
+    let (name, account) = (name.trim(), account.trim());
+    anyhow::ensure!(
+        !name.is_empty() && name.chars().count() <= 64,
+        "a computer needs a name of 1 to 64 characters"
+    );
+    anyhow::ensure!(
+        !account.is_empty() && account.len() <= 500,
+        "an account id has 1 to 500 characters"
+    );
+    crate::access::Tokens::in_store(store_root).computer_code_for(INVITE, name, account)
+}
+
 /// Remove the computer `id` (`c` and 12 hex characters) that joined the runtime serving the
 /// store at `store_root`, from an app's command: its credential ends at once, so its next dial
 /// hears `removed` and it signs that runtime out; the runtime forgets it within seconds, as
@@ -107,9 +127,13 @@ struct Record {
     /// link is a socket here that the dial carries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dial: Option<String>,
+    /// The ARK Account it joined as; empty when not known.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    account: String,
 }
 
 pub(crate) struct Computers {
+    owner: std::sync::OnceLock<String>,
     setup: ComputerSetup,
     engine: Arc<Engine>,
     links: Arc<Links>,
@@ -168,6 +192,7 @@ pub(crate) fn short_dir() -> PathBuf {
 impl Computers {
     pub(crate) fn new(setup: ComputerSetup, engine: Arc<Engine>, links: Arc<Links>) -> Arc<Self> {
         Arc::new(Computers {
+            owner: Default::default(),
             setup,
             engine,
             links,
@@ -220,7 +245,13 @@ impl Computers {
 
     /// A computer traded its code: keep it as `name` (another number when taken), with the
     /// token it gave for this runtime, and link it. Its name here.
-    pub(crate) fn joined(&self, id: &str, name: &str, token: &str) -> anyhow::Result<String> {
+    pub(crate) fn joined(
+        &self,
+        id: &str,
+        name: &str,
+        token: &str,
+        account: &str,
+    ) -> anyhow::Result<String> {
         anyhow::ensure!(!token.is_empty(), "the computer sent no token");
         let _one = self.joining.lock().unwrap();
         let base: String = name
@@ -248,6 +279,7 @@ impl Computers {
             target: name.clone(),
             linger: true,
             dial: Some(id.to_string()),
+            account: account.to_string(),
             ..Default::default()
         };
         self.engine
@@ -264,6 +296,21 @@ impl Computers {
 
     fn dial_socket(&self, id: &str) -> std::io::Result<PathBuf> {
         Ok(self.private("dial")?.join(format!("{id}.sock")))
+    }
+
+    /// The ARK Account that owns this runtime, when it was started for one.
+    pub(crate) fn owned_by(&self, account: &str) {
+        let _ = self.owner.set(account.to_string());
+    }
+
+    /// Whether the joined computer `name` is its owner's: it joined as their ARK Account.
+    pub(crate) fn owners(&self, name: &str) -> bool {
+        let Some(owner) = self.owner.get() else {
+            return false;
+        };
+        self.records()
+            .iter()
+            .any(|r| r.name == name && r.dial.is_some() && r.account == *owner)
     }
 
     /// The names of the computers that dial in.
@@ -600,6 +647,7 @@ impl Computers {
             token: token_name.to_string(),
             url: None,
             dial: None,
+            account: String::new(),
         };
         if let Some(t) = done.started.linger_terminal {
             self.terminals.lock().unwrap().insert(r.target.clone(), t);

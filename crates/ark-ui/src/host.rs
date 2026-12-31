@@ -70,7 +70,7 @@ use ark_interact::{
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::per_agent::{
-    serving, serving_peer, started_by_owner, SignInHeld, SIGN_IN_GRANT,
+    owners_call, serving, serving_peer, started_by_owner, SignInHeld,
 };
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
@@ -8054,11 +8054,11 @@ impl Host {
             });
         }
         let host = self.clone();
-        let peer = serving_peer();
+        let (peer, owners) = (serving_peer(), owners_call());
         tokio::spawn(async move {
             // A turn that no other computer asked for is the owner's: it may use a lent sign-in.
             let turn = tokio::spawn(started_by_owner(
-                !peer,
+                owners,
                 serving(
                     peer,
                     host.clone()

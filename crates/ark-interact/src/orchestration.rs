@@ -333,6 +333,7 @@ fn start_on_time(
     if let Some(kept) = kept {
         task.after = kept.task.after;
         task.from_computer |= kept.task.from_computer;
+        task.by_owner = kept.task.by_owner;
     }
     task.report_to = Some(match work.outside.as_str() {
         "" => o.default_thread(agent)?,

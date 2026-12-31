@@ -429,6 +429,10 @@ pub struct TaskSpec {
     /// Set only by the host, and kept with a schedule: it can only take away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_computer: bool,
+    /// The owner of this ARK made it, from any computer of theirs (ADR 0149). Set by the
+    /// runtime from who is calling, never by a client; unknown is no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_owner: bool,
     /// Pictures the person attached (project files, at most 8, 3.5 MB each). Admitted only
     /// from the person's own message (ADR 0121): every other path refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

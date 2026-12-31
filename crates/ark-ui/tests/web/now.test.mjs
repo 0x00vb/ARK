@@ -495,6 +495,24 @@ test("a task due today is not in Now; one that waits opens its ticket beside Now
   assert.equal(await page.locator(".now-col").isVisible(), true, "Now stays where it is");
 }));
 
+// As an older computer sends it, with no `status`: the page reads it by the runtime's rule.
+const asked = { id: "w-q", board: "b1", title: "Decide: open on January 1?", note: "\nThe shop was closed last year.\nSay yes or no.", state: "todo", owner: "user", by: "mia", tasks: [], created_ms: at(10), log: [] };
+test("a question an agent left in To do is under Needs you with its note, and opens the ticket and the asker's chat", () => working(async (page, { data, changed, opened }) => {
+  data.items.push(asked, { ...asked, id: "w-own", title: "Buy stamps", by: "user" });
+  changed();
+  const needs = page.getByRole("region", { name: "Needs you" });
+  const waits = needs.locator(".now-row", { hasText: "January 1" });
+  await waits.waitFor();
+  assert.equal(await waits.locator(".now-sub").textContent(), "The shop was closed last year.");
+  assert.equal(await waits.locator(".agent-face").count(), 1, "the face of who asked");
+  assert.equal(await needs.getByText("Buy stamps").count(), 0);
+  await waits.click();
+  await panel(page).waitFor();
+  assert.equal(await titleOf(page), "Decide: open on January 1?");
+  await panel(page).locator(".task-need").getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual((await opened()).map((o) => o.slice(0, 2)), [["agent", "mia"]]);
+}));
+
 test("Escape on the row closes the panel, and a ticket deleted meanwhile takes it away", () => working(async (page, { data, changed }) => {
   await workRow(page, "Fix the pay button").click();
   await panel(page).waitFor();

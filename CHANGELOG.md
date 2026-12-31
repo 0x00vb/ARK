@@ -4,6 +4,7 @@
 
 ### Added
 
+- A question an agent leaves you as a ticket reads "Needs you", not "To do", and is listed in Now with its first line and the face of who asked. "Open chat" opens that agent's chat.
 - An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
 - On a computer in Spanish, lists, their add sheet, their empty states, the add-plugin sheet and a plugin's More and Changes read in Spanish, and inside a plugin a list is called what its tab says.

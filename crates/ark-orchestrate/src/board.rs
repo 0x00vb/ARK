@@ -144,8 +144,7 @@ impl WorkItem {
         let none_live = live.peek().is_none();
         let asks = live.any(|run| run.question.as_ref().is_some_and(|q| q.answer.is_none()));
         let blocked = self.blocked.as_ref().is_some_and(|why| !why.is_empty());
-        let theirs = self.owner.as_deref() == Some(PERSON);
-        if asks || (blocked && theirs) {
+        if asks || self.needs_person() {
             TaskStatus::Ask
         } else if self.state == WorkState::Todo {
             TaskStatus::Todo
@@ -559,11 +558,12 @@ impl WorkItem {
         w
     }
 
-    /// Waiting for the person: blocked and theirs.
+    /// Waiting for the person: theirs, and blocked or left for them in To do by an agent.
     pub fn needs_person(&self) -> bool {
-        self.state != WorkState::Done
-            && self.blocked.is_some()
-            && self.owner.as_deref() == Some(PERSON)
+        let blocked = self.blocked.as_ref().is_some_and(|why| !why.is_empty());
+        let asked =
+            self.state == WorkState::Todo && !self.by.is_empty() && !names_the_person(&self.by);
+        self.state != WorkState::Done && self.owner.as_deref() == Some(PERSON) && (blocked || asked)
     }
 
     pub(crate) fn step(&mut self, by: &str, text: impl Into<String>) {
@@ -985,6 +985,22 @@ mod tests {
             w.blocked = blocked.map(str::to_string);
             let got = w.status(runs.iter().copied());
             assert_eq!(got, want, "{state:?} {owner} {blocked:?} {}", runs.len());
+        }
+        // A question an agent left the person in To do waits for them; their own list does not.
+        for (state, owner, by, want) in [
+            (W::Todo, PERSON, "cto", Ask),
+            (W::Todo, PERSON, PERSON, Todo),
+            (W::Todo, PERSON, "chat", Todo),
+            (W::Todo, PERSON, "", Todo),
+            (W::Todo, "ann", "cto", Todo),
+            (W::Doing, PERSON, "cto", Doing),
+            (W::Done, PERSON, "cto", Done),
+        ] {
+            let mut w = item("w-1", state, 1.0);
+            w.owner = Some(owner.into());
+            w.by = by.into();
+            let got = (w.status(std::iter::empty()), w.needs_person());
+            assert_eq!(got, (want, want == Ask), "{state:?} {owner} by {by:?}");
         }
     }
 

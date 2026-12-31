@@ -211,6 +211,31 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
             }
         }));
     }
+    let own = dir.path().join("own");
+    if scenario == "agent-copy" {
+        // One agent holds the folder until the page lets it go, so the other gets a copy.
+        let go = dir.path().join("own.go");
+        let written = std::sync::atomic::AtomicBool::new(false);
+        model = Arc::new(
+            MockProvider::new("m", vec![]).with_fallback(move |request| {
+                let has = |words: &str| request.messages.iter().any(|m| m.content.contains(words));
+                if has("hold the folder") {
+                    for _ in 0..600 {
+                        if go.exists() {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                } else if !written.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    return call(
+                        "files.write",
+                        json!({ "path": "main.txt", "text": "two\n" }),
+                    );
+                }
+                say("Done.", false)
+            }),
+        );
+    }
     if scenario == "agent-changes" {
         // The person's words ask for "two"; a comment on that line asks for "three". Each is
         // written once, then answered.
@@ -247,7 +272,7 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
     }
     let actions = if scenario == "guarded-effect" {
         vec!["message.send"]
-    } else if scenario == "agent-changes" {
+    } else if matches!(scenario, "agent-changes" | "agent-copy") {
         vec!["files.write"]
     } else {
         vec!["notes.read"]
@@ -319,12 +344,12 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
         || scenario == "drop"
         || scenario == "upload-drafts"
         || scenario == "image-attach"
-        || scenario == "agent-changes"
+        || matches!(scenario, "agent-changes" | "agent-copy")
     {
         // An agent's chat writes its file without a question, as in Auto.
         builder = builder
             .files(true)
-            .allow_mutate(scenario == "agent-changes");
+            .allow_mutate(matches!(scenario, "agent-changes" | "agent-copy"));
     }
     if scenario == "analysis" || scenario == "image-failure" || scenario == "restore" {
         let Some(sandbox) = ark_sdk::prelude::ark_exec::Sandbox::native() else {
@@ -551,10 +576,20 @@ window.ark.extensionReady("late");"#
         .unwrap();
     }
     // The agent's own folder, in another project than its chat.
-    let own = dir.path().join("own");
-    if scenario == "agent-changes" {
+    if matches!(scenario, "agent-changes" | "agent-copy") {
         std::fs::create_dir_all(&own).unwrap();
         std::fs::write(own.join("main.txt"), "one\n").unwrap();
+    }
+    if scenario == "agent-copy" {
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.name", "Ana"],
+            &["config", "user.email", "ana@example.com"],
+            &["add", "-A"],
+            &["commit", "-q", "-m", "start"],
+        ] {
+            ark_os::git::run(&own, args).unwrap();
+        }
     }
     let out = tokio::process::Command::new("node")
         .arg("page.mjs")
@@ -900,6 +935,11 @@ fn call(name: &str, args: Value) -> Completion {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_changes_of_an_agents_chat_are_read_commented_and_undone() {
     drive_app("agent-changes", vec![], Duration::ZERO, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_own_copy_is_reviewed_and_brought_from_its_chat() {
+    drive_app("agent-copy", vec![], Duration::ZERO, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

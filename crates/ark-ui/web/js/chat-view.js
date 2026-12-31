@@ -446,7 +446,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   }
 
   // The agent's own copy of the folder, over the composer.
-  const copy = exchanges && api.openSide ? copyLine(api, { target, write: (text) => writers.get(el)(text) }) : null;
+  // The copy is asked of the project, so its view is the window's own, not the folder's.
+  const copy = exchanges && base.openSide ? copyLine(base, { target, write: (text) => writers.get(el)(text) }) : null;
   if (copy) elements.dock.prepend(copy.el);
 
   function scheduleLines() {

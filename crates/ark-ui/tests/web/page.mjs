@@ -8,6 +8,7 @@
 
 import { engine } from "./browser.mjs";
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
 
 const [scenario, url] = process.argv.slice(2);
 
@@ -4104,6 +4105,64 @@ scenarios["agent-changes"] = async (page) => {
     await page.emulateMedia({ colorScheme: scheme });
     await shot(page, `agent-changes-${scheme}`);
   }
+};
+
+// The same chat while the agent works in a copy of its own (ADR 0190): the view of the copy asks
+// the project, and one button brings the work into the agent's folder.
+scenarios["agent-copy"] = async (page) => {
+  await page.locator("#app.ready").waitFor();
+  await page.evaluate(async (folder) => {
+    const ark = window.ark;
+    const location = ark.summary().location;
+    for (const name of ["other", "scout"]) {
+      await ark.call("spawn_agent", { spec: { name, allow_mutate: true } });
+      await ark.call("agent_folder", { agent: name, project: location.project, path: folder });
+    }
+    const { conversation } = await ark.call("agent_conversation_start", { agent: "scout" });
+    const until = async (task, state) => {
+      for (;;) {
+        const now = (await ark.call("task", { task })).task.state;
+        if (now === state) return;
+        if (now === "failed") throw new Error("the task failed");
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+    };
+    const other = (await ark.call("submit_task", { agent: "other", task: { objective: "hold the folder" } })).task;
+    await until(other, "running");
+    const mine = (await ark.call("submit_task", { agent: "scout", task: { objective: "Make main.txt say two", thread: conversation } })).task;
+    await until(mine, "done");
+    window.probe = { letGo: () => until(other, "done") };
+    ark.view({ id: "agent-chat", agentConversation: true, resourceScoped: true, title: "Scout", icon: "chat", render(el, params, scoped) {
+      const view = scoped.chatView(el, {
+        chat: () => ({ id: "scout-chat", runtime: location.runtime, project: location.project }),
+        location: () => location,
+        fileLocation: () => ({ ...location, session: conversation }),
+        exchanges: () => ({ project: location.project, agent: "scout", name: "Scout", session: conversation }),
+        submit: async () => {},
+      });
+      view.render([{ key: `task:${mine}`, input: "Make main.txt say two", answer: "Done." }]);
+      return {
+        conversation: () => ({ surface: el.querySelector(".chat-view"), title: "Scout", location: { ...location, session: "" } }),
+        dispose: () => view.dispose(),
+      };
+    } });
+    ark.openView("agent-chat");
+  }, process.env.ARK_TEST_FOLDER);
+
+  const main = `${process.env.ARK_TEST_FOLDER}/main.txt`;
+  const changes = page.locator(".turn-diff");
+  assert.equal(await readFile(main, "utf8"), "one\n");
+  await writeFile(`${process.env.ARK_TEST_FOLDER}.go`, "");
+  await page.evaluate(() => window.probe.letGo());
+  await page.locator(".place-line").getByRole("button", { name: "Review" }).click();
+  await changes.locator(".git-ln").first().waitFor();
+  assert.deepEqual(await changes.locator(".git-ln .git-code").allInnerTexts(), ["one", "two"]);
+  const bring = changes.getByRole("button", { name: "Bring to main" });
+  if (await bring.isDisabled()) await changes.getByRole("button", { name: "Look again" }).click();
+  await shot(page, "agent-copy-review");
+  await bring.click();
+  await changes.getByText("No changes to bring.").waitFor();
+  assert.equal(await readFile(main, "utf8"), "two\n");
 };
 
 // A section as a chart: what each mark says, its rows and the way back, by mouse and by keyboard.

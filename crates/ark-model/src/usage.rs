@@ -62,6 +62,29 @@ impl CachedUsage {
 }
 static LATEST: Mutex<BTreeMap<String, CachedUsage>> = Mutex::new(BTreeMap::new());
 
+/// Accounts a call found at their limit, and until when (Unix milliseconds).
+static LIMITED: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+pub(crate) fn limit(account: &str, until_ms: u64) {
+    LIMITED.lock().unwrap().insert(account.into(), until_ms);
+}
+
+/// Until when `account` is at its usage limit, in Unix milliseconds: what a call was told,
+/// or a window of its report that is used up. A window of one model or feature (a bucket)
+/// does not close the account. `None`: not limited, as far as anything said.
+pub fn limited_until(account: &str) -> Option<u64> {
+    let now = now_ms();
+    let told = LIMITED.lock().unwrap().get(account).copied();
+    let reported = usage_of(account).and_then(|u| {
+        u.windows
+            .iter()
+            .filter(|w| w.bucket.is_none() && w.used_percent >= 100)
+            .filter_map(|w| w.resets_at.map(|secs| secs.saturating_mul(1000)))
+            .max()
+    });
+    told.max(reported).filter(|at| *at > now)
+}
+
 /// The latest usage report of every subscription account a CLI has reported on, by account.
 pub fn subscription_usage() -> Vec<SubscriptionUsage> {
     let reports: Vec<_> = LATEST.lock().unwrap().values().cloned().collect();
@@ -158,6 +181,7 @@ pub(crate) fn from_codex(limits: &Value) -> Option<SubscriptionUsage> {
 
 pub fn forget_account(account: &str) {
     LATEST.lock().unwrap().remove(account);
+    LIMITED.lock().unwrap().remove(account);
 }
 
 pub(crate) fn from_codex_response(response: &Value) -> Option<SubscriptionUsage> {

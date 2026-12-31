@@ -572,6 +572,9 @@ pub trait Provider: Send + Sync {
     fn chosen(&self) -> bool {
         true
     }
+    /// A new piece of work begins: a chain that stayed with another model goes back to its
+    /// first one.
+    fn start_over(&self) {}
     /// Human description, e.g. "ollama qwen3:4b-instruct".
     fn describe(&self) -> String;
     /// The model identifier this provider targets (e.g. "qwen3:4b-instruct"). Used by

@@ -90,6 +90,15 @@ pub fn pick(wanted: &Wanted, backends: &[Backend], also: &[String]) -> Vec<Strin
             chain.push(spec);
         }
     }
+    // Then one model of every other ready provider, so a limit at one is not a wait.
+    // Subscriptions before local models.
+    usable.sort_by_key(|b| b.kind == BackendKind::Local);
+    for b in &usable {
+        let held = |spec: &String| spec.split(':').next() == Some(b.provider.as_str());
+        if !chain.iter().any(held) {
+            chain.extend(default_model(std::slice::from_ref(b)));
+        }
+    }
     chain
 }
 

@@ -1,5 +1,6 @@
 //! A chain of models: a call goes to the first model that is not resting, and a model whose
-//! call fails rests for [`REST`] while the next one answers (ADR 0158).
+//! call fails rests for [`REST`] while the next one answers (ADR 0158). A model whose account
+//! is at its usage limit is skipped, by every chain, until the limit resets.
 //!
 //! A chain is written in a model spec with `>`: `opencode-go:deepseek-v4-pro>claude:sonnet`.
 //! `ARK_MODEL_FALLBACK` (comma-separated specs) is added to the end of every chain.
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 
+use crate::usage::{limit, limited_until};
 use crate::{
     Completion, GeneratedImage, Message, Provider, ProviderError, Result, TextSink, ToolDef, WebHit,
 };
@@ -30,6 +32,8 @@ pub struct Fallback {
     resting_until: Arc<Mutex<Vec<Option<Instant>>>>,
     /// The link that answered last in this conversation: what the chain describes itself as.
     current: Mutex<usize>,
+    /// Whether the link that answered last is asked first, until [`Provider::start_over`].
+    stays: bool,
 }
 
 impl Fallback {
@@ -40,7 +44,22 @@ impl Fallback {
             links,
             resting_until: Arc::new(Mutex::new(vec![None; n])),
             current: Mutex::new(0),
+            stays: false,
         }
+    }
+
+    /// A chain that stays with the model it moved to, so one piece of work is not passed
+    /// back and forth; [`Provider::start_over`] begins the next at the first model again.
+    pub fn staying(mut self) -> Self {
+        self.stays = true;
+        self
+    }
+
+    /// The account link `i` draws on: the first word of `claude sonnet`.
+    fn account(&self, i: usize) -> String {
+        let described = self.links[i].describe();
+        let account = described.split([' ', ':']).next().unwrap_or_default();
+        account.to_string()
     }
 
     /// The links to ask now, in order: those not resting, then the resting ones (a chain
@@ -48,8 +67,13 @@ impl Fallback {
     fn order(&self) -> Vec<usize> {
         let now = Instant::now();
         let resting_until = self.resting_until.lock().unwrap();
-        let (ready, resting): (Vec<usize>, Vec<usize>) =
-            (0..self.links.len()).partition(|i| resting_until[*i].is_none_or(|t| t <= now));
+        let (mut ready, resting): (Vec<usize>, Vec<usize>) = (0..self.links.len()).partition(|i| {
+            resting_until[*i].is_none_or(|t| t <= now) && limited_until(&self.account(*i)).is_none()
+        });
+        if self.stays {
+            let current = *self.current.lock().unwrap();
+            ready.sort_by_key(|i| *i != current);
+        }
         ready.into_iter().chain(resting).collect()
     }
 
@@ -58,8 +82,35 @@ impl Fallback {
         *self.current.lock().unwrap() = i;
     }
 
-    fn failed(&self, i: usize) {
-        self.resting_until.lock().unwrap()[i] = Some(Instant::now() + REST);
+    /// A limit that says when it resets is kept for the account until then; any other
+    /// failure rests this link alone.
+    fn failed(&self, i: usize, e: &ProviderError) {
+        match e {
+            ProviderError::UsageLimit {
+                resets_at_ms: Some(at),
+                ..
+            } => limit(&self.account(i), *at),
+            _ => self.resting_until.lock().unwrap()[i] = Some(Instant::now() + REST),
+        }
+    }
+
+    /// A limit reached after text was shown ends this try. With another model ready, the
+    /// next try need not wait for the reset.
+    fn unless_another_is_ready(&self, i: usize, mut e: ProviderError) -> ProviderError {
+        if let ProviderError::UsageLimit { resets_at_ms, .. } = &mut e {
+            let now = Instant::now();
+            let resting_until = self.resting_until.lock().unwrap();
+            let other = (0..self.links.len()).any(|j| {
+                j != i
+                    && resting_until[j].is_none_or(|t| t <= now)
+                    && limited_until(&self.account(j)).is_none()
+                    && self.account(j) != self.account(i)
+            });
+            if other {
+                *resets_at_ms = Some(ark_os::time::now_ms());
+            }
+        }
+        e
     }
 
     fn current(&self) -> &Arc<dyn Provider> {
@@ -81,12 +132,12 @@ impl Fallback {
                 }
                 Err(e) if !moves_on(&e) => return Err(e),
                 Err(e) if streamed => {
-                    self.failed(i);
-                    return Err(e);
+                    self.failed(i, &e);
+                    return Err(self.unless_another_is_ready(i, e));
                 }
                 Err(e) => {
                     tracing::warn!(model = %self.links[i].describe(), error = %e, "model failed; asking the next in its chain");
-                    self.failed(i);
+                    self.failed(i, &e);
                     errors.push((i, e));
                 }
             }
@@ -187,8 +238,13 @@ impl Provider for Fallback {
                 links: bound,
                 resting_until: self.resting_until.clone(),
                 current: Mutex::new(*self.current.lock().unwrap()),
+                stays: self.stays,
             }) as Arc<dyn Provider>
         }))
+    }
+
+    fn start_over(&self) {
+        *self.current.lock().unwrap() = 0;
     }
 
     async fn complete(
@@ -277,6 +333,98 @@ impl Provider for Fallback {
 mod tests {
     use super::*;
     use crate::{MockProvider, Usage};
+    use ark_os::time::now_ms;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// At its usage limit until `resets`, then answering. Counts the calls it got.
+    struct Until {
+        name: &'static str,
+        resets: u64,
+        calls: AtomicUsize,
+    }
+
+    fn until(name: &'static str, resets_in_ms: u64) -> Arc<Until> {
+        Arc::new(Until {
+            name,
+            resets: now_ms() + resets_in_ms,
+            calls: AtomicUsize::new(0),
+        })
+    }
+
+    #[async_trait]
+    impl Provider for Until {
+        fn describe(&self) -> String {
+            self.name.into()
+        }
+        async fn complete(&self, _s: &str, _m: &[Message], _t: &[ToolDef]) -> Result<Completion> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if now_ms() < self.resets {
+                return Err(limited(self.name, Some(self.resets)));
+            }
+            Ok(Completion {
+                content: format!("from {}", self.name),
+                usage: Usage::default(),
+                ..Default::default()
+            })
+        }
+        async fn complete_streaming(
+            &self,
+            s: &str,
+            m: &[Message],
+            t: &[ToolDef],
+            on_text: TextSink<'_>,
+        ) -> Result<Completion> {
+            on_text("half");
+            self.complete(s, m, t).await
+        }
+    }
+
+    async fn says(chain: &Fallback) -> String {
+        let c = chain.complete("", &[Message::user("hi")], &[]).await;
+        c.unwrap().content
+    }
+
+    #[tokio::test]
+    async fn a_limited_account_is_skipped_by_every_chain_until_it_resets() {
+        let first = until("acct-a sonnet", 400);
+        let second = until("acct-b gpt", 0);
+        let one = Fallback::new(vec![first.clone(), second.clone()]);
+        assert_eq!(says(&one).await, "from acct-b gpt");
+        // Another chain, another model of the same account: it is not asked.
+        let opus = until("acct-a opus", 400);
+        let other = Fallback::new(vec![opus.clone(), second.clone()]);
+        assert_eq!(says(&other).await, "from acct-b gpt");
+        assert_eq!(opus.calls.load(Ordering::SeqCst), 0);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        // At the reset, not five minutes later, the preferred one is first again.
+        assert_eq!(says(&one).await, "from acct-a sonnet");
+    }
+
+    #[tokio::test]
+    async fn a_staying_chain_keeps_the_model_it_moved_to_until_the_next_work() {
+        let chain =
+            Fallback::new(vec![until("acct-e sonnet", 300), until("acct-f gpt", 0)]).staying();
+        assert_eq!(says(&chain).await, "from acct-f gpt");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(says(&chain).await, "from acct-f gpt");
+        chain.start_over();
+        assert_eq!(says(&chain).await, "from acct-e sonnet");
+    }
+
+    #[tokio::test]
+    async fn a_limit_after_text_was_shown_is_tried_again_at_once_when_another_model_is_ready() {
+        let chain = Fallback::new(vec![
+            until("acct-c sonnet", 3_600_000),
+            until("acct-d gpt", 0),
+        ]);
+        let e = chain
+            .complete_streaming("", &[Message::user("hi")], &[], &|_| {})
+            .await;
+        let Err(ProviderError::UsageLimit { resets_at_ms, .. }) = e else {
+            panic!("{e:?}")
+        };
+        assert!(resets_at_ms.unwrap() <= now_ms(), "it waits for the reset");
+    }
 
     struct Failing(&'static str, fn() -> ProviderError);
 
@@ -500,8 +648,8 @@ mod tests {
             Arc::new(Failing("a", no_reply)),
             Arc::new(Answering("b", Default::default())),
         ]);
-        chain.failed(0);
-        chain.failed(1);
+        chain.failed(0, &no_reply());
+        chain.failed(1, &no_reply());
         assert_eq!(chain.order(), vec![0, 1]);
         assert_eq!(
             chain.complete("", &[], &[]).await.unwrap().content,

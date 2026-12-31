@@ -4628,6 +4628,12 @@ impl Inner {
                 Ok(m) => m,
                 Err(e) => return Final::failed(e.to_string()).holding(guard),
             };
+            // New work starts on the preferred model; a retry stays where it was.
+            if !resumed {
+                for role in [ark_runtime::Role::Plan, ark_runtime::Role::Reason] {
+                    models.router.provider(role).start_over();
+                }
+            }
             if !self.acquire(id).await {
                 if let Some(thread) = &thread {
                     self.close_thread_models(&owner, thread).await;

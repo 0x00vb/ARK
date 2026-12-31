@@ -315,7 +315,7 @@ impl ModelResolver for Models {
         }
         let chained = |mut links: Vec<Arc<dyn Provider>>| match links.len() {
             1 => links.remove(0),
-            _ => Arc::new(ark_model::Fallback::new(links)) as Arc<dyn Provider>,
+            _ => Arc::new(ark_model::Fallback::new(links).staying()) as Arc<dyn Provider>,
         };
         let account = account_of(first);
         let model = match &session {

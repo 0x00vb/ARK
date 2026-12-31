@@ -47,30 +47,39 @@ fn wanted(work: Option<Work>, never: &[&str], only: &[&str]) -> Wanted {
 #[test]
 fn each_kind_of_work_has_its_chain() {
     use Work::*;
+    // After the preferred models comes one of every other provider, local last.
+    const SONNET: &[&str] = &[
+        "claude:sonnet",
+        "codex:gpt-5",
+        "opencode:opencode-go/glm-5.3",
+        "ollama:qwen3:4b",
+    ];
+    const SIMPLE: &[&str] = &[
+        "opencode:opencode-go/deepseek-v4.1-flash",
+        "claude:sonnet",
+        "codex:gpt-5",
+        "ollama:qwen3:4b",
+    ];
     for (work, never, only, expected) in [
         (
             Some(Plan),
             &[][..],
             &[][..],
-            &["claude:opus", "claude:sonnet"][..],
+            &[
+                "claude:opus",
+                "claude:sonnet",
+                "codex:gpt-5",
+                "opencode:opencode-go/glm-5.3",
+                "ollama:qwen3:4b",
+            ][..],
         ),
-        (Some(Build), &[], &[], &["claude:sonnet"]),
-        (
-            Some(Simple),
-            &[],
-            &[],
-            &["opencode:opencode-go/deepseek-v4.1-flash", "claude:sonnet"],
-        ),
-        (
-            Some(Audit),
-            &[],
-            &[],
-            &["opencode:opencode-go/deepseek-v4.1-flash", "claude:sonnet"],
-        ),
-        (Some(Audit), &["deepseek"], &[], &["claude:sonnet"]),
-        (None, &[], &[], &["claude:sonnet"]),
-        (Some(Plan), &["opus"], &[], &["claude:sonnet"]),
-        (Some(Plan), &["claude"], &[], &["codex:gpt-5"]),
+        (Some(Build), &[], &[], SONNET),
+        (Some(Simple), &[], &[], SIMPLE),
+        (Some(Audit), &[], &[], SIMPLE),
+        (Some(Audit), &["deepseek"], &[], SONNET),
+        (None, &[], &[], SONNET),
+        (Some(Plan), &["opus"], &[], SONNET),
+        (Some(Plan), &["claude"], &[], &SONNET[1..]),
         (Some(Build), &[], &["ollama"], &["ollama:qwen3:4b"]),
         (Some(Plan), &[], &["anthropic"], &[]),
     ] {
@@ -102,11 +111,20 @@ fn the_env_fallback_is_held_to_never_and_only() {
     let build = Some(Work::Build);
     assert_eq!(
         chain(&wanted(build, &[], &[]), &connected()),
-        ["claude:sonnet", "codex:gpt-5", "ollama:qwen3:4b"]
+        [
+            "claude:sonnet",
+            "codex:gpt-5",
+            "ollama:qwen3:4b",
+            "opencode:opencode-go/glm-5.3"
+        ]
     );
     assert_eq!(
         chain(&wanted(build, &["gpt"], &[]), &connected()),
-        ["claude:sonnet", "ollama:qwen3:4b"]
+        [
+            "claude:sonnet",
+            "ollama:qwen3:4b",
+            "opencode:opencode-go/glm-5.3"
+        ]
     );
     assert_eq!(
         chain(&wanted(build, &[], &["codex"]), &connected()),

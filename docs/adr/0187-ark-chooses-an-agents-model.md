@@ -16,13 +16,21 @@ ready (0142, 0144) and runs a chain of models that falls back (0158). It ships n
    allowed gives way to the next one: the default among subscriptions and local models. No kind
    of work goes straight to that default.
 4. ARK never picks by itself a pay-per-use API, Fable, a second account or a lent sign-in. A model
-   picked by hand always wins.
+   picked by hand always wins. The order has a place for a second account, after the preferred
+   models and before other providers, and it is empty: OpenAI's and OpenCode's terms forbid using
+   one to get round a limit, and for Claude the owner has not decided.
 5. Limits hold for every link of the chain, including those from `ARK_MODEL_FALLBACK`. When
    nothing ready fits, the work is refused and says so.
 6. In every chain, a safety block ends the call. It is recognised by the provider's words, so one
    worded otherwise is not caught.
 7. An older spec loads unchanged. A place that cannot choose (a plain chat) refuses `auto` with a
    plain message.
+8. The chain ends with one model of every other ready subscription or local provider. An account
+   at its usage limit is skipped until it resets, and work waits only when every model is at its
+   limit. Work that moved stays with its model until its task ends; the next task starts with the
+   preferred one. A limit that stops a reply after its text was shown is tried again in a minute
+   when another model is ready.
+9. A limit that is only near (90%) does not move work: the reset may be minutes away.
 
 ## Not yet
 The row in the model picker, the model named in the answer's menu, the person's rules, and an

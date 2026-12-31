@@ -3031,6 +3031,7 @@ fn open_question() -> Question {
         },
         asked_ms: 1,
         answer: None,
+        yes: Default::default(),
     }
 }
 

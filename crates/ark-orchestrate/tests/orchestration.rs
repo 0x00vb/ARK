@@ -2950,7 +2950,7 @@ async fn client_creation_provenance_survives_restart_and_preserves_later_edits()
         .unwrap();
     assert_eq!(created.creation_request.as_deref(), Some("device:epoch:1"));
     assert!(!created.spec.allow_mutate);
-    assert!(created.spec.delegates_to.is_empty());
+    assert_eq!(created.spec.delegates_to, ["*"]);
     let mut edited = created.spec.clone();
     edited.role = "Later Desktop edit".into();
     o.spawn(edited).await.unwrap();

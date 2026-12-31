@@ -40,6 +40,11 @@ No new record. The views read what exists.
 
 Not taken: nested folders and a graph of links. Nothing yet shows a person needs them.
 
+## Amendment, 2026-12-30: the screen is called Tasks
+
+The row a person reads is `Tasks`, as on the phone. The view id and the link `ark:plan` stay,
+so stored links keep working.
+
 ## Rejected
 
 | Option | Why not |

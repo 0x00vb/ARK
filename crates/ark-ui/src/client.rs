@@ -355,31 +355,7 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         )
         .await?;
     let at = chat["updatedAt"].as_str().unwrap_or("").to_string();
-    let mut messages = Vec::new();
-    for turn in read["transcript"].as_array().into_iter().flatten() {
-        let index = turn["index"].as_u64().unwrap_or(messages.len() as u64);
-        let input = turn["input"].as_str().unwrap_or("");
-        if !input.is_empty() {
-            messages.push(json!({
-                "id": format!("{id}-{index}-person"),
-                "role": "person",
-                "author": "You",
-                "body": input,
-                "createdAt": at,
-                "delivery": "sent",
-            }));
-        }
-        let answer = turn["answer"].as_str().unwrap_or("");
-        if !answer.is_empty() {
-            messages.push(json!({
-                "id": format!("{id}-{index}-teammate"),
-                "role": "teammate",
-                "author": "ARK",
-                "body": answer,
-                "createdAt": at,
-            }));
-        }
-    }
+    let messages = turn_messages(id, &at, &read["transcript"]);
     let mut approvals = read["approvals"]
         .as_array()
         .into_iter()
@@ -783,9 +759,63 @@ fn rfc3339(milliseconds: u64) -> String {
         .unwrap_or_else(|| "1970-01-01T00:00:00Z".into())
 }
 
+/// What the phone's chat shows of `transcript`: what the person wrote, what did not happen
+/// (a hand-off the answer may claim), and the answer.
+fn turn_messages(id: &str, at: &str, transcript: &Value) -> Vec<Value> {
+    let mut messages = Vec::new();
+    for turn in transcript.as_array().into_iter().flatten() {
+        let index = turn["index"].as_u64().unwrap_or(messages.len() as u64);
+        let input = turn["input"].as_str().unwrap_or("");
+        if !input.is_empty() {
+            messages.push(json!({
+                "id": format!("{id}-{index}-person"),
+                "role": "person",
+                "author": "You",
+                "body": input,
+                "createdAt": at,
+                "delivery": "sent",
+            }));
+        }
+        // A hand-off that did not happen reads before the answer, which may say otherwise.
+        let notices = turn["activity"].as_array().into_iter().flatten();
+        for (n, notice) in notices.filter_map(|a| a["notice"].as_str()).enumerate() {
+            messages.push(json!({
+                "id": format!("{id}-{index}-notice-{n}"),
+                "role": "teammate",
+                "author": "ARK",
+                "body": notice,
+                "createdAt": at,
+            }));
+        }
+        let answer = turn["answer"].as_str().unwrap_or("");
+        if !answer.is_empty() {
+            messages.push(json!({
+                "id": format!("{id}-{index}-teammate"),
+                "role": "teammate",
+                "author": "ARK",
+                "body": answer,
+                "createdAt": at,
+            }));
+        }
+    }
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hand_off_that_did_not_happen_reads_before_the_answer() {
+        let turns = json!([{ "index": 0, "input": "Lead", "answer": "All done.",
+            "activity": [{ "label": "x" }, { "notice": "Tester did not get the work: run" }] }]);
+        let shown = turn_messages("c", "now", &turns);
+        let bodies: Vec<&str> = shown.iter().filter_map(|m| m["body"].as_str()).collect();
+        assert_eq!(
+            bodies,
+            ["Lead", "Tester did not get the work: run", "All done."]
+        );
+    }
 
     fn task(extra: Value) -> TaskRecord {
         let mut base = json!({

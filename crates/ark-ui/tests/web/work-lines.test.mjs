@@ -381,3 +381,31 @@ test("an opened step shows what it did and what came back; the rest is one fold 
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("a hand-off that did not happen reads in the chat above the answer, live and read back", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 700 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  const words = "Tester did not get the work: Run the tests {all}";
+  await page.evaluate((notice) => window.view.render([{ key: "h", input: "Lead the team", answer: "Both pieces are back.", activity: [
+    { kind: "tool", label: "Delegating to Tester", call: "d", action: "agents.delegate" },
+    { kind: "result", call: "d", label: notice, notice, tone: "error" },
+  ] }]), words);
+  const said = page.locator(".notice.not-handed");
+  assert.equal(await said.isVisible(), true, "it shows with the steps folded");
+  assert.equal(await said.innerText(), words);
+  assert.equal(await page.locator(".work").isVisible(), false);
+  const [above, answer] = [await said.boundingBox(), await page.locator(".prose.answer").boundingBox()];
+  assert.ok(above.y < answer.y);
+
+  await page.evaluate(() => { window.live().id = "live-box"; });
+  await page.evaluate((notice) => {
+    window.liveTurn.thread.event({ kind: "event", event: { type: "tool_result", ok: false, action: "agents.delegate" }, activity: { kind: "result", call: "s3", label: notice, notice, tone: "error" } });
+  }, words);
+  assert.equal(await page.locator("#live-box .notice.not-handed").innerText(), words);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

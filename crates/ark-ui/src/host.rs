@@ -2598,6 +2598,20 @@ impl Host {
         !matches!(self.is_any_queued(session), Ok(true))
     }
 
+    /// A phone's change in progress, and `record`, the one that waits behind it.
+    #[cfg(test)]
+    pub(crate) async fn long_client_mutation(
+        &self,
+        record: &Value,
+    ) -> tokio::sync::MutexGuard<'_, ()> {
+        let long = self.client_mutations.lock().await;
+        let store = &self.engine.store;
+        store
+            .put_record("client_mutation", "waiting", "owner", record)
+            .unwrap();
+        long
+    }
+
     pub(crate) async fn resume_client_mutations(self: &Arc<Self>) -> anyhow::Result<()> {
         for record in self.engine.store.list_records("client_mutation", None)? {
             if record["receipt"]["status"].as_str() != Some("accepted") {
@@ -3479,7 +3493,7 @@ impl Host {
         };
         anyhow::ensure!(
             project == r.location.project
-                || (r.kind == ResourceKind::File && self.agent_chat_scope(r)?.is_some()),
+                || (r.of_agent_chat() && self.agent_chat_scope(r)?.is_some()),
             "the resource's project does not match its chat"
         );
         self.engine
@@ -3810,6 +3824,7 @@ impl Host {
         value["place"] = json!(place);
         value["project"] = json!({ "id": project.id, "name": project.name });
         value["refused"] = sent["refused"].clone();
+        value["keys_stayed"] = sent["keys_stayed"].clone();
         Ok(value)
     }
 
@@ -5838,8 +5853,7 @@ impl Host {
                     // `lower_agents` (ADR 0175): a computer without this key refuses it.
                     "agent_change": true,
                     "agent_move": true,
-                    // `GET /ports/v1/<port>` carries a loopback port of this computer
-                    // (ADR 0164).
+                    // `GET /ports/v1/<port>` carries this computer's loopback port (ADR 0164).
                     "ports": true,
                     // What a runtime this computer joined may open here (`hub_scope`): it tells
                     // an older computer, which opens none of it, from this one.
@@ -5851,6 +5865,7 @@ impl Host {
                     // A file location may name an agent's chat, and the files are then in
                     // that agent's folder (ADR 0124). A runtime without this key refuses it.
                     "agent_chat_files": true,
+                    "model_auto": true, // an agent's model may be `auto` (ADR 0187)
                     // Settings, Vault: only where the app keeps secrets.
                     "vault": self.caps.connections.is_some(),
                     // This runtime's store id: another runtime knows it by this (ADR 0052).

@@ -154,6 +154,17 @@ pub fn without_keys(dir: &Path, mut changes: Changes) -> Changes {
     changes
 }
 
+/// The key files of `dir`, the origin, that a send leaves behind: also those git ignores, but
+/// none in the build and package folders. Sorted.
+pub fn keys_stayed(dir: &Path) -> anyhow::Result<Vec<String>> {
+    let mut files = Vec::new();
+    walk(dir, "", &mut files)?;
+    let keys = Keys::of(dir, Side::Origin);
+    files.retain(|rel| keys.stays(rel));
+    files.sort();
+    Ok(files)
+}
+
 /// The files of a folder that a copy carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {

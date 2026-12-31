@@ -2,6 +2,7 @@
 // they are read and written digit by digit, never through a floating number.
 
 import { NUMBERS } from "./numbers.js";
+import { t } from "./words.js";
 
 const parts = new Intl.NumberFormat(NUMBERS).formatToParts(-12345678.9);
 const said = (type, or) => parts.find((p) => p.type === type)?.value || or;
@@ -16,7 +17,7 @@ export const label = (field) => field.label;
 export const filesOf = (held) => (held ? [].concat(held) : []);
 /// The most files one field of a row holds (`ark_core::section::MAX_FILES`).
 export const MOST = 10;
-export const tooMany = (over) => `${MOST} at most. ${over} ${over === 1 ? "was" : "were"} not added`;
+export const tooMany = (over) => over === 1 ? t("{most} at most. {over} was not added", { most: MOST, over }) : t("{most} at most. {over} were not added", { most: MOST, over });
 /// Two windows changed the files of one row, both from `was`: what either added stays, what
 /// either took out goes. The other window's order wins when it changed the order, else this one's.
 export function mergedFiles(was, mine, theirs) {
@@ -80,12 +81,12 @@ const NEXT = { day: 1, month: 31, year: 366 };
 /// What a group of a chart is called: short, for its foot, and in full. `first`: nothing is before
 /// it, so it says its year.
 export function partName(field, part, step, names = {}, first = false) {
-  if (part === "none") return both(`No ${field.label.toLocaleLowerCase()}`);
-  if (part.other) return both("Other");
-  if (part.is) return both((field.kind === "link" ? names[part.is] : optionOf(field, part.is)?.label) || "No name");
+  if (part === "none") return both(t("No {field}", { field: field.label.toLocaleLowerCase() }));
+  if (part.other) return both(t("Other"));
+  if (part.is) return both((field.kind === "link" ? names[part.is] : optionOf(field, part.is)?.label) || t("No name"));
   const from = day(part.dates.from), to = day(part.dates.to), year = String(to.getFullYear());
   // The oldest are together when they are too many.
-  if ((to - from) / 86400000 > NEXT[step]) return both(`Up to ${year}`);
+  if ((to - from) / 86400000 > NEXT[step]) return both(t("Up to {year}", { year }));
   if (step === "year") return both(year);
   if (step === "day") return { short: near.format(from), full: far.format(from) };
   return { short: first || from.getMonth() === 0 ? `${month.format(from)} ${year}` : month.format(from), full: monthOf.format(from) };
@@ -137,17 +138,17 @@ export function parse(field, text, { decimals = {} } = {}) {
   if (!typed) return { value: null };
   if (!isAmount(field)) return { value: { [field.kind]: typed } };
   const plain = plainNumber(typed);
-  if (plain == null) return { wrong: "Only a number" };
+  if (plain == null) return { wrong: t("Only a number") };
   const places = field.kind === "money" ? decimals[field.currency] ?? 2 : 4;
   const [lead, part = ""] = plain.split(".");
   const kept = part.replace(/0+$/, "");
-  if (kept.length > places) return { wrong: places ? `At most ${places} decimals` : "No decimals" };
+  if (kept.length > places) return { wrong: places ? t("At most {places} decimals", { places }) : t("No decimals") };
   if (field.kind === "number") {
-    if (lead.replace("-", "").length > 14) return { wrong: "Too large" };
+    if (lead.replace("-", "").length > 14) return { wrong: t("Too large") };
     return { value: { number: kept ? `${lead}.${kept}` : lead } };
   }
   const units = Number(`${lead}${kept.padEnd(places, "0")}`);
-  return Number.isSafeInteger(units) ? { value: { money: units || 0 } } : { wrong: "Too large" };
+  return Number.isSafeInteger(units) ? { value: { money: units || 0 } } : { wrong: t("Too large") };
 }
 
 /// The words for a refusal of the runtime, `{ code, about }`, and the field it is about.
@@ -155,17 +156,17 @@ export function refusal({ code, about }, section) {
   const field = section?.fields.find((f) => f.id === about || f.id === about?.field || f.label === about?.field);
   const at = field?.id || null;
   switch (code) {
-    case "name_field": return { at: section?.fields[0]?.id || null, words: "It needs a name" };
-    case "wrong_kind": return { at, words: `${field?.label || "A field"} does not take that` };
-    case "below_minimum": return { at, words: `Not under ${written(about.min)}` };
+    case "name_field": return { at: section?.fields[0]?.id || null, words: t("It needs a name") };
+    case "wrong_kind": return { at, words: t("{field} does not take that", { field: field?.label || t("A field") }) };
+    case "below_minimum": return { at, words: t("Not under {min}", { min: written(about.min) }) };
     case "unknown_option":
-    case "unknown_row": return { at: null, words: "That is not there any more." };
-    case "linked": return { at: null, words: "Something else uses it." };
-    case "taken": return { at: null, words: "There is one with that name." };
-    case "too_many": return { at: null, words: `This list is full: ${whole.format(about.max)} is the most.` };
-    case "no_table": return { at: null, words: "No table to read in that file. Save it as .xlsx, without a password, or as .csv." };
-    case "too_big": return { at: null, words: "That is too much at once." };
-    case "stale": return { at: null, words: "It changed since you opened it." };
-    default: return { at: null, words: "Not saved. Try again." };
+    case "unknown_row": return { at: null, words: t("That is not there any more.") };
+    case "linked": return { at: null, words: t("Something else uses it.") };
+    case "taken": return { at: null, words: t("There is one with that name.") };
+    case "too_many": return { at: null, words: t("This list is full: {max} is the most.", { max: whole.format(about.max) }) };
+    case "no_table": return { at: null, words: t("No table to read in that file. Save it as .xlsx, without a password, or as .csv.") };
+    case "too_big": return { at: null, words: t("That is too much at once.") };
+    case "stale": return { at: null, words: t("It changed since you opened it.") };
+    default: return { at: null, words: t("Not saved. Try again.") };
   }
 }

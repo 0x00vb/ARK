@@ -182,7 +182,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
       operation: { kind: { list: "schedules", set: "schedule_set", pause: "schedule_pause", resume: "schedule_resume", run: "schedule_run", delete: "unschedule" }[op], input },
     }); },
-    // The boards of each project (Plan, Notes, Now and Search read them).
+    // The boards of each project (Tasks, Notes, Now and Search read them).
     folder_board: ({ project, op, input, place }) => {
       if (place) project = `${place}/${project}`;
       const part = (control.boards ||= {})[project] ||= { boards: [], items: [], tasks: {} };
@@ -2802,7 +2802,7 @@ test("⌘1 to ⌘9 count agents, not their chats at work", () => fixture(async (
   await page.waitForFunction(() => window.opened.at(-1)?.name === "Planner");
 }, { agents: liveRows(), desktop: true }));
 
-// Now, Plan, Notes and the one search field: the person's work across projects.
+// Now, Tasks, Notes and the one search field: the person's work across projects.
 const work = (id, title, extra = {}) => ({ id, title, state: "todo", owner: "user", board: "b-list", tasks: [], ...extra });
 const boardsOf = () => ({
   a: { boards: [{ id: "b-list", goal: "Tasks", created_ms: 1, body: "" }, { id: "b-launch", goal: "Launch", created_ms: 2, body: "Ship on Friday.\n\n- one page\n- one price" }],
@@ -2820,7 +2820,7 @@ const seed = async (page, control, view) => {
   await page.locator(`#rail [data-view="${view}"]`).click();
 };
 
-test("Plan lists tasks by when, with what is late and what waits first; a tick is done with Undo", () => fixture(async (page, { control }) => {
+test("Tasks lists them by when, with what is late and what waits first; a tick is done with Undo", () => fixture(async (page, { control }) => {
   await seed(page, control, "plan");
   await page.locator(".task-row", { hasText: "Pay the invoice" }).waitFor();
   assert.deepEqual(await page.locator(".plan-group").allTextContents(), ["Today", "Next", "No date", "Scheduled", "Done"]);
@@ -3213,8 +3213,8 @@ test("a long note title is read whole on a phone", () => fixture(async (page, { 
 
 test("Now shows what waits, answers it here, and the sidebar counts it", () => fixture(async (page, { control, emit }) => {
   await seed(page, control, "now");
-  await page.locator(".now-group", { hasText: "Today" }).waitFor();
-  assert.equal(await page.locator(".now .empty").count(), 0, "not calm while today has something");
+  await page.getByText("Nothing needs you").waitFor();
+  assert.equal(await page.locator(".now .now-row", { hasText: "Call the bank" }).count(), 0, "a task due today shows in Tasks only");
   await emit({ kind: "approval", id: 7, session: "", project: "a", line: "Send the invoice to Ada", request: { agent: "Mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }, { label: "Not now", decision: "deny" }] });
   const ask = page.locator(".now-ask", { hasText: "Send the invoice to Ada" });
   await ask.waitFor();
@@ -3249,7 +3249,7 @@ test("the search adds a task from one line, for an agent at a time, and finds it
   assert.equal(await titleBox(page).inputValue(), "Pay the invoice");
 }, { scheds: {} }));
 
-for (const [theme, width] of [["dark", 1180], ["light", 420]]) test(`Now, Plan and Notes in ${theme} at ${width} px fit the window`, () => fixture(async (page, { control }) => {
+for (const [theme, width] of [["dark", 1180], ["light", 420]]) test(`Now, Tasks and Notes in ${theme} at ${width} px fit the window`, () => fixture(async (page, { control }) => {
   control.boards = boardsOf();
   const go = async (view) => {
     if (width < 700) await page.locator("#reveal-sidebar").click();
@@ -3405,7 +3405,7 @@ test("the rail holds the places, the sections and the plugins, and arrow keys wa
   await page.evaluate(() => window.ark.setting({ id: "account", title: "Account", render(el) { el.textContent = "Account section"; } }));
   await page.locator("#open-settings").waitFor();
   const names = await railNames(page);
-  assert.deepEqual(names.slice(0, 6), ["Chats", "Now", "Plan", "Notes", "Clients", "Till"], `${names}`);
+  assert.deepEqual(names.slice(0, 6), ["Chats", "Now", "Tasks", "Notes", "Clients", "Till"], `${names}`);
   assert.match(names.at(-1), /ettings/);
   assert.equal(await page.locator("#sidebar-rows button").count(), 0, "no row is listed twice");
   const current = () => page.locator('#rail [aria-current="page"], #rail [aria-current="true"]').evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")));
@@ -3417,8 +3417,8 @@ test("the rail holds the places, the sections and the plugins, and arrow keys wa
   assert.equal(await page.evaluate(() => document.activeElement.dataset.view), "plan");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("#app").dataset.view === "plan");
-  assert.deepEqual(await current(), ["Plan"]);
-  assert.ok(await page.locator("#agents .agent-btn").count() > 0, "the list keeps the agents beside Plan");
+  assert.deepEqual(await current(), ["Tasks"]);
+  assert.ok(await page.locator("#agents .agent-btn").count() > 0, "the list keeps the agents beside Tasks");
   await page.keyboard.press("End");
   assert.equal(await page.evaluate(() => document.activeElement.id), "open-settings");
   await page.keyboard.press("ArrowDown");
@@ -3497,7 +3497,7 @@ test("in a short window More takes the sections first, and the app's views and t
   await page.setViewportSize({ width: 1180, height: 520 });
   await page.locator("#rail-more").waitFor();
   assert.deepEqual(await outside(), []);
-  assert.deepEqual((await shown()).slice(0, 4), ["Now", "Plan", "Notes", "List 0"], "sections go first");
+  assert.deepEqual((await shown()).slice(0, 4), ["Now", "Tasks", "Notes", "List 0"], "sections go first");
   await page.locator("#rail-more").click();
   await page.locator(".popover button", { hasText: "List 13" }).click();
   await page.waitForFunction(() => document.querySelector("#app").dataset.view === "section:s13");

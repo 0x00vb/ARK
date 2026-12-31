@@ -4,7 +4,11 @@
 
 ### Added
 
+- An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
+- On a computer in Spanish, lists, their add sheet and their empty states read in Spanish.
+- A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
+- `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
 
 ### Breaking
 
@@ -18,17 +22,25 @@
 - On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account: by the owner in Settings, Computers, or with `computers::invite_for`. One that joined before is asked to join again and keeps its place.
 - A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends. A join that fails leaves the place it had.
 - Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
+- For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
+- The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
+- Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
 
 ### Fixed
 
+- While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
 - Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
 - An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
 - The phone's chat list no longer shows an empty chat for each project of another computer.
 - A phone gets where each agent lives from its own computer too, and `GET /client/v1/computers` lists the computers that joined, in `joined`.
+- Agents you make can hand work to each other from the start, older ones too unless you had set who works with whom; a hand-off that did not happen says so in the chat (ADR 0189; `Orchestrator::spawn_for_person`, `Activity::notice`).
+- The changes of an agent's chat open when the agent works in its own folder: the diff, a comment on a line and Restore work, not "Could not read the changes".
+- Sending a project to another computer names the files with keys it left behind (the first 3, then how many more), never what they hold.
+- After Undo or Redo of an agent's move, the chat that asked for it says which folder the agent works in, so its next answer no longer names the old one.
 
 ## [0.89.1] - 2026-12-30
 

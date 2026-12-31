@@ -52,6 +52,14 @@ pub struct AgentSpec {
     /// orchestrator's default model.
     #[serde(default)]
     pub model: Option<String>,
+    /// What it does, for a model ARK chooses (`model` is `auto`, ADR 0187).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<ark_model::pick::Work>,
+    /// Limits on that choice: words no picked model may hold, and the only providers allowed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only: Vec<String>,
     /// Patterns of the application's actions it may use (`fs.read`, `fs.*`, `*`). Empty:
     /// none.
     #[serde(default = "all_tools")]
@@ -141,6 +149,9 @@ impl AgentSpec {
             instructions: String::new(),
             standing: String::new(),
             model: None,
+            work: None,
+            never: Vec::new(),
+            only: Vec::new(),
             tools: all_tools(),
             delegates_to: Vec::new(),
             allow_mutate: false,
@@ -227,6 +238,15 @@ impl AgentSpec {
                 || self.delegates_to.iter().any(|d| d == "*" || d == other))
     }
 
+    /// A new agent of the person's: with no list of its own it works with every agent of the
+    /// project (ADR 0189). A list somebody wrote stays.
+    pub(crate) fn of_the_person(mut self) -> Self {
+        if self.delegates_to.is_empty() {
+            self.delegates_to = vec!["*".into()];
+        }
+        self
+    }
+
     /// The spec of an agent this one creates. It keeps what bounds its creator (model, tools,
     /// budget, profile, skills, whether it asks) and nothing that is the creator's own: display metadata,
     /// standing role, contacts and groups.
@@ -245,6 +265,7 @@ impl AgentSpec {
             role: role.to_string(),
             instructions: instructions.to_string(),
             standing: standing.to_string(),
+            work: None,
             delegates_to: Vec::new(),
             groups: Vec::new(),
             parent: Some(self.name.clone()),
@@ -653,5 +674,24 @@ mod tests {
         assert_eq!(cut.timeout_secs, Some(UNATTENDED_MINUTES * 60));
         let small = Budget::default().tokens(10).timeout_secs(60).clamped();
         assert_eq!((small.max_tokens, small.timeout_secs), (Some(10), Some(60)));
+    }
+}
+
+#[cfg(test)]
+mod model_choice_tests {
+    use super::AgentSpec;
+
+    #[test]
+    fn a_spec_saved_before_work_and_limits_still_loads() {
+        let mut old = serde_json::to_value(AgentSpec::new("w").model("auto")).unwrap();
+        for added in ["work", "never", "only"] {
+            assert!(
+                old.as_object_mut().unwrap().remove(added).is_none(),
+                "an unset {added} is not stored"
+            );
+        }
+        let spec: AgentSpec = serde_json::from_value(old).unwrap();
+        assert_eq!(spec.work, None);
+        assert!(spec.never.is_empty() && spec.only.is_empty());
     }
 }

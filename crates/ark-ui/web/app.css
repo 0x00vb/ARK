@@ -3163,7 +3163,7 @@ button.ticket-property:disabled { cursor: default; }
 @keyframes reader-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .reader { animation-name: reader-fade; } }
 
-/* The person's own work: Now, Plan and Notes over the agents in the sidebar. */
+/* The person's own work: Now, Tasks and Notes over the agents in the sidebar. */
 .sidebar-rows { display: flex; flex-direction: column; gap: 1px; padding: 6px 4px 8px; flex: none; }
 .sidebar-rows:empty { display: none; }
 .side-row { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text-2); font: 14px var(--font); text-align: left; cursor: pointer; transition: background-color var(--dur-ui) var(--ease), scale var(--ark-dur-1) var(--ease); }
@@ -3175,7 +3175,7 @@ button.ticket-property:disabled { cursor: default; }
 .side-row-count[hidden] { display: none; }
 .side-row-count[data-hot] { background: var(--accent); color: var(--accent-fg); }
 
-/* Plan. */
+/* Tasks. */
 .plan-view { display: flex; flex-direction: column; }
 .plan-view > .sched-head, .plan-body > .sched-list { width: 100%; }
 .plan-view[data-shows="board"] .sched-head, .plan-view[data-shows="calendar"] .sched-head { max-width: none; width: 100%; }
@@ -3307,8 +3307,8 @@ p.task-panel-title { margin: 0; font-size: 20px; font-weight: 600; line-height: 
 .now-col { max-width: 720px; margin: 0 auto; padding: 24px 24px 64px; box-sizing: border-box; }
 .now-calm { padding: 32px 0 16px; display: grid; place-items: center; }
 .now-group + .now-group { margin-top: 20px; }
-.now-face, .now-time { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.now-face svg, .now-time svg { max-width: 100%; }
+.now-face { flex: none; display: grid; place-items: center; width: 36px; min-height: 36px; color: var(--text-2); }
+.now-face svg { max-width: 100%; }
 .now-row { flex: 1; min-width: 0; width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
 .now-row:active { scale: 0.99; }
 .now-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }

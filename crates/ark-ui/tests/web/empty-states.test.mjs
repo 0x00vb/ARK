@@ -476,7 +476,7 @@ test("390px: it fits, the box is at the bottom under the examples", () => fixtur
   await shot(page, "first-new-390");
 }, { viewport: { width: 390, height: 844 } }));
 
-test("Now, Plan and Notes, empty: one line and one action that works with no agent and no AI", () => fixture(async (page, { calls }) => {
+test("Now, Tasks and Notes, empty: one line and one action that works with no agent and no AI", () => fixture(async (page, { calls }) => {
   await first(page).waitFor();
   const open = async (view, line) => {
     await page.evaluate((view) => window.ark.openView(view), view);

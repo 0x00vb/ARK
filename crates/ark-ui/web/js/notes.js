@@ -1,6 +1,6 @@
 // Notes: a page per goal, with its tasks in it. A note is a board's page (ark-orchestrate's
 // `Board.body`): the agents of the project read it and write on it, and the tasks under it are
-// the same ones Plan shows. What the person answered on those tasks is listed as decided.
+// the same ones Tasks shows. What the person answered on those tasks is listed as decided.
 
 import { h, clear, icon, agentFace, clip } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";

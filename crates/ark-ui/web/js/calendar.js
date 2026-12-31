@@ -35,7 +35,7 @@ export function registerCalendar(ark) {
 const dated = (date, options) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', ...options }).format(new Date(`${date}T00:00:00Z`));
 const clock = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-/// The one calendar of the page: a `*.calendar.json` file and the Plan view both draw it.
+/// The one calendar of the page: a `*.calendar.json` file and the Tasks view both draw it.
 /// A file passes its `text`. A view passes `options`:
 /// `head`: where the period and its arrows go; the view then owns the Month, Week, Day switch
 /// (`setMode`, `onMode`) and the page has no title or snapshot line.

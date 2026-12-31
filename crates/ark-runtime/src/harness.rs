@@ -279,7 +279,6 @@ pub struct Harness {
     /// What the person asked to forget as the turn began, for the agent to say.
     forgot: Option<String>,
     approvals: Option<Arc<ApprovalGate>>,
-    guard: Option<Arc<dyn crate::guard::CallGuard>>,
     standing: Option<Arc<dyn crate::guard::StandingGrant>>,
     still_auto: Option<crate::guard::StillAuto>,
     cancel: Option<CancelToken>,
@@ -399,7 +398,6 @@ impl Harness {
             lessons_from: None,
             forgot: None,
             approvals: None,
-            guard: None,
             standing: None,
             still_auto: None,
             cancel: None,
@@ -626,10 +624,6 @@ impl Harness {
         self.approvals = gate;
         self
     }
-    pub fn guard(mut self, guard: Arc<dyn crate::guard::CallGuard>) -> Self {
-        self.guard = Some(guard);
-        self
-    }
     /// Read at every change: once it is false, the run asks as one that began in Ask first.
     pub fn still_auto(mut self, read: crate::guard::StillAuto) -> Self {
         self.still_auto = Some(read);
@@ -708,12 +702,6 @@ impl Harness {
         question: &str,
         mut on_event: impl FnMut(HarnessEvent),
     ) -> Result<HarnessOutcome, AgentError> {
-        let bound = self
-            .guard
-            .as_ref()
-            .map(|guard| engine.guarded(guard.clone()));
-        let engine = bound.as_ref().unwrap_or(engine);
-        let guard = engine.call_guard();
         // Counted, so a stopping process waits for this run to reach a safe point.
         let _run = engine.run_started();
         let mut metrics = Metrics::start();
@@ -1326,59 +1314,6 @@ impl Harness {
                     cancelled = true;
                     break;
                 }
-                let guarded = match &guard {
-                    Some(guard) => {
-                        let meta = catalog::is_meta_tool(&call.name);
-                        if meta && !crate::guard::safe_meta(&call.name) {
-                            flush!();
-                            refused_call = true;
-                            round.push(Message::tool_result(
-                                call,
-                                "refused: this operation has no guarded effect contract",
-                            ));
-                            continue;
-                        }
-                        let descriptor = if meta {
-                            None
-                        } else {
-                            engine.registry.descriptor(&call.name)
-                        };
-                        let input = if meta {
-                            call.arguments.clone()
-                        } else {
-                            engine.canonical_input(project, call.arguments.clone())
-                        };
-                        match guard.check(&call.name, &input, descriptor.as_ref()) {
-                            crate::guard::Verdict::Refuse(reason) => {
-                                flush!();
-                                refused_call = true;
-                                round.push(Message::tool_result(
-                                    call,
-                                    format!(
-                                        "refused: {reason}. This run cannot broaden its authority."
-                                    ),
-                                ));
-                                continue;
-                            }
-                            crate::guard::Verdict::Ask
-                                if meta
-                                    || descriptor.as_ref().is_none_or(|descriptor| {
-                                        descriptor.risk != RiskTier::Mutate
-                                    }) =>
-                            {
-                                flush!();
-                                refused_call = true;
-                                round.push(Message::tool_result(
-                                    call,
-                                    "refused: this operation has no guarded approval route",
-                                ));
-                                continue;
-                            }
-                            verdict => Some(verdict),
-                        }
-                    }
-                    None => None,
-                };
                 if catalog::is_meta_tool(&call.name) {
                     flush!();
                     let repeat = !meta_seen.insert(call_digest(&call.name, &call.arguments));
@@ -1515,7 +1450,7 @@ impl Harness {
                 // Auto asks nothing, but what asks at every call (`person_only` implies it). With
                 // nobody to ask (a one-shot client, `ask: false`) it runs only what is contained.
                 // In a run that carries a standing grant, that grant decides what asks once a turn,
-                // with what it knows now: neither the mode the run began in nor a guard does.
+                // with what it knows now: not the mode the run began in.
                 let grant_decides =
                     self.standing.is_some() && desc.risk == RiskTier::Mutate && desc.once_a_turn;
                 let asks_now = desc.risk == RiskTier::Mutate && self.asks_now();
@@ -1534,28 +1469,11 @@ impl Harness {
                     .as_ref()
                     .is_some_and(|c| allowed_this_turn.contains(c));
                 let mut pending_invocation = None;
-                let mut approved = match &guarded {
-                    Some(verdict) => {
-                        *verdict == crate::guard::Verdict::Allow
-                            && !again
-                            && !desc.person_only
-                            && (!grant_decides
-                                || matches!(standing, crate::guard::Standing::Allow { .. }))
-                    }
-                    None => {
-                        let asks = desc.ask_each_time || desc.once_a_turn;
-                        let alone =
-                            self.allow_mutate && !asks_now && !(asks && self.approvals.is_some());
-                        (alone || auto || allowed_before) && !again && !desc.person_only
-                    }
-                };
+                let asks = desc.ask_each_time || desc.once_a_turn;
+                let alone = self.allow_mutate && !asks_now && !(asks && self.approvals.is_some());
+                let mut approved = (alone || auto || allowed_before) && !again && !desc.person_only;
                 let granted_by = match &standing {
-                    crate::guard::Standing::Allow { grant }
-                        if guarded
-                            .as_ref()
-                            .is_none_or(|verdict| *verdict == crate::guard::Verdict::Allow)
-                            && !desc.person_only =>
-                    {
+                    crate::guard::Standing::Allow { grant } if !desc.person_only => {
                         approved = true;
                         Some(grant.clone())
                     }
@@ -1572,7 +1490,7 @@ impl Harness {
                     // The adapter completes the call with what it reads now and lists what it
                     // changes, so the person is asked about what will run (`Adapter::prepare`).
                     // An action that is `person_only` is never `approved` above, whatever the
-                    // mode, a guard or a standing grant says, so its prepare is never skipped.
+                    // mode or a standing grant says, so its prepare is never skipped.
                     let mut asked = call.clone();
                     let mut items = Vec::new();
                     match engine
@@ -1604,7 +1522,6 @@ impl Harness {
                             &desc,
                             &asked,
                             again,
-                            guarded.is_some(),
                             &mut on_event,
                         )
                         .await?
@@ -2383,11 +2300,6 @@ impl Harness {
         memory: Option<&crate::memory::Snapshot<'_>>,
     ) -> Result<Option<Completion>, AgentError> {
         let provider = self.router.provider(role).clone();
-        if self.guard.is_some() && !provider.host_controls_tools() {
-            return Err(AgentError::NotAllowed(
-                "the selected model cannot enforce this execution's permissions".into(),
-            ));
-        }
         let mut repair = repair;
         let started = std::time::Instant::now();
         let mut retries = 0u32;
@@ -2535,7 +2447,6 @@ impl Harness {
         desc: &ark_core::ActionDescriptor,
         call: &ark_model::ToolCall,
         cut_short: bool,
-        every_time: bool,
         on_event: &mut impl FnMut(HarnessEvent),
     ) -> Result<ApprovalReply, AgentError> {
         let gate = match &self.approvals {
@@ -2576,7 +2487,7 @@ impl Harness {
             ),
             agent: None,
             task: None,
-            ask_each_time: desc.ask_each_time || desc.once_a_turn || cut_short || every_time,
+            ask_each_time: desc.ask_each_time || desc.once_a_turn || cut_short,
             person_only: desc.person_only,
             cut_short,
             items: ark_core::ApprovalItem::capped(context.items),

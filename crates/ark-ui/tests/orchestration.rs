@@ -3199,6 +3199,111 @@ async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_change
     assert!(late.to_string().contains("no longer kept"), "{late}");
 }
 
+/// Undo and Redo of a move are read by the asking chat's next turn: where the agent works now.
+/// A move left as it is says nothing (ADR 0175).
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_and_redo_of_a_move_tell_the_asking_chat_where_the_agent_works() {
+    let dir = tempfile::tempdir().unwrap();
+    let area = tempfile::tempdir().unwrap();
+    let to = std::fs::canonicalize(area.path()).unwrap();
+    let to = to.to_string_lossy().into_owned();
+    let folder = to.clone();
+    let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
+        let read: Vec<&str> = req.messages.iter().map(|m| m.content.as_str()).collect();
+        let read = read.join("\n");
+        let results = req
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .count();
+        let call = |name: &str, arguments: Value| Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: format!("c{results}"),
+                name: name.into(),
+                arguments,
+            }],
+            usage: Usage::default(),
+        };
+        let say = |content: String| Completion {
+            content,
+            tool_calls: vec![],
+            usage: Usage::default(),
+        };
+        // A later turn answers with all it read.
+        if read.contains("zzwhere") {
+            return say(read);
+        }
+        match results {
+            _ if !read.contains("zzmove") => say("ok".into()),
+            0 => call("load_action", json!({ "name": "agents.move" })),
+            1 => call(
+                "agents.move",
+                json!({ "agent": "redagro-cmo", "project": "redagro", "folder": folder }),
+            ),
+            _ => say("moved".into()),
+        }
+    }));
+    let (host, _) = the_persons_two_projects(dir.path(), model).await;
+    let mut rx = host.subscribe();
+    let chat = asking_chat(&host, "alfred").await;
+    let turn = |id: &'static str, objective: &'static str| {
+        let (host, chat) = (&host, &chat);
+        async move {
+            host.call(
+                "submit_task",
+                json!({"agent":"alfred","request_id":id,"task":{"objective":objective,"thread":chat}}),
+            )
+            .await
+            .unwrap()["task"]
+            .clone()
+        }
+    };
+
+    let task = turn("m1", "zzmove redagro-cmo").await;
+    let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
+    let first = ask["request"]["items"][0]["chats"][0]["before"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    finished_task(&host, &task).await;
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    let kept = store.list_records("agent_change", None).unwrap();
+    let id = kept[0]["id"].as_str().unwrap().to_string();
+
+    for (redo, request, now) in [(false, "w1", &first), (true, "w2", &to)] {
+        let done = host
+            .call("agent_change_undo", json!({ "change": id, "redo": redo }))
+            .await
+            .unwrap();
+        assert_eq!(done["left"], json!([]), "{done}");
+        let answer = finished_task(&host, &turn(request, "zzwhere").await).await;
+        let line = format!("Redagro CMO works in {now}");
+        assert!(answer.to_string().contains(&line), "{line}: {answer}");
+    }
+
+    // Redo again finds the folder already changed: it is left, and nothing is posted.
+    let posts = || {
+        store
+            .list_events(&format!("session-posts/{chat}"), 0, 100)
+            .unwrap()
+            .len()
+    };
+    let before = posts();
+    let left = host
+        .call("agent_change_undo", json!({ "change": id, "redo": true }))
+        .await
+        .unwrap();
+    assert_eq!(left["left"][0]["kind"], "changed", "{left}");
+    assert_eq!(posts(), before);
+}
+
 /// One card that changes a chat and an agent's scheduled work is one record: Undo puts back both.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_undo_puts_back_a_chat_and_acting_alone_together() {

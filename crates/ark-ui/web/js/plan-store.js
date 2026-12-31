@@ -1,5 +1,5 @@
 // Every task and note this window shows: the boards of the person's projects, read once and
-// shared by Plan, Notes, Now and Search. What was last read is painted at once and read again
+// shared by Tasks, Notes, Now and Search. What was last read is painted at once and read again
 // behind it; a change shows before the runtime answers, and goes back if it is refused.
 
 import { dayFrom, readDue } from "./due.js";

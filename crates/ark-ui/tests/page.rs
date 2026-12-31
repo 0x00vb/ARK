@@ -211,6 +211,25 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
             }
         }));
     }
+    if scenario == "agent-changes" {
+        // The person's words ask for "two"; a comment on that line asks for "three". Each is
+        // written once, then answered.
+        let written = std::sync::Mutex::new(std::collections::HashSet::new());
+        model = Arc::new(
+            MockProvider::new("m", vec![]).with_fallback(move |request| {
+                let commented = request
+                    .messages
+                    .iter()
+                    .any(|m| m.content.contains("main.txt:1\n> two"));
+                let word = if commented { "three\n" } else { "two\n" };
+                if written.lock().unwrap().insert(word) {
+                    call("files.write", json!({ "path": "main.txt", "text": word }))
+                } else {
+                    say("Done.", false)
+                }
+            }),
+        );
+    }
     if scenario == "withdrawn" {
         model = Arc::new(CutOff {
             inner: model,
@@ -228,6 +247,8 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
     }
     let actions = if scenario == "guarded-effect" {
         vec!["message.send"]
+    } else if scenario == "agent-changes" {
+        vec!["files.write"]
     } else {
         vec!["notes.read"]
     };
@@ -298,8 +319,12 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
         || scenario == "drop"
         || scenario == "upload-drafts"
         || scenario == "image-attach"
+        || scenario == "agent-changes"
     {
-        builder = builder.files(true);
+        // An agent's chat writes its file without a question, as in Auto.
+        builder = builder
+            .files(true)
+            .allow_mutate(scenario == "agent-changes");
     }
     if scenario == "analysis" || scenario == "image-failure" || scenario == "restore" {
         let Some(sandbox) = ark_sdk::prelude::ark_exec::Sandbox::native() else {
@@ -525,6 +550,12 @@ window.ark.extensionReady("late");"#
         .await
         .unwrap();
     }
+    // The agent's own folder, in another project than its chat.
+    let own = dir.path().join("own");
+    if scenario == "agent-changes" {
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("main.txt"), "one\n").unwrap();
+    }
     let out = tokio::process::Command::new("node")
         .arg("page.mjs")
         .arg(scenario)
@@ -535,6 +566,7 @@ window.ark.extensionReady("late");"#
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../ark-tools/tests/fixtures/mcp_echo.py"),
         )
+        .env("ARK_TEST_FOLDER", &own)
         .current_dir(web_dir())
         .output()
         .await
@@ -863,6 +895,11 @@ fn call(name: &str, args: Value) -> Completion {
         }],
         usage: Usage::default(),
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_changes_of_an_agents_chat_are_read_commented_and_undone() {
+    drive_app("agent-changes", vec![], Duration::ZERO, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1573,6 +1610,12 @@ async fn a_price_list_comes_in_from_excel() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_works_on_the_persons_lists() {
     drive_app("plugin-lists", vec![], Duration::ZERO, true).await;
+}
+
+/// On a computer in Spanish a list and its add sheet read in Spanish, and a plugin names its tabs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_reads_in_the_persons_language() {
+    drive_app("sections-es", vec![], Duration::ZERO, true).await;
 }
 
 /// A plugin the chat wrote: tried on a copy, added, opened by its link; one that fails goes back

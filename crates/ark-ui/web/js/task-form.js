@@ -1,6 +1,6 @@
 // One task: its title, its description, and a line of properties. The same panel makes it and
-// changes it, in Plan's list, on its board and calendar, and in a note. A task that exists saves
-// each change at once. A task that repeats is a schedule; Plan saves it.
+// changes it, in the Tasks list, on its board and calendar, and in a note. A task that exists saves
+// each change at once. A task that repeats is a schedule; Tasks saves it.
 
 import { h, clear, icon, agentFace } from "./dom.js";
 import { contextMenu } from "./context-menu.js";

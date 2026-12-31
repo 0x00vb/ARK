@@ -2576,6 +2576,43 @@ async fn a_file_git_ignores_only_there_is_asked_about() {
     assert_eq!(there, "here\n", "{r}");
 }
 
+/// Key files stay, and the answer names them, ignored by git or not: never what they hold.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_files_that_stayed_are_named() {
+    let work = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(work.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();
+    std::fs::write(work.path().join(".gitignore"), ".env\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    let next = a
+        .call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    assert_eq!(next["copy"]["keys_stayed"], json!([]), "{next}");
+
+    std::fs::create_dir(work.path().join("deploy")).unwrap();
+    for name in [".env", "deploy/.env.local"] {
+        std::fs::write(work.path().join(name), "TOKEN=not-to-be-said\n").unwrap();
+    }
+    // With nothing else to send, and with something.
+    for text in ["base\n", "next\n"] {
+        std::fs::write(work.path().join("chapter.txt"), text).unwrap();
+        let next = a
+            .call("new_session", json!({ "place": "vps" }))
+            .await
+            .unwrap();
+        let named = json!([".env", "deploy/.env.local"]);
+        assert_eq!(next["copy"]["keys_stayed"], named, "{next}");
+        assert!(!next.to_string().contains("not-to-be-said"), "{next}");
+        assert!(!folder.join(".env").exists());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_refused_there_is_not_recorded_and_the_terminal_opens() {
     let work = tempfile::tempdir().unwrap();
@@ -5368,7 +5405,24 @@ async fn a_file_in_a_chat_of_an_agent_on_the_linked_computer_opens_from_its_fold
         .unwrap_or_else(|e| panic!("the file opens: {e}"));
     assert_eq!(read["text"], "from its folder\n", "{read}");
 
-    // Only a file goes through the project's held chat: a Terminal named by the agent chat does not.
+    // A kept version of its changes goes the same way: the computer is the one that looks.
+    let e = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "artifact", "id": "0" },
+                "operation": { "kind": "artifact", "input": { "id": "0" } },
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !e.contains("no linked chat") && !e.contains("does not match"),
+        "{e}"
+    );
+
+    // Only files and their kept versions go through the project's held chat: a Terminal named by the agent chat does not.
     let e = a
         .call(
             "resource",

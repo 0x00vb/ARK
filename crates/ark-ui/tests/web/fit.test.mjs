@@ -127,7 +127,7 @@ async function answer(page) {
   }, ANSWER);
 }
 
-// The sidebar lists agents, and so Plan and Notes, only when an app draws their chats.
+// The sidebar lists agents, and so Tasks and Notes, only when an app draws their chats.
 const agents = (page) => page.evaluate(() => window.ark.view({ id: "agent", title: "Agent", agentConversation: true, render: () => {} }));
 
 const nav = async (page, label) => {
@@ -137,7 +137,7 @@ const nav = async (page, label) => {
 };
 
 const VIEWS = [
-  ["plan list", "Plan", "List"], ["plan board", "Plan", "Board"], ["plan week", "Plan", "Week"], ["plan month", "Plan", "Month"], ["notes", "Notes"], ["now", "Now"],
+  ["tasks list", "Tasks", "List"], ["tasks board", "Tasks", "Board"], ["tasks week", "Tasks", "Week"], ["tasks month", "Tasks", "Month"], ["notes", "Notes"], ["now", "Now"],
 ];
 
 async function screens(page, widths) {
@@ -155,7 +155,7 @@ async function screens(page, widths) {
       await page.locator("#stage > :not([hidden])").first().waitFor();
       await fits(page, `${id} ${width}`, "#stage");
     }
-    await nav(page, "Plan");
+    await nav(page, "Tasks");
     await page.locator("#stage .seg", { hasText: "List" }).click();
     await page.locator("#stage").getByRole("button", { name: "New", exact: true }).click();
     await page.locator(".pane .task-form").waitFor();

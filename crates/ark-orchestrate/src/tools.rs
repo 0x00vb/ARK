@@ -461,6 +461,129 @@ pub(crate) struct ScheduleOffer {
 }
 
 impl AgentTools {
+    fn not_handed(&self, to: &str, objective: &str, why: impl std::fmt::Display) -> AdapterError {
+        let agents = self.orch.upgrade().map(|orch| orch.titles());
+        not_handed(&called(to, agents.unwrap_or_default()), objective, why)
+    }
+
+    /// `agents.start`. Every failure here is before the work is handed over.
+    async fn start(&self, orch: &Arc<Inner>, input: &Value) -> ark_tools::Result<ActionOutput> {
+        let action = START;
+        let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").trim();
+        if s("objective").is_empty()
+            || s("objective").chars().count() > 8000
+            || s("context").chars().count() > 16000
+        {
+            return Err(AdapterError::bad_input(
+                action,
+                "objective: 1 to 8000 characters; context: at most 16000 characters",
+            ));
+        }
+        let reach = reach_of(orch, s("to"));
+        let (to_name, only_here) = match &reach {
+            Reach::Elsewhere(_) => (s("to").to_string(), false),
+            Reach::Here(name) => (name.clone(), true),
+            Reach::Plain(name) => (name.clone(), false),
+        };
+        let named = match reach {
+            Reach::Elsewhere(named) => Some(named),
+            Reach::Here(_) | Reach::Plain(_) => None,
+        };
+        if let (Some(seam), Some(named)) = (self.reaches_agents.as_ref(), named) {
+            let error = |e: AgentsError| AdapterError::Tool(e.to_string());
+            if !orch.may_use_persons_agents(&self.task, &self.agent, START) {
+                return Err(error(AgentsError::NotPersonTurn));
+            }
+            let request = blake3::hash(
+                &serde_json::to_vec(&(
+                    &self.task,
+                    &named.agent,
+                    &named.project,
+                    s("objective"),
+                    s("context"),
+                ))
+                .map_err(|e| AdapterError::Tool(e.to_string()))?,
+            )
+            .to_hex();
+            let label = format!("{} in {}", named.agent, named.project);
+            let (stand_in, created) = orch
+                .open_stand_in(
+                    &self.agent,
+                    &self.task,
+                    label.clone(),
+                    named.project.clone(),
+                    &TaskSpec::new(s("objective"))
+                        .context(s("context"))
+                        .title(s("title")),
+                )
+                .await
+                .map_err(|e| AdapterError::Tool(e.to_string()))?;
+            if created {
+                if let Err(refused) = seam
+                    .start_in(
+                        &self.asker(orch),
+                        &named,
+                        s("objective"),
+                        s("context"),
+                        &format!("start:{request}"),
+                        &stand_in,
+                    )
+                    .await
+                {
+                    orch.fail_stand_in(&stand_in, refused.to_string()).await;
+                    return Err(error(refused));
+                }
+            }
+            return Ok(ActionOutput::json(json!({
+                "task": stand_in, "agent": label, "independent": true,
+                "comes_back": self.comes_back,
+            })));
+        }
+        let to = match orch.agent_named(&self.agent, &self.task, &to_name) {
+            Ok(to) => to,
+            // A name that matches no agent here may be one on another computer.
+            // A name placed in this project is not looked for anywhere else.
+            Err(words) if only_here => return Err(AdapterError::bad_input(action, words)),
+            Err(words) => match orch.other_named(&self.agent, &self.task, &to_name).await {
+                Some(other) => {
+                    let id = orch
+                        .start_elsewhere(
+                            &self.agent,
+                            &self.task,
+                            &other,
+                            TaskSpec::new(s("objective"))
+                                .context(s("context"))
+                                .title(s("title")),
+                        )
+                        .await
+                        .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                    return Ok(ActionOutput::json(json!({
+                        "task": id, "agent": other.label(), "independent": true,
+                        "comes_back": self.comes_back,
+                    })));
+                }
+                None => {
+                    let hint = self.elsewhere_hint(orch, action, &to_name).await;
+                    return Err(AdapterError::bad_input(action, hint.unwrap_or(words)));
+                }
+            },
+        };
+        let id = orch
+            .start_conversation(
+                &self.agent,
+                &self.task,
+                &to,
+                TaskSpec::new(s("objective"))
+                    .context(s("context"))
+                    .title(s("title")),
+            )
+            .await
+            .map_err(|e| AdapterError::Tool(e.to_string()))?;
+        Ok(ActionOutput::json(
+            json!({ "task": id, "agent": to, "independent": true, "comes_back": self.comes_back }),
+        ))
+    }
+
     /// Who asks, for the seam.
     fn asker(&self, orch: &Inner) -> Asker {
         Asker {
@@ -571,8 +694,9 @@ impl Adapter for AgentTools {
                 "properties": {
                     "name": { "type": "string", "description": "short lowercase name" },
                     "role": { "type": "string" },
-                    "model": { "type": "string", "description": "provider:model (account allowed); omitted inherits this turn" },
+                    "model": { "type": "string", "description": "provider:model (account allowed), or auto if the person wants ARK to choose; omitted inherits this turn" },
                     "reasoning": { "type": "string", "description": "supported effort; omitted inherits unless model changes" },
+                    "work": { "type": "string", "enum": ["plan", "build", "simple", "security"], "description": "what it mostly does; used when model is auto" },
                     "instructions": { "type": "string", "description": "role instructions only; no conversation transcript" }
                 }
             });
@@ -995,126 +1119,18 @@ impl Adapter for AgentTools {
                     "note": "Its result will come back to this chat and you continue then. Tell the person in one short line, and stop."
                 })))
             }
-            START => {
-                if s("objective").is_empty()
-                    || s("objective").chars().count() > 8000
-                    || s("context").chars().count() > 16000
-                {
-                    return Err(AdapterError::bad_input(
-                        action,
-                        "objective: 1 to 8000 characters; context: at most 16000 characters",
-                    ));
-                }
-                let reach = reach_of(&orch, s("to"));
-                let (to_name, only_here) = match &reach {
-                    Reach::Elsewhere(_) => (s("to").to_string(), false),
-                    Reach::Here(name) => (name.clone(), true),
-                    Reach::Plain(name) => (name.clone(), false),
-                };
-                let named = match reach {
-                    Reach::Elsewhere(named) => Some(named),
-                    Reach::Here(_) | Reach::Plain(_) => None,
-                };
-                if let (Some(seam), Some(named)) = (self.reaches_agents.as_ref(), named) {
-                    let error = |e: AgentsError| AdapterError::Tool(e.to_string());
-                    if !orch.may_use_persons_agents(&self.task, &self.agent, START) {
-                        return Err(error(AgentsError::NotPersonTurn));
-                    }
-                    let request = blake3::hash(
-                        &serde_json::to_vec(&(
-                            &self.task,
-                            &named.agent,
-                            &named.project,
-                            s("objective"),
-                            s("context"),
-                        ))
-                        .map_err(|e| AdapterError::Tool(e.to_string()))?,
-                    )
-                    .to_hex();
-                    let label = format!("{} in {}", named.agent, named.project);
-                    let (stand_in, created) = orch
-                        .open_stand_in(
-                            &self.agent,
-                            &self.task,
-                            label.clone(),
-                            named.project.clone(),
-                            &TaskSpec::new(s("objective"))
-                                .context(s("context"))
-                                .title(s("title")),
-                        )
-                        .await
-                        .map_err(|e| AdapterError::Tool(e.to_string()))?;
-                    if created {
-                        if let Err(refused) = seam
-                            .start_in(
-                                &self.asker(&orch),
-                                &named,
-                                s("objective"),
-                                s("context"),
-                                &format!("start:{request}"),
-                                &stand_in,
-                            )
-                            .await
-                        {
-                            orch.fail_stand_in(&stand_in, refused.to_string()).await;
-                            return Err(error(refused));
-                        }
-                    }
-                    return Ok(ActionOutput::json(json!({
-                        "task": stand_in, "agent": label, "independent": true,
-                        "comes_back": self.comes_back,
-                    })));
-                }
-                let to = match orch.agent_named(&self.agent, &self.task, &to_name) {
-                    Ok(to) => to,
-                    // A name that matches no agent here may be one on another computer.
-                    // A name placed in this project is not looked for anywhere else.
-                    Err(words) if only_here => return Err(AdapterError::bad_input(action, words)),
-                    Err(words) => match orch.other_named(&self.agent, &self.task, &to_name).await {
-                        Some(other) => {
-                            let id = orch
-                                .start_elsewhere(
-                                    &self.agent,
-                                    &self.task,
-                                    &other,
-                                    TaskSpec::new(s("objective"))
-                                        .context(s("context"))
-                                        .title(s("title")),
-                                )
-                                .await
-                                .map_err(|e| AdapterError::Tool(e.to_string()))?;
-                            return Ok(ActionOutput::json(json!({
-                                "task": id, "agent": other.label(), "independent": true,
-                                "comes_back": self.comes_back,
-                            })));
-                        }
-                        None => {
-                            let hint = self.elsewhere_hint(&orch, action, &to_name).await;
-                            return Err(AdapterError::bad_input(action, hint.unwrap_or(words)));
-                        }
-                    },
-                };
-                let id = orch
-                    .start_conversation(
-                        &self.agent,
-                        &self.task,
-                        &to,
-                        TaskSpec::new(s("objective"))
-                            .context(s("context"))
-                            .title(s("title")),
-                    )
-                    .await
-                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
-                Ok(ActionOutput::json(
-                    json!({ "task": id, "agent": to, "independent": true, "comes_back": self.comes_back }),
-                ))
-            }
+            START => self
+                .start(&orch, &input)
+                .await
+                .map_err(|error| self.not_handed(s("to"), s("objective"), error)),
             DELEGATE => {
                 let delegates: Vec<String> =
                     self.delegates.iter().map(|(n, _)| n.clone()).collect();
+                let refused =
+                    |why: &dyn std::fmt::Display| self.not_handed(s("to"), s("objective"), why);
                 let to = orch
                     .delegate_named(&self.agent, &delegates, s("to"))
-                    .map_err(|e| AdapterError::bad_input(action, e))?;
+                    .map_err(|e| refused(&e))?;
                 let to = to.as_str();
                 let artifacts: Vec<String> = input
                     .get("artifacts")
@@ -1131,12 +1147,12 @@ impl Adapter for AgentTools {
                     .title(s("title"))
                     .artifacts(artifacts);
                 if spec.objective.is_empty() {
-                    return Err(AdapterError::bad_input(action, "an objective is required"));
+                    return Err(refused(&"an objective is required"));
                 }
                 let wait = input.get("wait").and_then(Value::as_bool).unwrap_or(true);
                 let id = orch
                     .delegate(&self.agent, &self.task, to, spec)
-                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                    .map_err(|e| refused(&e))?;
                 if !wait {
                     return Ok(ActionOutput::json(
                         json!({ "task": id, "agent": to, "state": "queued" }),
@@ -1810,8 +1826,9 @@ impl Adapter for ChatTools {
                     "name": { "type": "string", "description": "short, lowercase, e.g. reviewer" },
                     "role": { "type": "string", "description": "one line on what it does" },
                     "instructions": { "type": "string", "description": "how it works, as a system prompt" },
-                    "model": { "type": "string", "description": "provider:model (account allowed); omitted uses default" },
+                    "model": { "type": "string", "description": "provider:model (account allowed), or auto if the person wants ARK to choose; omitted uses default" },
                     "reasoning": { "type": "string", "description": "supported effort for the selected or default model" },
+                    "work": { "type": "string", "enum": ["plan", "build", "simple", "security"], "description": "what it mostly does; used when model is auto" },
                     "contacts": { "type": "array", "items": { "type": "string" }, "description": "permitted names, including future agents; connect both directions for discussion" },
                     "skills": { "type": "array", "items": { "type": "string" }, "description": "allowed skill names from SKILLS" },
                     "capabilities": {
@@ -1857,14 +1874,16 @@ impl Adapter for ChatTools {
                     .filter(|a| a.state != AgentState::Terminated)
                     .map(|a| (a.name, a.spec.title))
                     .collect();
-                let to = crate::names::resolve(s("to"), &live)
-                    .map_err(|e| AdapterError::bad_input(action, e))?;
+                let refused = |why: &dyn std::fmt::Display| {
+                    not_handed(&called(s("to"), live.clone()), s("objective"), why)
+                };
+                let to = crate::names::resolve(s("to"), &live).map_err(|e| refused(&e))?;
                 let to = to.as_str();
                 let mut spec = TaskSpec::new(s("objective"))
                     .context(s("context"))
                     .title(s("title"));
                 if spec.objective.is_empty() {
-                    return Err(AdapterError::bad_input(action, "an objective is required"));
+                    return Err(refused(&"an objective is required"));
                 }
                 if !s("item").is_empty() {
                     spec = spec.item(s("item"));
@@ -1886,12 +1905,7 @@ impl Adapter for ChatTools {
                 }
                 let (id, joined) = match taken {
                     Some((id, objective)) => (id, Some(objective)),
-                    None => (
-                        self.orch
-                            .submit(to, spec)
-                            .map_err(|e| AdapterError::bad_input(action, e.to_string()))?,
-                        None,
-                    ),
+                    None => (self.orch.submit(to, spec).map_err(|e| refused(&e))?, None),
                 };
                 // In other words than before, it may be other work: say what is under way, and
                 // do not wait for it. The model hands off again if it wants something else.
@@ -2596,6 +2610,28 @@ fn budget_of(input: &Value) -> (Option<crate::Budget>, bool) {
     (Some(cut), clamped)
 }
 
+/// A hand-off that did not happen. The first line is the person's, shown in the chat; the rest
+/// tells the model not to report the work as done.
+fn not_handed(to: &str, objective: &str, why: impl std::fmt::Display) -> AdapterError {
+    AdapterError::Tool(format!(
+        "{to} did not get the work: {}\nNothing was started, so it is not done ({why}). Do not say it was done: tell the person it was not.",
+        crate::brief::clip(objective.lines().next().unwrap_or(""), 80)
+    ))
+}
+
+/// What the person calls the agent written as `to`, among `agents` as (name, title).
+fn called(to: &str, agents: impl IntoIterator<Item = (String, String)>) -> String {
+    let agents: Vec<(String, String)> = agents.into_iter().collect();
+    match crate::names::resolve(to, &agents) {
+        Ok(name) => agents
+            .into_iter()
+            .find(|(n, _)| *n == name)
+            .map(|(n, title)| if title.is_empty() { n } else { title })
+            .unwrap_or(name),
+        Err(_) => crate::brief::clip(to, 40),
+    }
+}
+
 fn result_json(t: &TaskRecord) -> Value {
     json!({
         "task": t.id,
@@ -2881,6 +2917,16 @@ mod tests {
         o.run("alfred", spec).await.unwrap()
     }
 
+    /// The refusal of a turn that is not the person's: `agents.start` also says that the work
+    /// was not handed over.
+    fn not_the_persons(action: &str, said: &str) -> bool {
+        let why = AgentsError::NotPersonTurn.to_string();
+        match action {
+            START => said.contains(&why) && said.contains("did not get the work"),
+            _ => said == why,
+        }
+    }
+
     #[tokio::test]
     async fn agents_list_runs_only_on_the_persons_own_turn() {
         let (_dir, o) = world().await;
@@ -3106,11 +3152,7 @@ mod tests {
             for (action, input) in &calls {
                 match on(&t).run(action, input.clone(), &ctx()).await {
                     Err(AdapterError::Tool(said)) => {
-                        assert_eq!(
-                            said,
-                            AgentsError::NotPersonTurn.to_string(),
-                            "{kind} {action}"
-                        )
+                        assert!(not_the_persons(action, &said), "{kind} {action}: {said}")
                     }
                     other => panic!("{kind} {action}: {:?}", other.map(|o| o.output)),
                 }
@@ -3160,17 +3202,26 @@ mod tests {
             .unwrap();
         assert_eq!(said.output["to"], "bot", "{:?}", said.output);
         assert_eq!(roster.0.load(std::sync::atomic::Ordering::SeqCst), 0);
-        for (action, args) in [
-            (MESSAGE, json!({ "to": "nobody in P", "text": "hi" })),
-            (START, json!({ "to": "nobody in P", "objective": "o" })),
-        ] {
-            let refused = tools.run(action, args, &ctx).await;
-            assert!(
-                matches!(refused, Err(AdapterError::BadInput { .. })),
-                "{action}: {:?}",
-                refused.as_ref().map(|o| &o.output)
-            );
-        }
+        let refused = tools
+            .run(MESSAGE, json!({ "to": "nobody in P", "text": "hi" }), &ctx)
+            .await;
+        assert!(
+            matches!(refused, Err(AdapterError::BadInput { .. })),
+            "{:?}",
+            refused.as_ref().map(|o| &o.output)
+        );
+        let refused = tools
+            .run(
+                START,
+                json!({ "to": "nobody in P", "objective": "o" }),
+                &ctx,
+            )
+            .await;
+        assert!(
+            matches!(&refused, Err(AdapterError::Tool(said)) if said.contains("did not get the work")),
+            "{:?}",
+            refused.as_ref().map(|o| &o.output)
+        );
         assert_eq!(roster.0.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(far.0.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
@@ -3245,7 +3296,7 @@ mod tests {
         ] {
             match on(&own).run(action, input, &ctx()).await {
                 Err(AdapterError::Tool(said)) => {
-                    assert_eq!(said, AgentsError::NotPersonTurn.to_string(), "{action}")
+                    assert!(not_the_persons(action, &said), "{action}: {said}")
                 }
                 other => panic!("{action}: {:?}", other.map(|o| o.output)),
             }

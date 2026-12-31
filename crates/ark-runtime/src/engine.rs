@@ -66,7 +66,6 @@ pub struct Engine {
     continues: Vec<String>,
     /// What the agent said when it made the calls this engine runs ([`narrating`](Engine::narrating)).
     narration: Option<String>,
-    guard: Option<Arc<dyn crate::guard::CallGuard>>,
     /// The folder every project folder must be inside ([`set_work_root`](Engine::set_work_root)).
     /// Shared with every engine made from this one, so it holds in all of them.
     work_root: Arc<std::sync::OnceLock<std::path::PathBuf>>,
@@ -135,16 +134,6 @@ fn descriptor_fingerprint(descriptor: &ark_core::ActionDescriptor) -> Result<Str
 }
 
 impl Engine {
-    pub fn guarded(&self, guard: Arc<dyn crate::guard::CallGuard>) -> Self {
-        let mut engine = self.clone();
-        engine.guard = Some(crate::guard::narrow(engine.guard.take(), guard));
-        engine
-    }
-
-    pub fn call_guard(&self) -> Option<Arc<dyn crate::guard::CallGuard>> {
-        self.guard.clone()
-    }
-
     /// Apply trusted external-effect outcomes before any model answer is stored or shown. A
     /// tool can report an unconfirmed effect that must not be turned into a success claim by
     /// prose. A later confirmed marker for the same id supersedes it.
@@ -199,7 +188,6 @@ impl Engine {
             owner: None,
             continues: Vec::new(),
             narration: None,
-            guard: None,
             work_root: Arc::default(),
             assigning: Arc::default(),
         }
@@ -225,7 +213,6 @@ impl Engine {
             owner: self.owner.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
-            guard: self.guard.clone(),
             work_root: self.work_root.clone(),
             assigning: self.assigning.clone(),
         }
@@ -259,7 +246,6 @@ impl Engine {
             owner: self.owner.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
-            guard: self.guard.clone(),
             work_root: self.work_root.clone(),
             assigning: self.assigning.clone(),
         }
@@ -1074,14 +1060,7 @@ impl Engine {
                 "only a change can await approval".into(),
             ));
         }
-        let input = self.action_input(project, input)?;
-        if let Some(guard) = &self.guard {
-            if let crate::guard::Verdict::Refuse(reason) =
-                guard.check(action, &input, Some(&descriptor))
-            {
-                return Err(AgentError::NotAllowed(reason));
-            }
-        }
+        let input = self.resolve_artifact_arg(project, input);
         let mut invocation = Invocation::new(action, descriptor.risk, input);
         invocation.status = InvocationStatus::PendingApproval;
         invocation.descriptor = Some(descriptor_fingerprint(&descriptor)?);
@@ -1089,25 +1068,6 @@ impl Engine {
         invocation.narration = self.narration.clone();
         self.store.create_invocation(project, &invocation)?;
         Ok(invocation)
-    }
-
-    fn action_input(
-        &self,
-        project: &ProjectId,
-        mut input: serde_json::Value,
-    ) -> Result<serde_json::Value, AgentError> {
-        if self.guard.is_some() {
-            if let Some(needle) = input.get("artifact").and_then(serde_json::Value::as_str) {
-                let artifact = self
-                    .store
-                    .resolve_artifact(project, needle.trim_start_matches("art:"))?
-                    .ok_or_else(|| AgentError::ArtifactNotFound(needle.into()))?;
-                input["artifact"] = serde_json::Value::String(artifact.id.to_string());
-            }
-            Ok(input)
-        } else {
-            Ok(self.resolve_artifact_arg(project, input))
-        }
     }
 
     pub(crate) fn deny_pending(
@@ -1164,13 +1124,6 @@ impl Engine {
             return Err(AgentError::NotAllowed(
                 "the pending action changed since it was reviewed".into(),
             ));
-        }
-        if let Some(guard) = &self.guard {
-            if let crate::guard::Verdict::Refuse(reason) =
-                guard.check(&pending.action, &pending.input, Some(&descriptor))
-            {
-                return Err(AgentError::NotAllowed(reason));
-            }
         }
         let request = crate::approval::ApprovalRequest {
             invocation: Some(pending.id.clone()),
@@ -1279,7 +1232,7 @@ impl Engine {
         authorization: ActionAuthorization<'_>,
         fence: Option<Arc<dyn ark_tools::CommitFence>>,
     ) -> Result<Invocation, AgentError> {
-        let (allow_mutate, guarded_approval, pending) = match authorization {
+        let (allow_mutate, reviewed, pending) = match authorization {
             ActionAuthorization::Direct(allow) => (allow, false, None),
             ActionAuthorization::Reviewed { approved, pending } => {
                 (approved, true, pending.cloned())
@@ -1311,7 +1264,7 @@ impl Engine {
             }
             pending.clone()
         } else {
-            let input = self.action_input(project, input)?;
+            let input = self.resolve_artifact_arg(project, input);
             let mut invocation = Invocation::new(action, desc.risk, input);
             invocation.descriptor = Some(descriptor_fingerprint(&desc)?);
             invocation.work = self.work.clone();
@@ -1324,23 +1277,7 @@ impl Engine {
             inv.consumed.push(ArtifactId(a.to_string()));
         }
 
-        let allow_mutate = match &self.guard {
-            Some(guard) => match guard.check(action, &input, Some(&desc)) {
-                crate::guard::Verdict::Refuse(reason) => {
-                    return Err(AgentError::NotAllowed(reason))
-                }
-                crate::guard::Verdict::Ask if desc.risk != RiskTier::Mutate => {
-                    return Err(AgentError::NotAllowed(
-                        "this operation has no guarded approval route".into(),
-                    ))
-                }
-                crate::guard::Verdict::Ask => guarded_approval && allow_mutate,
-                crate::guard::Verdict::Allow => {
-                    !desc.person_only || (guarded_approval && allow_mutate)
-                }
-            },
-            None => allow_mutate && !desc.person_only || guarded_approval && allow_mutate,
-        };
+        let allow_mutate = allow_mutate && (reviewed || !desc.person_only);
         if desc.risk == RiskTier::Mutate && !allow_mutate {
             inv.status = InvocationStatus::PendingApproval;
             self.store.create_invocation(project, &inv)?;
@@ -1350,13 +1287,6 @@ impl Engine {
         inv.status = InvocationStatus::Running;
         inv.pid = Some(std::process::id());
         inv.pid_start = crate::process::own_start();
-        let mut reservation = self
-            .guard
-            .clone()
-            .map(|guard| crate::guard::Reservation::new(guard, project.clone(), inv.clone()));
-        if let Some(reservation) = &mut reservation {
-            reservation.prepare().map_err(AgentError::NotAllowed)?;
-        }
         if let Some(pending) = &pending {
             if !self.store.transition_invocation(project, pending, &inv)? {
                 return Err(AgentError::NotAllowed(
@@ -1365,9 +1295,6 @@ impl Engine {
             }
         } else {
             self.store.create_invocation(project, &inv)?;
-        }
-        if let Some(reservation) = &mut reservation {
-            reservation.started().map_err(AgentError::NotAllowed)?;
         }
 
         let publication_intent = Arc::new(ark_tools::AtomicPublicationIntent::default());
@@ -1402,11 +1329,6 @@ impl Engine {
                         .ok_or(ark_store::StoreError::ImmutableConflict)?
                 }
             };
-            if let Some(reservation) = &mut reservation {
-                reservation
-                    .finish(&terminal)
-                    .map_err(AgentError::NotAllowed)?;
-            }
             return Ok(terminal);
         }
         match outcome {
@@ -1426,9 +1348,6 @@ impl Engine {
         }
 
         self.store.put_invocation(project, &inv)?;
-        if let Some(reservation) = &mut reservation {
-            reservation.finish(&inv).map_err(AgentError::NotAllowed)?;
-        }
         Ok(inv)
     }
 

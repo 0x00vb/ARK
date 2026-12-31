@@ -511,7 +511,18 @@ impl ArkUi {
     /// socket is mode 0600, its folder is made 0700 when missing and refused when others can
     /// write to it, a socket left by a stopped process is replaced, and one that answers means
     /// a server is already there. The socket file is removed when serving stops.
-    pub async fn serve(mut self, addr: &str) -> anyhow::Result<()> {
+    pub async fn serve(self, addr: &str) -> anyhow::Result<()> {
+        self.serve_with_host(addr, |_| Ok(())).await
+    }
+
+    /// [`serve`](Self::serve), handing the live [`Host`] to a consumer coordinator once the
+    /// listener is up, as [`run_desktop_with_host`](Self::run_desktop_with_host) does for the
+    /// window. It runs inside the runtime and must not block: serving waits for it. A runtime
+    /// served with a one-time token that joins another, now or later, also dials it.
+    pub async fn serve_with_host<F>(mut self, addr: &str, opened: F) -> anyhow::Result<()>
+    where
+        F: FnOnce(Arc<Host>) -> anyhow::Result<()>,
+    {
         if self.start.session.is_none() {
             self.start.resume = true;
         }
@@ -530,9 +541,22 @@ impl ArkUi {
                 );
             }
         }
-        let (served, mut task) =
-            serve::serve(host.clone(), assets, addr, access, entry, account_pairing).await?;
+        // Saved tokens' listener dials a joined runtime itself.
+        let dials = matches!(access, Access::Tokens(_));
+        let (served, mut task) = serve::serve(
+            host.clone(),
+            assets.clone(),
+            addr,
+            access,
+            entry,
+            account_pairing,
+        )
+        .await?;
         println!("{}", served.url);
+        if !dials {
+            tokio::spawn(dial_once_joined(host.clone(), assets));
+        }
+        opened(host.clone())?;
         let why = tokio::select! {
             why = stop_signal() => why,
             _ = &mut task => return Ok(()),
@@ -603,33 +627,7 @@ impl ArkUi {
         let opened = tauri::async_runtime::block_on(async move {
             let (host, assets) = self.open().await?;
             opened(host.clone())?;
-            // A window whose runtime joins another dials it (ADR 0138), also when it joins
-            // after the window opened (a sign-in, ADR 0147). The dial runs with a server's
-            // accept loop, which hands each of its streams to this runtime checked against its
-            // saved tokens; the loopback address that loop also listens on takes only those
-            // tokens too.
-            let store = host.store_root();
-            tauri::async_runtime::spawn(dial::once_joined(
-                store.clone(),
-                std::time::Duration::from_secs(2),
-                {
-                    let (host, assets) = (host.clone(), assets.clone());
-                    move || async move {
-                        if let Err(e) = serve::serve(
-                            host,
-                            assets,
-                            "127.0.0.1:0",
-                            Access::Tokens(access::Tokens::in_store(&store)),
-                            None,
-                            None,
-                        )
-                        .await
-                        {
-                            tracing::error!("this window cannot dial the runtime it joined: {e:#}");
-                        }
-                    }
-                },
-            ));
+            tauri::async_runtime::spawn(dial_once_joined(host.clone(), assets.clone()));
             Ok::<_, anyhow::Error>((host, assets))
         });
         match opened {
@@ -652,6 +650,34 @@ impl ArkUi {
             }
         }
     }
+}
+
+/// A runtime that joins another dials it (ADR 0138), also when it joins after it opened (a
+/// sign-in, ADR 0147). The dial runs with a server's accept loop, which hands each of its
+/// streams to this runtime checked against its saved tokens; the loopback address that loop
+/// also listens on takes only those tokens too. For a window, and for a runtime served with
+/// a one-time token.
+async fn dial_once_joined(host: Arc<Host>, assets: Arc<Assets>) {
+    let store = host.store_root();
+    dial::once_joined(
+        store.clone(),
+        std::time::Duration::from_secs(2),
+        move || async move {
+            if let Err(e) = serve::serve(
+                host,
+                assets,
+                "127.0.0.1:0",
+                Access::Tokens(access::Tokens::in_store(&store)),
+                None,
+                None,
+            )
+            .await
+            {
+                tracing::error!("cannot dial the runtime it joined: {e:#}");
+            }
+        },
+    )
+    .await
 }
 
 /// Resolves when the process is told to stop: ctrl+c, or SIGTERM (what a deploy, a container

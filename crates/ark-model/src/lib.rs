@@ -28,6 +28,7 @@ pub mod mock;
 mod ollama;
 mod openai;
 mod opencode_go;
+pub mod pick;
 mod ready;
 mod reply;
 pub mod resilience;
@@ -453,12 +454,6 @@ pub type TextSink<'a> = &'a (dyn Fn(&str) + Send + Sync);
 /// A model backend. One required method; everything else is translation inside the impl.
 #[async_trait]
 pub trait Provider: Send + Sync {
-    /// All tool execution is returned to the host. Native provider tools cannot run.
-    /// Composite providers must require this from every possible execution branch.
-    fn host_controls_tools(&self) -> bool {
-        false
-    }
-
     /// An immutable view bound to this conversation. `None` keeps this provider unchanged.
     /// Wrappers forward binding and preserve their shared accounting state.
     fn for_conversation(
@@ -624,6 +619,13 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
     }
 }
 
+/// One model of a chain already decided ([`pick`]): nothing is added to it.
+pub fn build_link(spec: &str) -> Result<std::sync::Arc<dyn Provider>> {
+    let (provider, model) = session::split_spec(spec);
+    let model = (!model.is_empty()).then(|| model.to_string());
+    Ok(std::sync::Arc::from(build_one(provider, model)?))
+}
+
 fn build_one(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
     if which.contains('~') {
         let account = accounts::get(which)?.ok_or_else(|| {
@@ -632,6 +634,10 @@ fn build_one(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
         return accounts::build(account, model.unwrap_or_default());
     }
     match which {
+        pick::AUTO => Err(ProviderError::Api {
+            provider: "model".into(),
+            detail: "\"ARK chooses\" works for an agent; choose a model here.".into(),
+        }),
         "" => Err(ProviderError::Api {
             provider: "model".into(),
             detail: format!(

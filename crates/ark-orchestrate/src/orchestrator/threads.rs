@@ -1471,10 +1471,8 @@ impl Inner {
         let lane = self.thread_lane(agent, thread);
         // A conversation with a model of its own runs on it (ADR 0152).
         let own = Session::open(&self.engine, thread)?.and_then(|s| s.model().map(str::to_string));
-        let models = self
-            .models
-            .resolve(&lane, own.as_deref().or(record.spec.model.as_deref()))
-            .await?;
+        let model = own.as_deref().or(record.spec.model.as_deref());
+        let models = self.models_of(&lane, model, Some(&record.spec)).await?;
         if let Some(s) = &models.session {
             let weak = self.me.clone();
             let name = agent.to_string();

@@ -2891,7 +2891,7 @@ async function nowTicket(page) {
   const ticket = async () => (await page.evaluate(() => window.ark.call("board"))).items.find((w) => w.title === "Put the new prices on the site");
   assert.deepEqual([(await ticket()).state, (await ticket()).owner], ["doing", "writer"], "at work on the board too");
   await shot(page, "now-ticket-working");
-  await page.getByRole("region", { name: "Today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
+  await page.getByRole("region", { name: "Done today" }).locator(".now-item, .now-row", { hasText: "Put the new prices" }).first().waitFor();
   assert.equal((await ticket()).state, "done");
   await panel.getByText("Reading the price list, then I update the page.").waitFor();
   await shot(page, "now-ticket-done");
@@ -4015,6 +4015,97 @@ async function agentConversations(page, fromNewChat = false) {
 scenarios["agent-conversations-consumer"] = page => agentConversations(page);
 scenarios["named-agent-chat"] = page => agentConversations(page, true);
 
+// An agent's chat drawn as an app draws it (`ark.chatView` with `fileLocation`): the chat is in
+// the window's project, the work in the agent's own folder. Its changes open, a comment on a line
+// reaches the agent, and Restore and Undo change the file and nothing else.
+scenarios["agent-changes"] = async (page) => {
+  await page.locator("#app.ready").waitFor();
+  await page.evaluate(async (folder) => {
+    const ark = window.ark;
+    const location = ark.summary().location;
+    await ark.call("spawn_agent", { spec: { name: "scout", allow_mutate: true } });
+    await ark.call("agent_folder", { agent: "scout", project: location.project, path: folder });
+    const { conversation } = await ark.call("agent_conversation_start", { agent: "scout" });
+    const files = { ...location, session: conversation };
+    const tasks = [];
+    let view;
+    const draw = async () => {
+      const turns = [];
+      for (const id of tasks) {
+        const r = await ark.call("task", { task: id });
+        const done = r.task.state === "done";
+        turns.push({
+          key: `task:${id}`, input: r.task.objective, activity: r.feed.flatMap((row) => row.activity || []),
+          ...(done ? { answer: r.task.result } : { working: { label: "Working", since: Date.now() } }),
+        });
+        if (!done) setTimeout(draw, 200);
+      }
+      view.render(turns);
+    };
+    const send = async (text) => {
+      const { task } = await ark.call("submit_task", { agent: "scout", task: { objective: text, thread: conversation } });
+      tasks.push(task);
+      await draw();
+    };
+    ark.view({ id: "agent-chat", agentConversation: true, resourceScoped: true, title: "Scout", icon: "chat", render(el, params, scoped) {
+      view = scoped.chatView(el, {
+        chat: () => ({ id: "scout-chat", runtime: location.runtime, project: location.project }),
+        location: () => location,
+        fileLocation: () => files,
+        submit: (text, { context } = {}) => void send([text, context?.text].filter(Boolean).join("\n\n")).then(() => context?.sent()),
+        call: (key, id) => scoped.call("task_call", { task: key.replace(/^task:/, ""), call: id }),
+      });
+      return {
+        conversation: () => ({ surface: el.querySelector(".chat-view"), title: "Scout", location: { ...location, session: "" } }),
+        dispose: () => view.dispose(),
+      };
+    } });
+    ark.openView("agent-chat");
+    window.probe = { read: () => ark.at(files).call("file_read", { path: "main.txt" }).then((r) => r.text) };
+    await send("Make main.txt say two");
+  }, process.env.ARK_TEST_FOLDER);
+
+  const chat = page.locator(".chat-view");
+  const changes = page.locator(".turn-diff");
+  const lines = () => changes.locator(".git-ln .git-code").allInnerTexts();
+  const onDisk = (want) => page.waitForFunction(async (w) => (await window.probe.read()) === w, want);
+
+  await chat.locator(".turn-changes").first().click();
+  await changes.locator(".git-ln").first().waitFor();
+  assert.deepEqual(await lines(), ["one", "two"]);
+
+  await changes.locator("button.git-ln", { hasText: "two" }).click();
+  await changes.getByRole("textbox", { name: "Comment" }).fill("Say three instead.");
+  await page.keyboard.press("Enter");
+  await chat.getByText("1 comment").waitFor();
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `agent-changes-comment-${scheme}`);
+  }
+  await chat.locator(".composer textarea").fill("Fix it");
+  await page.keyboard.press("Enter");
+
+  await chat.locator(".turn").nth(1).locator(".turn-changes").click();
+  await changes.locator(".git-ln", { hasText: "three" }).waitFor();
+  assert.deepEqual(await lines(), ["two", "three"]);
+  await onDisk("three\n");
+
+  await changes.getByRole("button", { name: "Restore main.txt" }).click();
+  await onDisk("two\n");
+  const undo = changes.getByRole("button", { name: "Undo restore of main.txt" });
+  await undo.waitFor();
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `agent-changes-restored-${scheme}`);
+  }
+  await undo.click();
+  await onDisk("three\n");
+  for (const scheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await shot(page, `agent-changes-${scheme}`);
+  }
+};
+
 // A section as a chart: what each mark says, its rows and the way back, by mouse and by keyboard.
 scenarios["section-chart"] = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);
@@ -4790,6 +4881,72 @@ scenarios["plugin-lists"] = async (page) => {
   await side.waitFor();
   await row("Drill").waitFor();
   assert.equal(await rowOf("Loans").count(), 0, "back as it was");
+};
+
+// On a computer in Spanish a list, its add sheet and its empty states read in Spanish, a plugin's
+// tabs say what it calls them over lists that keep their names, and English reads as before.
+scenarios["sections-es"] = async (page) => {
+  const es = await (await page.context().browser().newContext({ locale: "es-AR", viewport: { width: 1180, height: 800 } })).newPage();
+  await es.goto(url);
+  await es.waitForFunction(() => window.ark?.summary()?.location?.project);
+  const project = await es.evaluate(() => window.ark.summary().location.project);
+  const op = (op, input = {}) => es.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
+  const make = async (shape) => { const { offer, shape: made } = await op("offer", { proposal: "new", shape: { id: "new", ...shape } }); await op("save", { offer: offer.id }); return made.id; };
+  const view = es.locator(".sect:visible"), button = (name) => view.getByRole("button", { name, exact: true }).first(), toast = es.locator("#toast");
+  const says = (words) => es.getByText(words, { exact: true }).first().waitFor();
+
+  await make({ title: "Clientes", fields: [{ id: "name", label: "Nombre", kind: "text" }, { id: "kind", label: "Tipo", kind: "choice", options: [{ id: "a", label: "Fijo" }] }] });
+  await es.locator(".side-row", { hasText: "Clientes" }).click();
+  await says("Todavía no hay nada en Clientes");
+  for (const name of ["Nuevo", "Importar", "Más"]) await button(name).waitFor();
+  assert.equal(await view.locator(".sect-find").getAttribute("placeholder"), "Buscar");
+  await shot(es, "lista-vacia");
+
+  await button("Nuevo").click();
+  await view.getByRole("group", { name: "Nuevo en Clientes" }).waitFor();
+  await button("Guardar").waitFor();
+  await button("Cancelar").waitFor();
+  await shot(es, "agregar");
+  await es.keyboard.type("Ana Paz");
+  await button("Guardar").click();
+  const row = view.locator(".sect-row", { hasText: "Ana Paz" });
+  await row.waitFor();
+  for (const name of ["Lista", "Tablero"]) await button(name).waitFor();
+  await shot(es, "lista");
+  await view.locator(".sect-find").fill("zzz");
+  await es.getByText(/^No hay resultados para .*zzz/).first().waitFor();
+  await button("Borrar búsqueda").click();
+  await row.focus();
+  await es.keyboard.press("Delete");
+  await toast.getByText("Se eliminó Ana Paz").waitFor();
+  await toast.getByRole("button", { name: "Deshacer" }).waitFor();
+
+  // A list made in English keeps its name, and the tab says what the plugin calls it.
+  await make({ title: "Tools", fields: [{ id: "a", label: "Name", kind: "text" }, { id: "b", label: "Copies", kind: "number", min: "0" }] });
+  await es.locator(".side-row", { hasText: "Tools" }).waitFor();
+  const plugin = desk("1");
+  for (const table of plugin.tables) table.fields = table.fields.filter((f) => f.kind !== "money"); // No currency to choose.
+  ["Herramientas", "Préstamos"].forEach((tab, i) => { plugin.tables[i].tab = tab; });
+  await es.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
+  await es.locator(".pl-sheet").getByRole("button", { name: "Add Lending desk" }).click();
+  const tabs = es.locator(".pl-page:visible").getByRole("tablist");
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
+  assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Herramientas", "Préstamos"]);
+  await tabs.getByRole("tab", { name: "Herramientas", exact: true }).click();
+  await shot(es, "pestanas");
+  const lists = (await op("list")).sections.map((s) => s.section);
+  assert.ok(["Tools", "Loans"].every((title) => lists.some((l) => l.title === title)), "the lists keep their names");
+  // One the person named says their name.
+  const loans = lists.find((l) => l.title === "Loans");
+  const { offer } = await op("offer", { proposal: "edit", section: loans.id, base_rev: loans.rev, changes: [{ change: "set_title", title: "Fiados" }] });
+  await op("save", { offer: offer.id });
+  await tabs.getByRole("tab", { name: "Fiados", exact: true }).waitFor();
+
+  // Any other language reads as before.
+  await page.locator(".side-row", { hasText: "Clientes" }).click();
+  const english = page.locator(".sect:visible");
+  for (const name of ["New", "More"]) await english.getByRole("button", { name, exact: true }).first().waitFor();
+  assert.equal(await english.locator(".sect-find").getAttribute("placeholder"), "Search");
 };
 
 /// The chat offers the plugin of the guide (`plugins.offer`), and one whose code fails.

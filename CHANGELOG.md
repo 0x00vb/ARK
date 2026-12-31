@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).
 - While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
 - An agent that waits for a long command goes on the moment it ends: it can wait 15 minutes on the command itself, not 5.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.

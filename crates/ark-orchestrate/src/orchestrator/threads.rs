@@ -1599,28 +1599,7 @@ mod tests {
     fn state(tasks: Vec<TaskRecord>) -> State {
         let mut st = State::default();
         for record in tasks {
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                record.id.clone(),
-                TaskRt {
-                    handed_before: Vec::new(),
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record,
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(record.id.clone(), TaskRt::new(record));
         }
         st
     }

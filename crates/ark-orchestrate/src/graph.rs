@@ -142,6 +142,9 @@ pub struct TaskNode {
     /// The question it waits for the person to answer (ADR 0036).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
+    /// What the agent is writing now, whole: the words its live text goes on from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub writing: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +195,12 @@ fn agent_id(name: &str) -> String {
 
 fn task_id(id: &str) -> String {
     format!("task:{id}")
+}
+
+/// Tasks only; waiting for the person shows as `question`.
+fn tasks_waited_for(waiting_for: &[String]) -> Vec<String> {
+    let tasks = waiting_for.iter().filter(|w| !w.starts_with('@'));
+    tasks.cloned().collect()
 }
 
 pub(crate) fn build(inner: &Inner) -> Graph {
@@ -267,13 +276,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 after: r.after.clone(),
                 state: r.state,
                 waiting_on: r.waiting_on.clone(),
-                // Tasks only; waiting for the person shows as `question`.
-                waiting_for: t
-                    .waiting_for
-                    .iter()
-                    .filter(|w| !w.starts_with('@'))
-                    .cloned()
-                    .collect(),
+                waiting_for: tasks_waited_for(&t.waiting_for),
                 attempts: r.attempts,
                 max_attempts: r.max_attempts,
                 elapsed_ms: r.elapsed_ms(),
@@ -295,6 +298,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 started_ms: r.started_ms,
                 finished_ms: r.finished_ms,
                 question: r.question.clone().filter(|q| q.open()),
+                writing: t.writing.text().to_string(),
             }
         })
         .collect();

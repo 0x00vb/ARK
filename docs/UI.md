@@ -273,8 +273,8 @@ front-end uses the same.
 | `summary` | Session, model, project or context changed |
 | `files_changed` | Files of a project changed without a tool call: a restore or files added (`project`, `paths`) |
 | `ext` | An app handler's `emitter.emit` |
-| `orch` | An orchestration event: `event` (an `OrchEvent`), `line` and `tone` (its timeline line, from `ark_interact::orchestration::event_line`), `activity` (for an agent's runtime event, what the conversation would show; none for steps and context reports) |
-| `orch_text` | Text an agent is writing: `project`, `task`, `agent`, `text`. Live only: not numbered, not replayed after a reconnect, not sent to native clients; the result is in the graph |
+| `orch` | An orchestration event: `event` (an `OrchEvent`; `said` is what the agent said before this action, live and in `task`'s `feed` and `orch_events` alike), `line` and `tone` (its timeline line, from `ark_interact::orchestration::event_line`), `activity` (for an agent's runtime event, what the conversation would show; none for steps and context reports) |
+| `orch_text` | Text an agent is writing: `project`, `task`, `agent`, `text`, `from` (how much of the same words came before, in UTF-16 units). Live only: not numbered, not replayed after a reconnect, not sent to native clients; the graph has the words so far (a task's `writing`) and the result |
 
 App scripts following these with `ark.on("ark:…")` see every chat's turn events, the ones in
 the background too: compare `msg.session` with `ark.summary().session.id` to keep to the open chat.

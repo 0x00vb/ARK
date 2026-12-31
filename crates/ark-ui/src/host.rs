@@ -225,16 +225,17 @@ fn write_dictation_chunk(
     Ok(upload.next)
 }
 
-fn orch_text(project: &str, task: &str, agent: &str, text: &str) -> Value {
-    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text })
+fn orch_text(project: &str, task: &str, agent: &str, text: &str, from: Option<usize>) -> Value {
+    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text, "from": from })
 }
 
 /// Pass the orchestrator's events to every window as `{kind: "orch", event, line, tone,
 /// activity}`: the line a task's timeline shows for it (none for events a timeline leaves
 /// out), and for an agent's runtime event the activity the conversation would show for it
 /// (none for bookkeeping such as steps and context reports). An agent's streamed text goes as
-/// `{kind: "orch_text", project, task, agent, text}`, live only: it is not numbered or kept,
-/// and a window that misses it reads the result from the graph.
+/// `{kind: "orch_text", project, task, agent, text, from}`, live only: it is not numbered or kept,
+/// and a window that misses some (`from` is past what it has) reads the graph's `writing`. What
+/// it said before an action is on that action's event (`event.said`), stored ones included.
 async fn forward_orchestration(
     feed: Arc<Feed>,
     labels: Labels,
@@ -251,7 +252,7 @@ async fn forward_orchestration(
                     event: HarnessEvent::TextDelta { text },
                 } = &ev.kind
                 {
-                    feed.send_live(orch_text(&ev.project, task, agent, text));
+                    feed.send_live(orch_text(&ev.project, task, agent, text, ev.text_from));
                     continue;
                 }
                 // A result posted into a chat: shown there live, like its turns.
@@ -306,7 +307,7 @@ async fn forward_attention(
                     .is_empty()
             {
                 host.feed
-                    .send_live(orch_text(&ev.project, task, agent, text));
+                    .send_live(orch_text(&ev.project, task, agent, text, ev.text_from));
             }
             continue;
         }

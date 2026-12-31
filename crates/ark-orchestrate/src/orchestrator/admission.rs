@@ -201,27 +201,10 @@ impl Orchestrator {
                     step: None,
                 }
             });
-        state.tasks.entry(task.id.clone()).or_insert_with(|| {
-            let (done, _) = watch::channel(task.state.is_final());
-            TaskRt {
-                handed_before: Vec::new(),
-                execution_lease: None,
-                execution_model: None,
-                acts_alone: false,
-                record: task.clone(),
-                cancel: CancelToken::new(),
-                stop: None,
-                done,
-                slots: Default::default(),
-                waiting_for: Vec::new(),
-                delegations: 0,
-                answer: None,
-                answered: Default::default(),
-                recovering: false,
-                steering: None,
-                active: tokio::time::Instant::now(),
-            }
-        });
+        state
+            .tasks
+            .entry(task.id.clone())
+            .or_insert_with(|| TaskRt::new(task.clone()));
         drop(state);
         self.inner.start(&task.id)?;
         Ok(submission.receipt)
@@ -828,28 +811,9 @@ impl Inner {
                 });
             }
             if let Some(task) = task {
-                let (done, _) = watch::channel(false);
-                state.tasks.insert(
-                    task.id.clone(),
-                    TaskRt {
-                        handed_before: Vec::new(),
-                        execution_lease: None,
-                        execution_model: None,
-                        acts_alone: false,
-                        record: task.clone(),
-                        cancel: CancelToken::new(),
-                        stop: None,
-                        done,
-                        slots: Default::default(),
-                        waiting_for: Vec::new(),
-                        delegations: 0,
-                        answer: None,
-                        answered: Default::default(),
-                        recovering: false,
-                        steering: None,
-                        active: tokio::time::Instant::now(),
-                    },
-                );
+                state
+                    .tasks
+                    .insert(task.id.clone(), TaskRt::new(task.clone()));
                 self.emit(EventKind::TaskCreated {
                     task: task.id.clone(),
                     owner: task.owner,

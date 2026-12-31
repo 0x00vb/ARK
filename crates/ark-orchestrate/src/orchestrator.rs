@@ -78,6 +78,7 @@ pub use threads::{
     agent_chat_scope, agent_threads, agent_threads_with, latest_thread_preview, person_tasks,
     persons_own, project_tasks, AgentThread, PartState, ThreadPart,
 };
+pub(crate) mod words;
 mod work;
 mod work_snapshot;
 pub use moving::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
@@ -1211,7 +1212,9 @@ impl Orchestrator {
 
     /// Stored events after `seq`, oldest first.
     pub fn events(&self, after: u64, limit: usize) -> Result<Vec<OrchEvent>, OrchError> {
-        self.inner.events_after(after, limit)
+        let mut out = self.inner.events_after(after, limit)?;
+        self.inner.recall_words(&mut out)?;
+        Ok(out)
     }
 
     /// Every stored event of one task: its lifecycle, its agent's runtime events, the
@@ -1225,6 +1228,7 @@ impl Orchestrator {
             after = last.seq;
             out.extend(batch.into_iter().filter(|e| e.kind.concerns_task(task)));
         }
+        self.inner.recall_words(&mut out)?;
         Ok(out)
     }
 
@@ -1816,6 +1820,31 @@ pub(crate) struct TaskRt {
     steering: Option<Steering>,
     /// When its run, or one of a task it delegated, last did something.
     active: tokio::time::Instant,
+    pub writing: words::Writing,
+}
+
+impl TaskRt {
+    fn new(record: TaskRecord) -> Self {
+        TaskRt {
+            execution_lease: None,
+            execution_model: None,
+            acts_alone: false,
+            cancel: CancelToken::new(),
+            stop: None,
+            done: watch::channel(record.state.is_final()).0,
+            slots: Default::default(),
+            waiting_for: Vec::new(),
+            delegations: 0,
+            answer: None,
+            answered: Default::default(),
+            recovering: false,
+            handed_before: Vec::new(),
+            steering: None,
+            active: tokio::time::Instant::now(),
+            writing: Default::default(),
+            record,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2090,10 +2119,16 @@ impl Inner {
     // ---- persistence and events --------------------------------------------------
 
     pub(crate) fn emit(&self, kind: EventKind) {
+        self.emit_words(kind, None, None);
+    }
+
+    fn emit_words(&self, kind: EventKind, said: Option<String>, text_from: Option<usize>) {
         let mut ev = OrchEvent {
             seq: 0,
             at_ms: now_ms(),
             project: self.project.id.to_string(),
+            said,
+            text_from,
             kind,
         };
         if ev.kind.stored() {
@@ -3243,26 +3278,12 @@ impl Inner {
                 if r.state.is_final() {
                     retired_leases.extend(execution_lease.take());
                 }
-                let (done, _) = watch::channel(r.state.is_final());
                 st.tasks.insert(
                     r.id.clone(),
                     TaskRt {
                         execution_lease,
-                        execution_model: None,
-                        acts_alone: false,
-                        record: r,
-                        cancel: CancelToken::new(),
-                        stop: None,
-                        done,
-                        slots: Default::default(),
-                        waiting_for: Vec::new(),
-                        delegations: 0,
-                        answer: None,
-                        answered: Default::default(),
                         recovering,
-                        handed_before: Vec::new(),
-                        steering: None,
-                        active: tokio::time::Instant::now(),
+                        ..TaskRt::new(r)
                     },
                 );
             }
@@ -4043,28 +4064,7 @@ impl Inner {
             if let Some((board, by)) = made_board {
                 self.emit(EventKind::Board { board, by });
             }
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                id.clone(),
-                TaskRt {
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record: record.clone(),
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    handed_before: Vec::new(),
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(id.clone(), TaskRt::new(record.clone()));
             if let Some(parent) = parent.and_then(|p| st.tasks.get_mut(p)) {
                 parent.record.children.push(id.clone());
                 self.save_task(&parent.record);
@@ -4125,6 +4125,12 @@ impl Inner {
                 Err(error) => Final::failed(format!("could not read the retained result: {error}")),
             };
             if f.end.is_some() {
+                // What is left of its words is its answer.
+                if f.result.is_some() {
+                    if let Some(t) = me.state.lock().unwrap().tasks.get_mut(&id) {
+                        t.writing.clear();
+                    }
+                }
                 me.end_work(&id).await;
             }
             let task = me
@@ -5836,11 +5842,13 @@ impl Inner {
         // The task a part was split from, when what the part spends puts it over its limit.
         let mut parent_over = None;
         let mut unattended_tokens = 0u64;
+        let (mut said, mut from) = (None, None);
         {
             let mut st = self.state.lock().unwrap();
             parent = Self::split_from(&st, task);
             let scheduled = Self::is_scheduled(&st, task);
             if let Some(t) = st.tasks.get_mut(task) {
+                (said, from) = t.writing.hear(&ev);
                 let r = &mut t.record;
                 match &ev {
                     HarnessEvent::Step { .. } => r.usage.steps += 1,
@@ -5978,11 +5986,12 @@ impl Inner {
         if let Some(r) = save {
             self.save_task(&r);
         }
-        self.emit(EventKind::Agent {
+        let kind = EventKind::Agent {
             task: task.to_string(),
             agent: agent.to_string(),
             event: ev,
-        });
+        };
+        self.emit_words(kind, said, from);
         // First the task: at its limit it ends, and its parts with it.
         if let Some((limit, parent)) = parent_over {
             self.limit(&parent, limit);
@@ -7400,28 +7409,7 @@ impl Inner {
             if let Some((board, by)) = made_board {
                 self.emit(EventKind::Board { board, by });
             }
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                id.clone(),
-                TaskRt {
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record: record.clone(),
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    handed_before: Vec::new(),
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(id.clone(), TaskRt::new(record.clone()));
             if let Some(w) = linked {
                 self.emit(EventKind::Work {
                     item: w,

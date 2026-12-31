@@ -440,6 +440,7 @@ async fn an_agents_task_reads_as_a_chat() {
     assert_eq!(text["task"], task.as_str());
     assert_eq!(text["agent"], "scribe");
     assert!(text.get("seq").is_none(), "live only: {text}");
+    assert_eq!(text["from"], 0);
     let ask = wait_for(&mut rx, "agent approval", |v| v["kind"] == "approval").await;
     host.call(
         "approve",
@@ -466,6 +467,15 @@ async fn an_agents_task_reads_as_a_chat() {
         .find(|m| m["activity"]["kind"] == "tool")
         .unwrap_or_else(|| panic!("no tool row in {feed:?}"));
     assert_eq!(tool["activity"]["call"], "c");
+    assert_eq!(tool["event"]["said"], "Saving the notes now.");
+    let said = feed.iter().filter(|m| !m["event"]["said"].is_null());
+    assert_eq!(said.count(), 1, "once, and the answer is the result");
+    let past = host
+        .call("orch_events", json!({ "after": 0, "limit": 600 }))
+        .await
+        .unwrap();
+    let past = past.as_array().unwrap();
+    assert!(past.iter().any(|m| m["event"] == tool["event"]));
     assert!(
         feed.iter()
             .all(|m| m["event"]["event"]["type"] != "text_delta"),

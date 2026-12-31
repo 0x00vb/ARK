@@ -248,8 +248,8 @@ fn last_call(o: &Orchestrator, task: &str) -> ToolCallRecord {
         .unwrap()
         .tool_calls
         .into_iter()
-        .rfind(|c| c.action == "agents.list")
-        .expect("the model called agents.list")
+        .rfind(|c| ["agents.list", "agents.usage"].contains(&c.action.as_str()))
+        .expect("the model called an agents read")
 }
 
 /// What the last `agents.list` call of `task` gave.
@@ -271,6 +271,32 @@ fn loads_then_lists() -> Vec<Completion> {
         call("agents.list", json!({})),
         answer("Alfred and two bots."),
     ]
+}
+
+#[tokio::test]
+async fn the_persons_own_turn_reads_how_much_of_each_plan_is_used() {
+    let m = Seen::new(
+        "m",
+        vec![
+            call("load_action", json!({ "name": "agents.usage" })),
+            call("agents.usage", json!({})),
+            answer("Nothing used yet."),
+        ],
+    );
+    let (_dir, ark, o) = setup(m.clone());
+    o.set_persons_agents(Roster::of(Ok(everyone())));
+    alfred(&o).await;
+    let t = o
+        .run("alfred", said("how much of my plan is used?"))
+        .await
+        .unwrap();
+    assert!(t.error.is_none(), "{:?}", t.error);
+
+    assert!(m.indexed(0, "agents.usage"));
+    assert_eq!(last_call(&o, &t.id).ok, Some(true));
+    let output = output_of(&ark, &o, &t.id);
+    assert!(output["today"].is_i64(), "{output}");
+    assert!(output["plans"].is_array(), "{output}");
 }
 
 #[tokio::test]

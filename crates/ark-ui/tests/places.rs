@@ -1187,6 +1187,8 @@ async fn the_model_picker_of_a_held_chat_reads_the_accounts_of_its_computer() {
     assert_eq!(accounts, json!([]), "the server's accounts");
     let usage = a.call("subscription_usage", json!({})).await.unwrap();
     assert!(usage.is_array(), "{usage}");
+    let plan = a.call("plan_usage", json!({})).await.unwrap();
+    assert!(plan["plans"].is_array(), "{plan}");
 }
 
 /// A far Browser pane asks every 250 ms and a call over the link may take 8 s. While the

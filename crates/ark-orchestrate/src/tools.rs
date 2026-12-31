@@ -48,6 +48,7 @@ pub const WORK_LATER: &str = "work.later";
 pub const START: &str = "agents.start";
 pub const OPEN_CHAT: &str = "agents.open_chat";
 pub const AGENTS_LIST: &str = "agents.list";
+pub const AGENTS_USAGE: &str = "agents.usage";
 pub const AGENTS_PERMISSIONS: &str = "agents.permissions";
 pub const AGENTS_MOVE: &str = "agents.move";
 pub const SCHEDULE: &str = "agents.schedule";
@@ -845,6 +846,14 @@ impl Adapter for AgentTools {
                 )
                 .volatile(),
             );
+            v.push(
+                ActionDescriptor::new(
+                    AGENTS_USAGE,
+                    "how much of each AI plan (Claude, Codex) the person has used on this computer: each window's percent used, when it resets and, in `runs_out`, when it ends if that is before the reset (Unix seconds); and the share of ARK's use by agent (none: chats that ran no task), model and local day. Use outside ARK or on their other computers counts in the percentage, not in the shares",
+                    RiskTier::Observe,
+                )
+                .volatile(),
+            );
         }
         if self.manages_agents.is_some() {
             v.push(
@@ -1068,6 +1077,17 @@ impl Adapter for AgentTools {
                 } else {
                     json!({ "agents": agents, "more": more })
                 }))
+            }
+            AGENTS_USAGE => {
+                if self.lists_agents.is_none() {
+                    return Err(AdapterError::UnknownAction(action.to_string()));
+                }
+                if !orch.is_own_turn_of(&self.task, &self.agent) {
+                    return Err(AdapterError::Tool(AgentsError::NotPersonTurn.to_string()));
+                }
+                let report = crate::plan_usage::current(&orch.engine.store)
+                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                Ok(ActionOutput::json(json!(report)))
             }
             AGENTS_PERMISSIONS | AGENTS_MOVE => {
                 let seam = if action == AGENTS_MOVE {

@@ -992,7 +992,8 @@ impl Host {
             | "model_account_reconnect"
             | "model_account_remove"
             | "model_account_usage"
-            | "subscription_usage" => {
+            | "subscription_usage"
+            | "plan_usage" => {
                 let chat = self.shown_held()?;
                 Some(
                     self.on_place(&chat, &format!("chat_{method}"), params.clone())

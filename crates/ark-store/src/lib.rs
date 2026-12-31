@@ -1740,7 +1740,70 @@ impl Store {
     }
 }
 
+/// One model call ARK kept: a task agent's from the event streams, a chat's from its turn
+/// traces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptModelCall {
+    /// The project and name of the task agent; `None` for a chat that ran no task.
+    pub agent: Option<(String, String)>,
+    pub at_ms: u64,
+    pub model: String,
+    pub prompt_tokens: u64,
+    pub cached_tokens: u64,
+    pub completion_tokens: u64,
+}
+
 impl Store {
+    /// Every model call kept since `since_ms`, of every project. A call of a chat is dated by
+    /// its turn: a trace's own times are relative to it.
+    pub fn model_calls_since(&self, since_ms: u64) -> Result<Vec<KeptModelCall>> {
+        const AGENTS: &str = "SELECT substr(stream, 6), json_extract(json,'$.agent'),
+                json_extract(json,'$.at_ms'), json_extract(json,'$.event.model'),
+                json_extract(json,'$.event.usage.prompt_tokens'),
+                json_extract(json,'$.event.usage.cached_tokens'),
+                json_extract(json,'$.event.usage.completion_tokens')
+            FROM events
+            WHERE stream LIKE 'orch:%' AND instr(json, '\"model_call\"') > 0
+              AND json_extract(json,'$.event.type') = 'model_call'
+              AND json_extract(json,'$.at_ms') >= ?1";
+        const CHATS: &str = "SELECT NULL, NULL,
+                CAST(strftime('%s', json_extract(t.json,'$.at')) AS INTEGER) * 1000,
+                json_extract(c.value,'$.event.model'),
+                json_extract(c.value,'$.event.usage.prompt_tokens'),
+                json_extract(c.value,'$.event.usage.cached_tokens'),
+                json_extract(c.value,'$.event.usage.completion_tokens')
+            FROM session_turns t
+            JOIN turn_traces r ON r.session_id = t.session_id AND r.idx = t.idx,
+                json_each(r.json, '$.events') c
+            WHERE CAST(strftime('%s', json_extract(t.json,'$.at')) AS INTEGER) * 1000 >= ?1
+              AND json_extract(c.value,'$.event.type') = 'model_call'";
+        let db = self.db.lock().unwrap();
+        let mut out = Vec::new();
+        for query in [AGENTS, CHATS] {
+            let mut statement = db.prepare(query)?;
+            let rows = statement.query_map([since_ms as i64], |r| {
+                let number = |i| {
+                    r.get::<_, Option<i64>>(i)
+                        .map(|n| n.unwrap_or(0).max(0) as u64)
+                };
+                let project: Option<String> = r.get(0)?;
+                let agent: Option<String> = r.get(1)?;
+                Ok(KeptModelCall {
+                    agent: project.zip(agent),
+                    at_ms: number(2)?,
+                    model: r.get(3)?,
+                    prompt_tokens: number(4)?,
+                    cached_tokens: number(5)?,
+                    completion_tokens: number(6)?,
+                })
+            })?;
+            for row in rows {
+                out.push(row?);
+            }
+        }
+        Ok(out)
+    }
+
     // ---- records ------------------------------------------------------------
 
     /// Insert or replace a typed record (opaque JSON owned by the caller). `kind` names the

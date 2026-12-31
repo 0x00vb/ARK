@@ -50,6 +50,7 @@ mod orchestrator;
 pub mod others;
 mod participants;
 pub mod persons_agents;
+pub mod plan_usage;
 mod plugin_tools;
 mod record;
 pub mod schedule;

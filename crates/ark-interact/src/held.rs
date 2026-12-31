@@ -42,6 +42,7 @@ pub const CHAT_CALLS: &[&str] = &[
     "chat_model_account_remove",
     "chat_model_account_usage",
     "chat_subscription_usage",
+    "chat_plan_usage",
     "chat_setup",
     "chat_key",
     "chat_worker_offers",

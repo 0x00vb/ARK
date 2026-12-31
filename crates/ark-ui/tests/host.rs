@@ -341,6 +341,9 @@ async fn approvals_travel_through_the_protocol() {
         .await
         .is_err());
     assert!(project_call(&host, "state", json!({})).await.is_ok());
+    // The plan report is a read: nothing used in a new store.
+    let plan = host.call("plan_usage", json!({})).await.unwrap();
+    assert_eq!(plan["plans"], json!([]), "{plan}");
     // Subscription usage is a read: a list, empty until a CLI reports.
     assert!(host
         .call("subscription_usage", json!({}))

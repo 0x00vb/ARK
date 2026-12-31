@@ -6673,6 +6673,10 @@ impl Host {
             "vault_restore" => Ok(json!(self
                 .kept_vault()?
                 .restore(serde_json::from_value(params["item"].clone())?)?)),
+            // How much of each plan is used, and who in ARK used it.
+            "plan_usage" => Ok(json!(ark_interact::ark_orchestrate::plan_usage::current(
+                &self.engine.store
+            )?)),
             // What the subscription CLIs last reported about their accounts' usage limits.
             "subscription_usage" => Ok(serde_json::to_value(
                 ark_interact::ark_sdk::prelude::ark_model::subscription_usage(),
@@ -7854,6 +7858,9 @@ impl Host {
                 self.model_account_call(method.trim_start_matches("chat_"), params)
                     .await
             }
+            "chat_plan_usage" => Ok(json!(ark_interact::ark_orchestrate::plan_usage::current(
+                &self.engine.store
+            )?)),
             "chat_subscription_usage" => Ok(serde_json::to_value(
                 ark_interact::ark_sdk::prelude::ark_model::subscription_usage(),
             )?),

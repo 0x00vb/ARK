@@ -100,6 +100,26 @@ pub fn usage_of(account: &str) -> Option<SubscriptionUsage> {
     report.and_then(CachedUsage::current)
 }
 
+/// When `window` is used up at the pace it goes, in Unix seconds, if that is before it
+/// resets. The pace is the higher of the average since the window began and the last day's,
+/// where `recent_share` is the part of ARK's calls in the window made in the last 24 hours.
+/// `None` also when the window has no length or reset, is full or over, or has only started.
+pub fn runs_out(window: &UsageWindow, recent_share: Option<f64>, now: u64) -> Option<u64> {
+    let (length, resets_at) = (u64::from(window.minutes?) * 60, window.resets_at?);
+    let elapsed = now.checked_sub(resets_at.checked_sub(length)?)?;
+    if now >= resets_at || elapsed < length / 10 || elapsed == 0 {
+        return None;
+    }
+    let used = f64::from(window.used_percent);
+    if used <= 0.0 || used >= 100.0 {
+        return None;
+    }
+    let average = used / elapsed as f64;
+    let recent = recent_share.map_or(0.0, |share| used * share / elapsed.min(86_400) as f64);
+    let out = now + ((100.0 - used) / average.max(recent)) as u64;
+    (out < resets_at).then_some(out)
+}
+
 pub(crate) fn record(u: SubscriptionUsage) {
     LATEST.lock().unwrap().insert(
         u.account.clone(),
@@ -291,6 +311,51 @@ mod tests {
         hit["rateLimitReachedType"] = json!("primary");
         assert!(from_codex(&hit).unwrap().limited);
         assert!(from_codex(&Value::Null).is_none());
+    }
+
+    const DAY: u64 = 86_400;
+    const NOW: u64 = 1_000 * DAY;
+
+    /// A week window that began `gone` seconds ago.
+    fn week(used_percent: u32, gone: u64) -> UsageWindow {
+        UsageWindow {
+            bucket: None,
+            minutes: Some(10080),
+            used_percent,
+            resets_at: Some(NOW + 7 * DAY - gone),
+        }
+    }
+
+    #[test]
+    fn day_four_at_84_percent_warns() {
+        let out = runs_out(&week(84, 3 * DAY), None, NOW).unwrap();
+        assert!(out > NOW && out < NOW + DAY, "{out}");
+    }
+
+    #[test]
+    fn a_pace_that_lasts_until_the_reset_does_not_warn() {
+        assert_eq!(runs_out(&week(30, 3 * DAY), None, NOW), None);
+    }
+
+    #[test]
+    fn a_burst_today_counts_more_than_the_average() {
+        assert_eq!(runs_out(&week(40, 3 * DAY), Some(0.2), NOW), None);
+        let out = runs_out(&week(40, 3 * DAY), Some(0.9), NOW).unwrap();
+        assert!(out < NOW + 2 * DAY, "{out}");
+    }
+
+    #[test]
+    fn no_estimate_for_a_window_that_just_began_or_is_over() {
+        assert_eq!(runs_out(&week(20, 3_600), None, NOW), None);
+        assert!(runs_out(&week(20, DAY), None, NOW).is_some());
+        assert_eq!(runs_out(&week(100, 3 * DAY), None, NOW), None);
+        assert_eq!(runs_out(&week(84, 8 * DAY), None, NOW), None);
+        let mut open = week(84, 3 * DAY);
+        open.minutes = None;
+        assert_eq!(runs_out(&open, None, NOW), None);
+        let mut open = week(84, 3 * DAY);
+        open.resets_at = None;
+        assert_eq!(runs_out(&open, None, NOW), None);
     }
 
     #[test]

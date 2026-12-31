@@ -518,6 +518,7 @@ mod tests {
             "chat_model_account_remove",
             "chat_model_account_usage",
             "chat_subscription_usage",
+            "chat_plan_usage",
             "copy_put",
             "copy_pack",
             "copy_part",

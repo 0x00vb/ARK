@@ -651,6 +651,20 @@ test("Search lists agents' chats, a running one too, and nothing from a hidden f
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
 }, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
 
+// An agent's chat in a folder is also one of that folder's chats, and its finished work is a row of
+// its own. Either one opened it as ARK's, with the box writing to ARK.
+for (const [from, words] of [["the folder's chats", "chapter one"], ["finished work", "quantities"]]) {
+  test(`Search opens an agent's chat as the agent's, found by ${from}`, () => fixture(async (page, { control, emit }) => {
+    control.attention = { notes: [], away: [], items: [{ id: "finished/t1/1", kind: "finished", project: "b", title: "Count them", agent: "Writer", line: "Done", at_ms: now, done: { chat: "default-Writer", said: "quantities counted", files: [], seen: true } }] };
+    await emit({ kind: "attention" });
+    await page.waitForTimeout(400);
+    await searchRows(page);
+    await page.locator(".palette-input").fill(words);
+    await page.keyboard.press("Enter");
+    await page.getByText("Chat with Writer first", { exact: true }).waitFor({ timeout: 4000 });
+  }, { conversations: searchConversations, general: [{ id: "default-Writer", title: "Chapter one", turns: 2, updated_at: iso(0), project: "b", project_name: "Folder B" }] }));
+}
+
 // An agent on another computer keeps its chats there, and this computer has no record of them. Search
 // lists them by name and opens one there; it said "Some results are not available" before.
 test("Search lists an agent on another computer and opens its chat there", () => fixture(async (page, { control }) => {

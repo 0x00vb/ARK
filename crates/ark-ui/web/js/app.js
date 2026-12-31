@@ -2552,14 +2552,16 @@ async function searchChats({ scope = null, words = "" } = {}) {
         let chats;
         try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
         return chats.filter(row => row.turns > 0 || row.mark).map(row => ({
-          title: row.title, description: entry.twin && entry.project_name ? `${entry.label} · ${entry.project_name}` : entry.label, chat: row.id, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
+          title: row.title, description: entry.twin && entry.project_name ? `${entry.label} · ${entry.project_name}` : entry.label, chat: row.id, agentIn: entry.project, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
           open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project }) : openAgentRow(entry, row),
         }));
       };
       // Four at a time: an agent on another computer answers over the network.
       for (let i = 0; i < agents.length; i += 4) groups.push(...await Promise.all(agents.slice(i, i + 4).map(chatsOf)));
       if (generation !== searchGeneration) return;
-      items = groups.flat().sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
+      // An agent's chat is also one of its folder's chats: only the agent's row opens it as its own.
+      const found = groups.flat(), agentsOwn = new Set(found.filter(item => item.agentIn).map(item => `${item.agentIn}/${item.chat}`));
+      items = found.filter(item => !item.session || !agentsOwn.has(`${item.project.id}/${item.chat}`)).sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
       lastFound = { runtime: searchRuntime, items };
       loadState = "ready";
       paint();

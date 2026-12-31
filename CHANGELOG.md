@@ -33,6 +33,7 @@
 - The changes of an agent's chat open when the agent works in its own folder: the diff, a comment on a line and Restore work, not "Could not read the changes".
 - Sending a project to another computer names the files with keys it left behind (the first 3, then how many more), never what they hold.
 - After Undo or Redo of an agent's move, the chat that asked for it says which folder the agent works in, so its next answer no longer names the old one.
+- A Search result that is an agent's chat opens it as the agent's, with its name and its box writing to it, not to ARK.
 
 ## [0.89.1] - 2026-12-30
 

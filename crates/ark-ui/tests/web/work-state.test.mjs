@@ -69,6 +69,7 @@ async function fixture(run, { empty = false, coarse = false, remote = false, cho
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "context") return { total: 0, budget: 64000 };
     if (method === "dictation_status") return { status: "unavailable" };
+    if (method === "plan_usage") return { plans: [] };
     if (method === "resource") {
       const key = `${params.ref.kind}:${params.operation.kind}`;
       const results = { "project:focus": {}, "project:grants": [], "project:skills": [], "project:board": null, "project:schedules": [], "process:processes": [] };

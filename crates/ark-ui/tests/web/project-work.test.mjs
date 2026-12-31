@@ -84,6 +84,7 @@ async function fixture(run, { boot = false, searchProjects = false, holdHello = 
       eventTimers.add(timer);
       return null;
     },
+    plan_usage: () => ({ plans: [] }),
     open_session: async params => {
       assert.equal(params.id, "chat-b");
       summary.session = { ...sessions[1] };

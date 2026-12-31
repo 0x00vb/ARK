@@ -39,6 +39,7 @@ async function fixture(run, { width = 1100, coarse = false } = {}) {
     if (method === "places") return { here: "This computer", places: [] };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
+    if (method === "plan_usage") return { plans: [] };
     if (method === "context") return { total: 0, budget: 64000 };
     if (method === "send" || method === "chat_send" || method === "steer") return { started: true, queued: true };
     if (method === "resource") {

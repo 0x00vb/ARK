@@ -268,6 +268,7 @@ async function fixture(run, { viewport = { width: 1100, height: 760 }, scheme = 
     if (method === "places") return { here: "This computer", places: [] };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
+    if (method === "plan_usage") return { plans: [] };
     if (method === "context") return { total: 0, budget: 64000 };
     if (method === "send" || method === "chat_send" || method === "steer") return { started: true, queued: true };
     if (method === "new_session") return null;

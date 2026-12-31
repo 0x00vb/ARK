@@ -35,6 +35,7 @@ async function fixture(run, { chatFiles = true } = {}) {
     if (method === "places") return { here: "This computer", places: [] };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
+    if (method === "plan_usage") return { plans: [] };
     if (method === "context") return { total: 0, budget: 64000 };
     if (method === "resource") {
       const { operation } = params;

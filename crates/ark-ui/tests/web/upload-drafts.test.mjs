@@ -36,6 +36,7 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
     if (method === "places") return { here: "This computer", places: [] };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
+    if (method === "plan_usage") return { plans: [] };
     if (method === "context") return { total: 0, budget: 64000 };
     if (["open_session", "open_project"].includes(method)) {
       current = method === "open_session" ? chats.find(c => c.id === params.id) : chats.find(c => c.project === params.id);

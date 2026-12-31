@@ -287,7 +287,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
         entry.view = view;
       }
       entry.sig = sig;
-      entry.turn = { ...turn, key };
+      // A copy: the app may add to the list it gave.
+      entry.turn = { ...turn, key, activity: [...(turn.activity || [])] };
       sync(entry, turn);
       const node = entry.view.el;
       // A command's report stays after the turn it followed.

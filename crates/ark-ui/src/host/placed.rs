@@ -79,6 +79,11 @@ impl Placed {
     }
 }
 
+/// Where an agent lives: its computer's runtime and the project there.
+fn agent_location(runtime: &str, project: &str) -> Value {
+    json!({ "runtime": runtime, "project": project })
+}
+
 impl Host {
     pub(super) fn placed_get(&self, project: &str, agent: &str) -> Option<Placed> {
         placed_read(&self.engine.store, project, agent)
@@ -441,15 +446,29 @@ impl Host {
                 "online": self.links.state(&placed.place) == Some(State::Ok),
                 "mirror": placed.mirror,
                 "session": placed.session,
-                "location": chat.map(|c| ResourceLocation {
-                    runtime: if c.runtime.is_empty() { runtime } else { c.runtime },
-                    project: c.remote_project,
-                    session: c.session,
+                "location": chat.map(|c| {
+                    let runtime = if c.runtime.is_empty() { &runtime } else { &c.runtime };
+                    let mut at = agent_location(runtime, &c.remote_project);
+                    at["session"] = json!(c.session);
+                    at
                 }),
             }));
         }
         self.show_moves(list);
         list.sort_by_key(|row| std::cmp::Reverse(row["updated_ms"].as_u64().unwrap_or(0)));
+        Ok(rows)
+    }
+
+    /// [`Self::all_agents_placed`] for a phone: an agent of this computer also says where it
+    /// lives, so a phone paired with it and with its team can tell both rows are one agent.
+    pub(crate) async fn client_agent_rows(self: &Arc<Self>) -> anyhow::Result<Value> {
+        let mut rows = self.all_agents_placed().await?;
+        let here = ark_interact::held::runtime_id(&self.engine);
+        for row in rows.as_array_mut().into_iter().flatten() {
+            if row.get("place").is_none() {
+                row["location"] = agent_location(&here, row["project"].as_str().unwrap_or(""));
+            }
+        }
         Ok(rows)
     }
 

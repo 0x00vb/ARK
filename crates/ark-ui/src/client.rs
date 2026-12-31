@@ -463,22 +463,36 @@ pub(crate) async fn projects(host: &Arc<Host>) -> anyhow::Result<ark_protocol::P
 }
 
 pub(crate) async fn computers(host: &Arc<Host>) -> anyhow::Result<ark_protocol::ComputersSnapshot> {
-    Ok(computers_of(Host::here_name(), &host.other_places()))
+    Ok(computers_of(
+        Host::here_name(),
+        &host.other_places(),
+        &host.computers_that_joined(),
+    ))
 }
 
 /// This computer, then each linked one with how it is. `state` is the word of the link's state.
 fn computers_of(
     here: &str,
     linked: &[ark_interact::links::Shown],
+    joined: &[ark_interact::links::Shown],
 ) -> ark_protocol::ComputersSnapshot {
-    use ark_interact::links::State;
     let mut computers = vec![ark_protocol::ComputerSummary {
         name: here.to_string(),
-        state: State::Ok.word().into(),
+        state: ark_interact::links::State::Ok.word().into(),
         project_terminal: true,
         unavailable_reason: None,
     }];
-    computers.extend(linked.iter().map(|place| ark_protocol::ComputerSummary {
+    computers.extend(linked.iter().map(computer_summary));
+    ark_protocol::ComputersSnapshot {
+        here: here.to_string(),
+        computers,
+        joined: joined.iter().map(computer_summary).collect(),
+    }
+}
+
+fn computer_summary(place: &ark_interact::links::Shown) -> ark_protocol::ComputerSummary {
+    use ark_interact::links::State;
+    ark_protocol::ComputerSummary {
         name: place.name.clone(),
         state: place.state.word().into(),
         project_terminal: place.project_terminal,
@@ -487,10 +501,6 @@ fn computers_of(
             (State::Ok, false) => Some("Update ARK on this computer".into()),
             _ => Some("This computer is not answering".into()),
         },
-    }));
-    ark_protocol::ComputersSnapshot {
-        here: here.to_string(),
-        computers,
     }
 }
 
@@ -816,7 +826,7 @@ mod tests {
             shown("e", State::Refused, true),
             shown("f", State::TooOld, false),
         ];
-        let snapshot = serde_json::to_string(&computers_of("This Mac", &linked)).unwrap();
+        let snapshot = serde_json::to_string(&computers_of("This Mac", &linked, &[])).unwrap();
         let ours =
             r#"{"name":"This Mac","state":"ok","projectTerminal":true,"unavailableReason":null}"#;
         let down = r#""unavailableReason":"This computer is not answering""#;

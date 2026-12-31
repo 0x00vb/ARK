@@ -565,6 +565,13 @@
         },
         "here": {
           "type": "string"
+        },
+        "joined": {
+          "description": "The computers that joined this runtime: they take no new chat from it, so they are\nnot in `computers`. Older runtimes leave it out.",
+          "items": {
+            "$ref": "#/$defs/ComputerSummary"
+          },
+          "type": "array"
         }
       },
       "required": [

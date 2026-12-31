@@ -2863,6 +2863,19 @@ impl Host {
             .collect()
     }
 
+    /// The computers that joined this runtime as linked, each with how it is.
+    pub(crate) fn computers_that_joined(&self) -> Vec<ark_interact::links::Shown> {
+        let joined = self
+            .computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default();
+        self.links()
+            .shown()
+            .into_iter()
+            .filter(|l| joined.contains(&l.name))
+            .collect()
+    }
+
     /// The questions of `joined_places` offer once or no.
     pub(crate) fn once_or_no_from_joined(&self, items: &mut [ark_interact::attention::Item]) {
         let joined = self.joined_places();

@@ -599,6 +599,96 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     );
 }
 
+/// What a phone paired with the runtime at `url`, whose store is `store`, reads at `path`.
+async fn phone_get(store: &Path, url: &str, path: &str) -> Value {
+    let phone = Tokens::in_store(store)
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    ark_os::http::client()
+        .get(format!("{url}{path}"))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+/// A phone paired with a computer and with its team reads the same `location` for one agent
+/// from both, and every computer that joined, one with no agents and no answer included.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_computers() {
+    let (a, b, c) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let hub = hub(a.path()).await;
+    let (laptop, laptop_url) = computer_at(b.path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    join(b.path(), &hub.url, &code, "macbook").await.unwrap();
+    let code = invite(&hub).await;
+    join(c.path(), &hub.url, &code, "studio").await.unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("macbook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+    let scout = |answer: &Value| {
+        answer["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "scout")
+            .cloned()
+    };
+
+    let mut team = Value::Null;
+    assert!(
+        until(30, async || {
+            team = phone_get(a.path(), &hub.url, "/client/v1/agents").await;
+            scout(&team).is_some_and(|row| row["location"].is_object())
+        })
+        .await,
+        "{team}"
+    );
+    let direct = phone_get(b.path(), &laptop_url, "/client/v1/agents").await;
+    let (own, placed) = (scout(&direct).unwrap(), scout(&team).unwrap());
+    let there = laptop.call("hello", json!({})).await.unwrap()["runtime"].clone();
+    assert_eq!(
+        own["location"],
+        json!({ "runtime": there, "project": own["project"] }),
+        "{direct}"
+    );
+    for field in ["runtime", "project"] {
+        assert_eq!(placed["location"][field], own["location"][field], "{team}");
+    }
+
+    let listed = phone_get(a.path(), &hub.url, "/client/v1/computers").await;
+    let joined: Vec<(&str, bool)> = listed["joined"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the joined computers are listed: {listed}"))
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap(), c["state"] == "ok"))
+        .collect();
+    assert_eq!(joined, [("macbook", true), ("studio", false)], "{listed}");
+    assert_eq!(placed["online"], true);
+    assert_eq!(
+        listed["computers"].as_array().unwrap().len(),
+        1,
+        "a new chat still runs only here: {listed}"
+    );
+}
+
 /// The phone's tasks are the page's: a linked computer's are listed once and changed there, and
 /// one that stops answering holds nothing up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

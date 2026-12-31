@@ -357,6 +357,16 @@ pub trait Adapter: Send + Sync {
     /// end: what was kept for it may go, and what a stopped one left running ends.
     fn task_ended(&self, _task: &str, _stopped: bool) {}
 
+    /// `output`, a stored result of one of these actions, with what was cut out of it, for
+    /// `get_evidence`. Default: the stored result is all there is.
+    fn whole_output(
+        &self,
+        _action: &str,
+        _output: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        None
+    }
+
     /// A few words on what its actions are for, shown beside their names in the tool index a
     /// model reads before it loads any schema ("run a project's commands: tests, builds").
     /// Default: none, the names alone.
@@ -485,6 +495,15 @@ impl Registry {
         out
     }
 
+    /// A stored result as it was before it was cut ([`Adapter::whole_output`]).
+    pub fn whole_output(
+        &self,
+        action: &str,
+        output: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        self.adapter_for(action)?.whole_output(action, output)
+    }
+
     /// What the person is asked about before an action runs (see [`Adapter::prepare`]).
     pub async fn prepare(
         &self,
@@ -564,6 +583,9 @@ impl Adapter for Filtered {
             return Err(AdapterError::UnknownAction(action.to_string()));
         }
         self.inner.run(action, input, ctx).await
+    }
+    fn whole_output(&self, action: &str, output: &serde_json::Value) -> Option<serde_json::Value> {
+        self.inner.whole_output(action, output)
     }
 }
 

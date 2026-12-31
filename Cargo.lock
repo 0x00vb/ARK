@@ -520,6 +520,7 @@ name = "ark-proc"
 version = "0.89.1"
 dependencies = [
  "ark-core",
+ "ark-model",
  "ark-os",
  "ark-runtime",
  "ark-tools",

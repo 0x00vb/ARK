@@ -40,6 +40,7 @@
 - A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
 - Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).
 - What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).
+- When a command's result is cut, `get_evidence` on it now reads the missing lines for as long as the command is kept; after that the cut line says to run it again. Before, it only returned the cut text.
 - While a phone's change takes long (a new agent on another computer), the runtime goes on answering everyone else. Before, no new connection was served until it ended.
 - An agent that waits for a long command goes on the moment it ends: it can wait 15 minutes on the command itself, not 5.
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.

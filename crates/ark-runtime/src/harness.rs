@@ -2629,7 +2629,7 @@ impl Harness {
                 });
                 match engine.store.resolve_invocation(project, &inv_ref)? {
                     None => Ok(format!("no invocation matching `{inv_ref}`.")),
-                    Some(inv) => Ok(crate::evidence::extract(&inv.output, &q)),
+                    Some(inv) => Ok(crate::evidence::read(&engine.tools(), &inv, &q)),
                 }
             }
             catalog::SEARCH_EVIDENCE => {

@@ -202,6 +202,39 @@ impl Adapter for ProcessTool {
         "process"
     }
 
+    /// A cut result of a command that is still kept: all that is kept of its output. Once it is
+    /// not, the line that marks the cut says how to get the lines.
+    fn whole_output(&self, action: &str, output: &Json) -> Option<Json> {
+        if action != START && action != LIST {
+            return None;
+        }
+        let shown = output.get("output")?.as_str()?;
+        let mark = shown.find(" not shown")?;
+        let text = |k: &str| output.get(k).and_then(Json::as_str);
+        // An id is used again after a restart: the start and the pid tell the command apart.
+        let kept = text("id")
+            .and_then(|id| self.0.get(id))
+            .filter(|i| {
+                Some(i.started.as_str()) == text("started")
+                    && Some(u64::from(i.pid)) == output["pid"].as_u64()
+                    && Some(i.project.as_str()) == text("project")
+            })
+            .and_then(|i| self.0.marked_output(&i.id, usize::MAX));
+        let whole = kept.unwrap_or_else(|| {
+            let mut shown = shown.to_string();
+            if let Some(end) = shown[mark..].find(']') {
+                shown.insert_str(
+                    mark + end,
+                    "; no longer kept: run the command again so that it prints only them",
+                );
+            }
+            shown
+        });
+        let mut out = output.clone();
+        out["output"] = json!(whole);
+        Some(out)
+    }
+
     fn task_ended(&self, task: &str, stopped: bool) {
         self.0.task_ended(task, stopped);
     }

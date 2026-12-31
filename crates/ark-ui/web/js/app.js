@@ -806,16 +806,21 @@ async function submit(text, { images = [], named = false, context = null } = {})
       return toast(e.message || String(e));
     }
   }
-  thread.begin(message, { images }).local = true;
+  const turn = thread.begin(message, { images });
+  turn.local = true;
   setRunning(true);
   try {
-    await transport.call("send", {
+    const sent = await transport.call("send", {
       text: message,
       images: images.map(i => i.path),
       execution_mode: composer.executionMode || "auto",
       execution_mode_revision: composer.executionModeRevision || 0,
     });
     context?.sent();
+    if (sent?.waiting) {
+      turn.hold(message, sent.waiting);
+      setRunning(false);
+    }
   } catch (e) {
     context?.kept();
     toast(e.message);

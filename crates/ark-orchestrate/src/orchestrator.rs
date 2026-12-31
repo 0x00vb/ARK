@@ -420,6 +420,12 @@ impl Orchestrator {
         self.inner.spawn_made_by(spec, task, root).await
     }
 
+    /// Whether the person may choose another model for `name`: it runs nothing, or all it
+    /// runs waits for a usage limit, which another model ends at once.
+    pub fn may_change_model(&self, name: &str) -> bool {
+        may_change_model(&self.inner.state.lock().unwrap(), name)
+    }
+
     /// Change only an idle agent's model without racing task admission or other edits.
     pub async fn select_idle_model(
         &self,
@@ -448,7 +454,7 @@ impl Orchestrator {
             }
             return Ok(record);
         }
-        if record.state != AgentState::Idle {
+        if !self.may_change_model(name) {
             return Err(OrchError::NotAllowed("the agent is busy".into()));
         }
         let mut spec = record.spec;
@@ -2061,6 +2067,18 @@ fn reports(t: &TaskRecord) -> Option<(bool, String)> {
 /// their turn runs in (`Harness`).
 const CHANGES_FREE: &str = "You make changes without asking.";
 
+fn may_change_model(st: &State, agent: &str) -> bool {
+    st.agents.get(agent).is_some_and(|a| match a.record.state {
+        AgentState::Idle => true,
+        AgentState::Suspended | AgentState::Terminated => false,
+        AgentState::Running | AgentState::Waiting => a.record.running.iter().all(|id| {
+            st.tasks
+                .get(id)
+                .is_some_and(|t| t.record.limited_by.is_some())
+        }),
+    })
+}
+
 /// Why [`Inner::try_move`] changed nothing.
 enum NotMoved {
     Unknown,
@@ -2078,6 +2096,60 @@ enum Attempt {
     Failed(String),
     /// A failure trying again cannot fix (the account is out of credit).
     Fatal(String),
+    /// The account's usage limit is reached: the task waits for it and goes on.
+    Limited(Limited),
+}
+
+struct Limited {
+    provider: String,
+    words: String,
+    resets_at_ms: Option<u64>,
+}
+
+/// How an attempt that ended with `e` is taken.
+fn failed_attempt(e: ark_runtime::AgentError) -> Attempt {
+    match e {
+        ark_runtime::AgentError::UsageLimit {
+            provider,
+            message,
+            resets_at_ms,
+        } => Attempt::Limited(Limited {
+            provider,
+            words: message,
+            resets_at_ms,
+        }),
+        e if final_error(&e) => Attempt::Fatal(e.to_string()),
+        e => Attempt::Failed(e.to_string()),
+    }
+}
+
+/// How often a usage limit that names no reset time is asked about again before the task
+/// fails: after 5, 10, 20 and 40 minutes, then every hour, about nine hours in all.
+const LIMIT_ASKS: u32 = 12;
+
+/// When a task a usage limit stopped runs again; `None`: it has waited long enough.
+pub fn limit_retry_at(resets_at_ms: Option<u64>, waits: u32, now: u64) -> Option<u64> {
+    match resets_at_ms {
+        // A reset already past (a wrong clock, a stale answer) is not asked about at once.
+        Some(at) => Some(at.max(now + 60_000)),
+        None => (waits <= LIMIT_ASKS)
+            .then(|| now + (300_000u64 << waits.saturating_sub(1).min(4)).min(3_600_000)),
+    }
+}
+
+/// What a task waiting for a usage limit says it waits for: `Claude, until 03:20`.
+pub fn limit_wait(provider: &str, at: u64) -> String {
+    let mut name = provider.to_string();
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    let label = crate::schedule::local_label(at);
+    // Within a day the hour says it all; `local_label` starts with the week day.
+    let until = match label.split_once(' ') {
+        Some((_, hour)) if at.saturating_sub(now_ms()) < 24 * 3600 * 1000 => hour,
+        _ => label.as_str(),
+    };
+    format!("{name}, until {until}")
 }
 
 struct Final {
@@ -3291,7 +3363,7 @@ impl Inner {
                         }
                         if asking {
                             r.waiting_on = Some(WAITING_PERSON.into());
-                        } else if r.state != TaskState::Suspended {
+                        } else if r.state != TaskState::Suspended && r.limited_by.is_none() {
                             r.waiting_on = Some(RESTARTED.into());
                         }
                         recover.push(r.id.clone());
@@ -3636,12 +3708,7 @@ impl Inner {
         };
         let publication = (|| -> Result<(), OrchError> {
             let mut st = self.state.lock().unwrap();
-            if model_request.is_some()
-                && !st
-                    .agents
-                    .get(&spec.name)
-                    .is_some_and(|a| a.record.state == AgentState::Idle)
-            {
+            if model_request.is_some() && !may_change_model(&st, &spec.name) {
                 return Err(OrchError::NotAllowed("the agent is busy".into()));
             }
             if let Some(Creation { task, .. }) = creation.as_ref().filter(|c| c.checked_here) {
@@ -4429,12 +4496,18 @@ impl Inner {
                     return Final::failed(limit_error(&l)).holding(guard)
                 }
                 Attempt::Fatal(e) => return Final::failed(e).holding(guard),
+                Attempt::Limited(limit) => {
+                    if !self.note_limit(id, limit.provider, limit.resets_at_ms) {
+                        return Final::failed(limit.words).holding(guard);
+                    }
+                    drop(guard);
+                    if !self.wait_to_retry(id).await {
+                        return self.stopped_before_start(id);
+                    }
+                    resumed = true;
+                }
                 Attempt::Failed(e) => {
-                    let (attempts, max, base) = {
-                        let st = self.state.lock().unwrap();
-                        let t = &st.tasks[id].record;
-                        (t.attempts, t.max_attempts, t.retry_delay_ms)
-                    };
+                    let (attempts, max, base) = self.attempts_of(id);
                     if attempts >= max {
                         return Final::failed(e).holding(guard);
                     }
@@ -4469,18 +4542,63 @@ impl Inner {
         }
     }
 
+    /// The attempts `id` made (a wait for a usage limit is none), how many it has, and the
+    /// first delay between them.
+    fn attempts_of(&self, id: &str) -> (u32, u32, u64) {
+        let st = self.state.lock().unwrap();
+        let t = &st.tasks[id].record;
+        (t.attempts - t.limit_waits, t.max_attempts, t.retry_delay_ms)
+    }
+
+    /// Saves until when `id` waits for a usage limit. False: it has waited long enough.
+    fn note_limit(&self, id: &str, provider: String, resets_at_ms: Option<u64>) -> bool {
+        let waits = self.state.lock().unwrap().tasks[id].record.limit_waits + 1;
+        let Some(at) = limit_retry_at(resets_at_ms, waits, now_ms()) else {
+            return false;
+        };
+        self.update_task(id, |t| {
+            t.limit_waits = waits;
+            t.limited_by = Some(provider);
+            t.retry_at_ms = Some(at);
+        });
+        true
+    }
+
     /// Wait until the task's saved time to try again, queued with that time as the reason.
     /// False when it was cancelled meanwhile.
     async fn wait_to_retry(&self, id: &str) -> bool {
-        let at = {
+        let (at, limit) = {
             let st = self.state.lock().unwrap();
-            st.tasks.get(id).and_then(|t| t.record.retry_at_ms)
+            let Some(t) = st.tasks.get(id).map(|t| &t.record) else {
+                return true;
+            };
+            let limit = t.limited_by.clone().map(|provider| {
+                // At the reset the ones a person waits for start first.
+                let waited = t.report_to.is_some()
+                    || (matches!(t.origin, Origin::External) && t.schedule.is_none());
+                (provider, t.owner.clone(), if waited { 0 } else { 2_000 })
+            });
+            (t.retry_at_ms, limit)
         };
         let Some(at) = at else { return true };
-        let wait = at.saturating_sub(now_ms());
+        let behind = limit.as_ref().map_or(0, |l| l.2);
+        let wait = (at + behind).saturating_sub(now_ms());
         if wait > 0 {
-            let label = crate::schedule::local_label(at);
-            self.queued(id, TaskEvent::Queue, format!("trying again at {label}"));
+            // The person choosing another model ends a wait for the old one's limit.
+            let model_of = |owner: &str| {
+                let st = self.state.lock().unwrap();
+                let own = st
+                    .agents
+                    .get(owner)
+                    .and_then(|a| a.record.spec.model.clone());
+                (own, self.models.default_version())
+            };
+            let had = limit.as_ref().map(|l| model_of(&l.1));
+            let reason = match &limit {
+                Some((provider, ..)) => limit_wait(provider, at),
+                None => format!("trying again at {}", crate::schedule::local_label(at)),
+            };
+            self.queued(id, TaskEvent::Queue, reason);
             let cancel = self.cancel_token(id);
             let deadline = tokio::time::sleep(Duration::from_millis(wait));
             tokio::pin!(deadline);
@@ -4490,6 +4608,9 @@ impl Inner {
                     _ = &mut deadline => break,
                     _ = cancel.cancelled() => return false,
                     _ = poll.tick() => {
+                        if limit.as_ref().map(|l| model_of(&l.1)) != had {
+                            break;
+                        }
                         let schedule = self.state.lock().unwrap().tasks.get(id).and_then(|task| task.record.schedule.clone());
                         if let Some(schedule) = schedule {
                             match self.engine.store.get_record(SCHEDULE, &schedule).and_then(|value| value.map(serde_json::from_value::<ScheduleRecord>).transpose().map_err(Into::into)) {
@@ -4502,7 +4623,10 @@ impl Inner {
                 }
             }
         }
-        self.update_task(id, |t| t.retry_at_ms = None);
+        self.update_task(id, |t| {
+            t.retry_at_ms = None;
+            t.limited_by = None;
+        });
         true
     }
 
@@ -5737,8 +5861,7 @@ impl Inner {
                 match self.stop_reason(id) {
                     Some(s) => Attempt::Stopped(s),
                     None if self.engine.is_stopping() => Attempt::Stopped(Stop::Restart),
-                    None if final_error(&e) => Attempt::Fatal(e.to_string()),
-                    None => Attempt::Failed(e.to_string()),
+                    None => failed_attempt(e),
                 }
             }
         }

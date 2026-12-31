@@ -47,9 +47,11 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
         {
             // The phone has no field to tick from, so its step says the minutes so far.
             let step = host.waiting_of(&task.id).map(|w| {
-                let now = OffsetDateTime::now_utc().unix_timestamp();
-                let min = (now - w["since_ms"].as_i64().unwrap_or(0) / 1000) / 60;
                 let words = w["words"].as_str().unwrap_or_default();
+                let Some(since) = w["since_ms"].as_i64() else {
+                    return words.to_string();
+                };
+                let min = (OffsetDateTime::now_utc().unix_timestamp() - since / 1000) / 60;
                 format!("{words}, {} min", min.max(0))
             });
             active.push(

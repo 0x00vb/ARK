@@ -21,6 +21,10 @@ pub(crate) fn words<'a>(
         _ => false,
     };
     let on = task.waiting_on.as_deref()?;
+    // A usage limit ends by itself, at the time it names.
+    if task.limited_by.is_some() && !task.state.is_final() {
+        return Some(format!("Waiting for {on}"));
+    }
     if !not_started || task.question.is_some() || (on != WAITING_TURN && !on.starts_with("tasks "))
     {
         return None;
@@ -111,6 +115,19 @@ mod tests {
         // What it ran after is done: nothing to name.
         let done = task("t-1", "ceo", TaskState::Done, None);
         assert_eq!(said(&after, &[done, after.clone()]), None);
+    }
+
+    #[test]
+    fn a_usage_limit_says_until_when_and_only_while_the_task_waits() {
+        for (state, line) in [
+            (TaskState::Queued, Some("Waiting for Claude, until 03:20")),
+            (TaskState::Done, None),
+        ] {
+            let mut limited = task("t-1", "ceo", state, Some("Claude, until 03:20"));
+            limited.limited_by = Some("claude".into());
+            limited.started_ms = Some(1);
+            assert_eq!(said(&limited, &[limited.clone()]).as_deref(), line);
+        }
     }
 
     #[test]

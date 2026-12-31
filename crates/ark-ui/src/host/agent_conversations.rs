@@ -170,7 +170,10 @@ impl Host {
         ark_protocol::ConversationModel {
             selection,
             display,
-            can_select: entry.agent.state == AgentState::Idle,
+            can_select: self
+                .siblings
+                .project_orchestrator(&entry.project.id)
+                .is_ok_and(|o| o.may_change_model(&entry.agent.name)),
         }
     }
 

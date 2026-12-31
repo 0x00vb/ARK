@@ -268,7 +268,9 @@ export class Thread {
 
   begin(input, { images = [] } = {}) {
     this.dropWelcome();
-    for (const b of this.root.querySelectorAll(".resume")) b.remove();
+    for (const b of this.root.querySelectorAll(".resume, .notice.limit-wait")) b.remove();
+    // A message that waited behind a usage limit runs now: it shows once.
+    for (const t of this.root.querySelectorAll("[data-held]")) if (t.dataset.held === input) t.remove();
     this.live = new TurnView(this, input, null, undefined, images);
     this.live.live = true;
     this.live.paintLive();
@@ -523,6 +525,7 @@ class TurnView {
     // A replayed "stopped" activity already said so, as it did live.
     const stopped = acts.some((a) => a.kind === "stopped");
     if (t.cancelled && !stopped) this.notice("Stopped.", "muted");
+    else if (t.waiting) this.waitsFor(t.unfinished);
     else if (t.unfinished && !(t.interrupted && stopped)) this.notice(t.unfinished, t.interrupted ? "muted" : "error");
     else if (t.answer) this.text(t.answer, true);
     // The chat's last turn did not finish: one way on. It is the person's next message.
@@ -1068,11 +1071,12 @@ class TurnView {
     this.index = msg.index ?? this.index;
     this.rest();
     // Text still streaming is the answer only if the turn finished; a stopped turn has none.
-    if (this.textEl && !msg.cancelled && !msg.error) this.markAnswer();
+    if (this.textEl && !msg.cancelled && !msg.error && !msg.waiting) this.markAnswer();
     else this.textEl?.classList.remove("streaming");
     this.closeBlocks();
     this.worked(msg.elapsed_ms);
-    if (msg.error) {
+    if (msg.waiting) this.waitsFor(msg.waiting);
+    else if (msg.error) {
       this.notice(msg.error, "error");
       // Out of credit: the provider's words, then what to do (the host words it).
       if (msg.out_of_credit) this.notice(msg.out_of_credit.hint, "muted");
@@ -1086,6 +1090,25 @@ class TurnView {
       else card.remove();
     }
     if (msg.resume) this.resume();
+  }
+
+  /// A message accepted while the chat waits for a usage limit: it waits too.
+  hold(input, line) {
+    this.done({ waiting: line });
+    if (this.thread.live === this) this.thread.live = null;
+    this.el.dataset.held = input;
+  }
+
+  /// A usage limit: the chat goes on by itself at the reset. Stop is the way not to.
+  waitsFor(line) {
+    for (const n of this.thread.root.querySelectorAll(".notice.limit-wait")) n.remove();
+    const stop = () => {
+      this.api.cancel();
+      note.replaceWith(h("div.notice.tone-muted", "Stopped."));
+    };
+    const note = h("div.notice.tone-muted.limit-wait", line, " ", h("button.link.notice-action", { type: "button", onclick: stop }, "Stop"));
+    this.agent.append(note);
+    this.keepWorkingLast();
   }
 
   /// One way on for a turn that did not finish: it sends what a person would type.

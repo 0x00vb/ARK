@@ -91,6 +91,7 @@ mod groups;
 mod held;
 mod hub;
 mod lend;
+mod limit;
 mod lower;
 mod moving;
 mod persons;
@@ -2534,7 +2535,7 @@ impl Host {
         };
         match self.send_message(conv.clone(), message).await {
             Ok(send::Sent::Started) => {}
-            Ok(send::Sent::Queued) => {
+            Ok(send::Sent::Queued | send::Sent::Held(_)) => {
                 return self
                     .client_queue_send(record_id, device, conv, &body, record)
                     .await
@@ -2726,6 +2727,14 @@ impl Host {
 
     /// What `task` waits for now: the words every client shows, and since when.
     pub(crate) fn waiting_of(&self, task: &str) -> Option<Value> {
+        // A usage limit says when it ends, so its line counts no minutes.
+        let limited = self.orchs.list().iter().find_map(|o| {
+            let limited = o.task(task)?.limited_by.is_some();
+            limited.then(|| o.waits(task)).flatten()
+        });
+        if let Some(words) = limited {
+            return Some(json!({ "words": words }));
+        }
         let step = self.orchs.list().iter().find_map(|o| o.step(task))?;
         let words = self.labels.waiting(&step.action, &step.input)?;
         Some(json!({ "words": words, "since_ms": step.since_ms }))
@@ -6130,7 +6139,7 @@ impl Host {
                 }
             }
             "cancel" => {
-                stop_turn(&self.conv_for(params)).await?;
+                self.stop_turn_or_wait(&self.conv_for(params)).await?;
                 Ok(json!({}))
             }
             // What waits for the person in any project (ADR 0043): the same list as `/waiting`.
@@ -7213,6 +7222,7 @@ impl Host {
     fn summary_of(&self, conv: &Arc<Conv>) -> Value {
         let mut v = conv.about.lock().unwrap().summary.clone();
         v["running"] = json!(conv.is_running());
+        v["waiting"] = json!(self.limit_line(&conv.session()));
         v["location"] = json!(self.location_of(conv));
         if let (Some(project), Some(session)) =
             (v["project"]["id"].as_str(), v["session"]["id"].as_str())
@@ -7730,7 +7740,7 @@ impl Host {
                     r.ctl.steer.push(s("text"));
                     Ok(json!({ "queued": true }))
                 } else {
-                    anyhow::ensure!(stop_turn(&conv).await?, "no turn is running");
+                    anyhow::ensure!(self.stop_turn_or_wait(&conv).await?, "no turn is running");
                     Ok(json!({}))
                 }
             }
@@ -7739,13 +7749,7 @@ impl Host {
                 let conv = self.chat_conv(&session, &s("model"), false).await?;
                 let before = params["before"].as_u64().map(|b| b as u32);
                 let limit = params["limit"].as_u64().unwrap_or(30) as usize;
-                let transcript = ark_interact::interaction::transcript(
-                    &self.engine,
-                    &self.labels,
-                    &session,
-                    before,
-                    limit,
-                )?;
+                let transcript = self.chat_transcript(&session, before, limit)?;
                 let running = conv
                     .running
                     .lock()
@@ -8245,6 +8249,11 @@ impl Host {
             let ix = conv.ix.lock().await;
             self.refresh_with(&ix).await;
         }
+        let limit = (!cancelled)
+            .then(|| end.result.as_ref().err().and_then(limit::limited))
+            .flatten();
+        let waiting = self.limit_turn_ended(&conv, &input, ctl.ask, end.index.is_some(), limit);
+        let error = error.filter(|_| waiting.is_none());
         let released = turn::end(
             &state,
             turn::TurnEvent::Release,
@@ -8258,7 +8267,7 @@ impl Host {
             refused.report(&session);
         }
         self.close_turn_approvals(&session);
-        if !cancelled {
+        if !cancelled && waiting.is_none() {
             if self
                 .notifier
                 .native
@@ -8278,6 +8287,7 @@ impl Host {
             "ok": ok,
             "cancelled": cancelled,
             "error": error,
+            "waiting": waiting,
             "out_of_credit": end.out_of_credit(),
             "model_away": end.model_away(),
             "answer": answer,

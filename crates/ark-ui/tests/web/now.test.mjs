@@ -561,3 +561,25 @@ for (const width of [1180, 390]) {
     await page.waitForFunction(() => !document.querySelector("[data-wait-since]"));
   }, { team, width, coarse: width === 390 }));
 }
+
+const LIMIT = "Waiting for Claude, until 03:20";
+const waitingTeam = [agent("mia", "Mia", { state: "running", running: ["t-1"], waiting: { words: LIMIT } }), ...agents.slice(1)];
+// Only its own project answers with it, as the runtime does.
+const waitingBoard = ({ project }) => project !== "a" ? { boards: [], items: [], tasks: {}, agents: [] } : ({
+  boards: [{ id: "b", goal: "This week", updated_at: at(0) }],
+  items: [{ id: "w-1", board: "b", title: "Sort this week's orders by town", owner: "mia", state: "doing", status: "doing", tasks: ["t-1"], log: [], note: "", updated_ms: at(1), created_ms: at(2) }],
+  tasks: { "t-1": { owner: "mia", state: "queued", waits: LIMIT, objective: "Sort this week's orders by town", view: { word: "Queued", ended: false, working: false, needs_you: false }, outputs: [] } },
+  agents: [{ name: "mia", title: "Mia", state: "running" }],
+});
+
+test("work at a usage limit says until when it waits, on Now and on its ticket", () => fixture(async (page) => {
+  const work = page.locator(".now-row", { hasText: "Sort this week's orders" });
+  await work.filter({ hasText: LIMIT }).waitFor();
+  assert.doesNotMatch(await work.textContent(), /\d+ min/, "it says when it ends, not how long it has been");
+  await shoot(page, "now");
+  await work.click();
+  const doing = page.locator(".task-form .work-doing");
+  await doing.waitFor();
+  assert.equal(await doing.textContent(), LIMIT);
+  await shoot(page, "ticket");
+}, { team: waitingTeam, board: waitingBoard }));

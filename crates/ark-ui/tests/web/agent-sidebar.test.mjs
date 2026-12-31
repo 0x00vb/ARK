@@ -3855,3 +3855,12 @@ for (const width of [1180, 390]) test(`a row says its agent waits for a command,
     await page.waitForFunction(() => window.kept.isConnected && window.kept.textContent === "Waiting for a command, 5 min", null, { timeout: 8000 });
   }, { width, coarse: width === 390, agents: team });
 });
+
+// A card whose run has no chat to go to opens in the board's place.
+test("a ticket on a chat's board says until when a limited task waits", () => fixture(async (page) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Sort the orders" }).click();
+  const said = page.locator(".bd-detail .bd-panel .bd-p-busy");
+  await said.waitFor();
+  assert.equal(await said.textContent(), "Waiting for Claude, until 03:20");
+}, { board: { boards: [{ id: "bd", goal: "Week" }], items: [{ id: "w1", board: "bd", title: "Sort the orders", state: "doing", tasks: ["t1"] }], tasks: { t1: { state: "queued", waits: "Waiting for Claude, until 03:20", view: { ended: false, working: false }, outputs: [] } }, agents: [] } }));

@@ -91,6 +91,21 @@ impl Fallback {
                 }
             }
         }
+        // One model at its usage limit is enough to wait for: the chain works again when
+        // the first of them resets.
+        let first_reset = errors
+            .iter()
+            .enumerate()
+            .filter_map(|(at, (_, e))| match e {
+                ProviderError::UsageLimit { resets_at_ms, .. } => {
+                    Some((resets_at_ms.unwrap_or(u64::MAX), at))
+                }
+                _ => None,
+            })
+            .min();
+        if let Some((_, at)) = first_reset {
+            return Err(errors.remove(at).1);
+        }
         match errors.len() {
             1 => Err(errors.remove(0).1),
             _ => Err(ProviderError::Api {
@@ -293,6 +308,37 @@ mod tests {
             provider: "opencode".into(),
             detail: "no reply".into(),
         }
+    }
+
+    fn limited(provider: &str, resets_at_ms: Option<u64>) -> ProviderError {
+        ProviderError::UsageLimit {
+            provider: provider.into(),
+            words: format!("{provider} limit"),
+            resets_at_ms,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_usage_limit_goes_to_the_next_model_and_waits_for_the_first_reset() {
+        let claude = || limited("claude", Some(9_000));
+        let backup = Arc::new(Answering("codex:gpt", Default::default()));
+        let chain = Fallback::new(vec![
+            Arc::new(Failing("claude:sonnet", claude)),
+            backup.clone(),
+        ]);
+        let c = chain.complete("", &[Message::user("hi")], &[]).await;
+        assert_eq!(c.unwrap().content, "from codex:gpt");
+
+        let chain = Fallback::new(vec![
+            Arc::new(Failing("claude:sonnet", claude)),
+            Arc::new(Failing("opencode", no_reply)),
+            Arc::new(Failing("codex:gpt", || limited("codex", Some(5_000)))),
+        ]);
+        let e = chain.complete("", &[Message::user("hi")], &[]).await;
+        assert!(
+            matches!(&e, Err(ProviderError::UsageLimit { provider, .. }) if provider == "codex"),
+            "{e:?}"
+        );
     }
 
     #[tokio::test]

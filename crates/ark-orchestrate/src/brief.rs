@@ -294,6 +294,8 @@ mod tests {
             slot: None,
             retry_delay_ms: None,
             retry_at_ms: None,
+            limited_by: None,
+            limit_waits: 0,
             item: None,
             report_to: None,
             reply: false,

@@ -69,6 +69,7 @@
 - Work an update or restart cut in the middle of a command goes on by itself in the same chat: the agent is told what was cut and checks before doing it again, instead of the task failing.
 - A phone that asks for a chat this computer does not have is told the chat is no longer available, instead of losing the connection.
 - Closing what you opened from the Tasks calendar puts you back on its event, also when the calendar was read again meanwhile.
+- Work stopped by a provider's usage limit no longer fails: it says "Waiting for Claude, until 03:20" on Now, the ticket, the chat and the phone, and goes on by itself in the same chat at the reset, also after a restart. Stop, or another model, ends the wait at once.
 
 ## [0.89.1] - 2026-12-30
 

@@ -42,6 +42,15 @@ pub enum AgentError {
     #[error("{message}")]
     ModelAway { message: String, choose: bool },
 
+    /// The account's usage limit is reached ([`ark_model::ProviderError::UsageLimit`]): the
+    /// work waits for the reset.
+    #[error("{message}")]
+    UsageLimit {
+        provider: String,
+        message: String,
+        resets_at_ms: Option<u64>,
+    },
+
     #[error("serde: {0}")]
     Serde(#[from] serde_json::Error),
 
@@ -70,6 +79,15 @@ impl AgentError {
             ark_model::ProviderError::OutOfCredit { provider, detail } => AgentError::OutOfCredit {
                 provider: provider.clone(),
                 message: detail.clone(),
+            },
+            ark_model::ProviderError::UsageLimit {
+                provider,
+                words,
+                resets_at_ms,
+            } => AgentError::UsageLimit {
+                provider: provider.clone(),
+                message: words.clone(),
+                resets_at_ms: *resets_at_ms,
             },
             ark_model::ProviderError::Away { words, choose } => AgentError::ModelAway {
                 message: words.clone(),

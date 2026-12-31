@@ -585,20 +585,23 @@ test("pictures of the panel on a phone", () => working(async (page) => {
 }, { width: 390, coarse: true }));
 
 for (const width of [1180, 390]) {
-  const team = agents.map((a) => (a.name === "leo" || a.name === "Leo" || a.title === "Leo"
-    ? { ...a, state: "working", running: ["t-1"], live: [{ title: "Write the menu for January" }], waiting: { words: "Waiting for the tests", since_ms: Date.now() - 4 * 60_000 - 5000 } } : a));
-  test(`Now says an agent waits for a command, and stops saying it, at ${width}`, () => fixture(async (page, { emit }) => {
-    const sub = page.locator(".now-row .now-sub", { hasText: "Leo" });
-    await sub.first().waitFor();
-    await shoot(page, `now-waiting-${width}`);
-    assert.equal(await sub.first().textContent(), "Waiting for the tests, 4 min · Leo");
-    await sub.first().click();
-    assert.equal(await panel(page).locator(".work-doing").textContent(), "Waiting for the tests, 4 min");
-    await page.locator("#close-pane").click();
-    delete team.find((a) => a.title === "Leo").waiting;
-    emit({ kind: "orch", event: { type: "agent" } });
-    await page.waitForFunction(() => !document.querySelector("[data-wait-since]"));
-  }, { team, width, coarse: width === 390 }));
+  test(`Now says an agent waits for a command, and stops saying it, at ${width}`, () => {
+    // The clock starts with the test, not when the file is read.
+    const team = agents.map((a) => (a.name === "leo" || a.name === "Leo" || a.title === "Leo"
+      ? { ...a, state: "working", running: ["t-1"], live: [{ title: "Write the menu for January" }], waiting: { words: "Waiting for the tests", since_ms: Date.now() - 4 * 60_000 - 5000 } } : a));
+    return fixture(async (page, { emit }) => {
+      const sub = page.locator(".now-row .now-sub", { hasText: "Leo" });
+      await sub.first().waitFor();
+      await shoot(page, `now-waiting-${width}`);
+      assert.equal(await sub.first().textContent(), "Waiting for the tests, 4 min · Leo");
+      await sub.first().click();
+      assert.equal(await panel(page).locator(".work-doing").textContent(), "Waiting for the tests, 4 min");
+      await page.locator("#close-pane").click();
+      delete team.find((a) => a.title === "Leo").waiting;
+      emit({ kind: "orch", event: { type: "agent" } });
+      await page.waitForFunction(() => !document.querySelector("[data-wait-since]"));
+    }, { team, width, coarse: width === 390 });
+  });
 }
 
 const LIMIT = "Waiting for Claude, until 03:20";

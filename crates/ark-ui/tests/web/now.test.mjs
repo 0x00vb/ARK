@@ -469,6 +469,28 @@ test("comments and activity read oldest first, and new ones arrive on their own"
   assert.equal(await pane.evaluate((el) => el.scrollTop), 0);
 }));
 
+for (const dark of [false, true]) for (const width of [1280, 390]) {
+  const look = `${width}-${dark ? "dark" : "light"}`;
+  const picture = async (page, name) => { if (process.env.TASKS_SHOTS) await page.screenshot({ path: resolve(process.env.TASKS_SHOTS, `${name}-${look}.png`) }); };
+  test(`${look}: Tasks says what it needs from you, in the words Now shows`, () => working(async (page, { data, changed }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
+    data.items.push(asked);
+    changed();
+    const now = page.getByRole("region", { name: "Needs you" }).locator(".now-row", { hasText: "January 1" });
+    await now.waitFor();
+    const words = await now.locator(".now-sub").textContent();
+    await page.evaluate(() => window.ark.openView("plan"));
+    const row = page.locator(".task-row", { hasText: "January 1" });
+    await row.waitFor();
+    assert.equal(await row.locator(".task-why").textContent(), words);
+    // Read in one go: the list is drawn again as its reads arrive.
+    const [title, why] = await row.evaluate((el) => [".task-title", ".task-why"].map((part) => el.querySelector(part).getBoundingClientRect().toJSON()));
+    assert.ok(why.y >= title.y + title.height - 1 && Math.abs(why.x - title.x) < 1, "under its title");
+    await picture(page, "tasks");
+  }));
+}
+
 test("work with no ticket opens the same panel from the run, with nothing to edit", () => working(async (page, { opened }) => {
   await workRow(page, "Why is the oven slow?").click();
   await panel(page).waitFor();

@@ -3227,6 +3227,7 @@ button.ticket-property:disabled { cursor: default; }
 .task-meta { flex: none; text-align: right; white-space: nowrap; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .task-meta[data-late] { color: var(--err); }
 .task-meta[data-ask] { color: var(--warn); }
+.task-open > .task-why { grid-column: 1; margin-block: calc((20px - var(--row, 40px)) / 2) 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); }
 .task-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-3); }
 .task-face { display: grid; place-items: center; width: 24px; height: 24px; }
 /* A task's state as one shape: open, half done, a question, done. */

@@ -78,6 +78,7 @@
 - Restoring a deleted script brings it back runnable (Mac and Linux). A restored deleted file is readable by you alone; versions kept by an older ARK restore as before.
 - A ticket open on the board stays as you are using it while agents work: an open menu, a press, the focused control, what you typed and the scroll place are no longer lost when it is read again.
 - A task just opened no longer takes the focus to its title after you already clicked into its description, so what you type stays where you put it.
+- A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.
 
 ## [0.89.1] - 2026-12-30
 

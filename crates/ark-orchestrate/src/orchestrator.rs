@@ -4544,7 +4544,7 @@ impl Inner {
 
     /// The attempts `id` made (a wait for a usage limit is none), how many it has, and the
     /// first delay between them.
-    fn attempts_of(&self, id: &str) -> (u32, u32, u64) {
+    fn attempts_of(&self, id: &str) -> (u32, u32, Option<u64>) {
         let st = self.state.lock().unwrap();
         let t = &st.tasks[id].record;
         (t.attempts - t.limit_waits, t.max_attempts, t.retry_delay_ms)

@@ -159,9 +159,27 @@ fn model(who: &'static str) -> Arc<MockProvider> {
     }))
 }
 
+/// The programs that answer for a model (ADR 0112) are never this machine's own: theirs take as
+/// long as they like, and a list of models waits for them. A test that wants one names its
+/// stand-in after this.
+fn no_programs() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        for name in ["ARK_CLAUDE_BIN", "ARK_CODEX_BIN", "ARK_OPENCODE_BIN"] {
+            std::env::set_var(name, "/no/such/program");
+        }
+    });
+}
+
+/// The start of every runtime here.
+fn here() -> ark_sdk::ArkBuilder {
+    no_programs();
+    Ark::builder()
+}
+
 fn app(dir: &std::path::Path, who: &'static str, saves: Arc<AtomicUsize>) -> App {
     let provider: Arc<dyn ark_model::Provider> = model(who);
-    let ark = Ark::builder()
+    let ark = here()
         .store_root(dir)
         .tool(Arc::new(Notes { saves }))
         .profile(
@@ -190,7 +208,7 @@ fn app_with_computer(
     screen: ark_computer::fake::FakeScreen,
 ) -> App {
     let provider: Arc<dyn ark_model::Provider> = model(who);
-    let ark = Ark::builder()
+    let ark = here()
         .store_root(dir)
         .tool(Arc::new(Notes { saves }))
         .profile(
@@ -261,7 +279,7 @@ fn app_with_workers(
     workers: Arc<dyn ark_runtime::worker::Workers>,
 ) -> App {
     let provider: Arc<dyn ark_model::Provider> = model(who);
-    let ark = Ark::builder()
+    let ark = here()
         .store_root(dir)
         .provider(provider)
         .planner(false)
@@ -1138,7 +1156,7 @@ async fn the_model_picker_of_a_held_chat_reads_the_accounts_of_its_computer() {
     let tokens = Tokens::in_store(dir_b.path());
     let token = tokens.create("laptop").unwrap();
     let provider: Arc<dyn ark_model::Provider> = model("B");
-    let ark = Ark::builder()
+    let ark = here()
         .store_root(dir_b.path())
         .provider(provider)
         .connections(true)
@@ -1213,7 +1231,7 @@ async fn a_far_browser_open_during_a_get_answers_within_the_link_limit_and_says_
     let tokens = Tokens::in_store(dir_b.path());
     let token = tokens.create("laptop").unwrap();
     let provider: Arc<dyn ark_model::Provider> = model("B");
-    let ark = Ark::builder()
+    let ark = here()
         .store_root(dir_b.path())
         .provider(provider)
         .browser_with(service)
@@ -2754,6 +2772,7 @@ fn fake_sign_in(dir: &std::path::Path) {
     )
     .unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    no_programs();
     std::env::set_var("ARK_CLAUDE_BIN", &fake);
 }
 
@@ -6684,7 +6703,7 @@ mod moving;
 async fn the_vault_stays_here_and_a_far_question_takes_no_value() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
-    let ark = Ark::builder()
+    let ark = here()
         .store_root(dir_a.path())
         .provider(model("A"))
         .connections(true)

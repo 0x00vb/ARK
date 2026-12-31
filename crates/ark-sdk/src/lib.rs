@@ -556,10 +556,10 @@ impl Ark {
         let carry = unfinished
             .as_ref()
             .map(|u| u.carry(&engine.continued(&u.works), harness.request_budget()));
-        let digest = match (carry, session.conversation_digest()) {
-            (Some(c), Some(d)) => Some(format!("{d}\n{c}")),
-            (c, d) => c.or(d),
-        };
+        // Its commands that stopped when ARK did are told with them, once.
+        let lost = self.processes().and_then(|p| p.take_lost(&owner));
+        let told = [session.conversation_digest(), carry, lost];
+        let digest = Some(told.into_iter().flatten().collect::<Vec<_>>().join("\n"));
         let (done_before, cut_short, works) = unfinished
             .map(|u| (u.calls.clone(), u.cut_short(), u.works))
             .unwrap_or_default();

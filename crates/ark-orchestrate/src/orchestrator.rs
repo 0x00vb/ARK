@@ -207,6 +207,7 @@ impl<'a> OrchestratorBuilder<'a> {
             per_agent: self.ark.per_agent().to_vec(),
             workers: self.ark.workers().cloned(),
             computer: self.ark.computer().cloned(),
+            processes: self.ark.processes().cloned(),
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
             daily_tokens: self.daily_tokens,
@@ -1922,6 +1923,8 @@ pub(crate) struct Inner {
     workers: Option<Arc<dyn ark_runtime::worker::Workers>>,
     /// The Computer this app offers, for the checks a run nobody watches makes first (ADR 0157).
     computer: Option<Arc<ark_sdk::prelude::ark_computer::ComputerService>>,
+    /// The project processes, to tell a run which of its agent's commands stopped with ARK.
+    processes: Option<ark_sdk::prelude::ark_proc::Processes>,
     /// One agent program at a time in a project folder: what changed there is that task's.
     folders: Mutex<HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// The folder each such task holds, from its first run until it ends (a pause included).
@@ -4971,6 +4974,13 @@ impl Inner {
         }
     }
 
+    /// What a run is told of its chat and, once, which of its agent's commands stopped with ARK.
+    fn told(&self, session: &Session, owner: &str) -> Option<String> {
+        let lost = self.processes.as_ref().and_then(|p| p.take_lost(owner));
+        let told = [session.conversation_digest(), lost].into_iter().flatten();
+        told.reduce(|a, b| format!("{a}\n{b}"))
+    }
+
     /// One harness turn for the task in the agent's project.
     async fn attempt(
         self: &Arc<Self>,
@@ -5380,7 +5390,7 @@ impl Inner {
         } else {
             self.engine.scoped_for(&scope, registry)
         }
-        .for_task(owner_name, id);
+        .for_task(&owner_name, id);
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
         // through another: not through a group, nor by work handed on in Ask first (ADR 0175).
@@ -5579,7 +5589,7 @@ impl Inner {
             .cancel(Some(attempt_cancel.clone()))
             .stopping(Some(self.engine.stopping()))
             .steering(Some(steer.clone()))
-            .conversation(session.conversation_digest())
+            .conversation(self.told(&session, &owner_name))
             .lessons_from(agent.name.clone(), ProjectId(agent.project.clone()))
             .forgot(self.forget_at_start(&task, &agent))
             .chat(if task.conversation.is_some() || thread.is_some() {

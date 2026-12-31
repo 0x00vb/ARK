@@ -483,6 +483,39 @@ async fn running_processes_are_recorded_until_they_stop() {
     assert!(!file.exists());
 }
 
+/// What ARK's end stops is kept for the chat that started it, and told once: after a quit and
+/// after a crash (`running.json` left behind).
+#[tokio::test]
+async fn a_chat_is_told_once_which_commands_stopped_with_ark() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = service(dir.path());
+    let mine = Start {
+        owner: Some("session:a".into()),
+        ..start("sleep 301")
+    };
+    p.start(dir.path(), &mine).await.unwrap();
+    let stopped = p.start(dir.path(), &start("sleep 302")).await.unwrap();
+    p.stop(&stopped.id).await;
+    p.stop_all().await;
+    drop(p);
+
+    let p = service(dir.path());
+    assert_eq!(p.take_lost("session:b"), None, "another chat's");
+    let note = p.take_lost("session:a").unwrap();
+    assert!(note.ends_with("\n- sleep 301"), "{note}");
+    assert_eq!(p.take_lost("session:a"), None, "told once");
+    drop(p);
+
+    let records = serde_json::json!([
+        { "pid": 999_999, "command": "npm run dev", "owner": "session:a",
+          "started": 1, "recorded": 1 },
+    ]);
+    let file = dir.path().join("store").join("running.json");
+    std::fs::write(file, records.to_string()).unwrap();
+    let note = service(dir.path()).take_lost("session:a").unwrap();
+    assert!(note.ends_with("\n- npm run dev"), "{note}");
+}
+
 #[tokio::test]
 async fn dropping_the_service_ends_what_it_started() {
     let dir = tempfile::tempdir().unwrap();

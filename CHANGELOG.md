@@ -58,6 +58,7 @@
 - A chat an app draws (`ark.chatView`) adds to a turn where it is. Before, every step drew the whole turn again, and a selection, an opened step or the place where the person was reading was lost. Text being written keeps its paragraphs, lists and code in place too.
 - `ark.chatView`: `working.waits` says a run waits, in its live line; `was` gives a turn the key it had before.
 - A scheduled task with a helper of its own no longer reads "its agent was deleted", and can be run now.
+- After ARK is closed or crashes, the next run is told which of its commands stopped with it, and the chat says it was interrupted without opening its steps.
 
 ## [0.89.1] - 2026-12-30
 

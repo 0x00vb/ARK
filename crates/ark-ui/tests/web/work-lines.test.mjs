@@ -388,7 +388,7 @@ const DENIED = [
   { kind: "result", call: "a", label: "Permission denied", tone: "error" },
 ];
 for (const [name, activity, answered, notices, line] of [
-  ["interrupted and then done shows its answer, the stop a step", CUT, true, [], ""],
+  ["interrupted and then done keeps one line saying so", CUT, true, [], INTERRUPTED],
   ["with a failed step and an answer shows its answer, the failure a step", FAILED, true, [], ""],
   ["interrupted and never resumed keeps its notice", CUT.slice(0, 2), false, [INTERRUPTED], ""],
   ["with a step the person denied keeps its line", DENIED, true, [], "Writing notes.md"],
@@ -418,11 +418,12 @@ for (const [name, activity, answered, notices, line] of [
     const said = await box.locator(".notice").allInnerTexts();
     assert.deepEqual([...new Set(said)], notices, `${id}: what stays outside the steps`);
     assert.equal(await box.locator(".work-head:visible").allInnerTexts().then((t) => t.join()), line, `${id}: the problem line`);
-    if (answered && !line) {
-      assert.equal(await box.locator(".act:visible").count(), 0, `${id}: the steps stay folded`);
+    if (answered && activity !== DENIED) {
+      assert.equal(await box.locator(line ? '.work[data-open="true"]' : ".act:visible").count(), 0, `${id}: the steps stay folded`);
       await box.locator(".worked").click();
       await box.locator(`.act[data-status="${activity === CUT ? "cut" : "failed"}"]`).first().waitFor({ state: "visible" });
-      const order = await box.locator(".act-label").allInnerTexts();
+      assert.equal(await box.locator('.work[data-open="true"]').count(), 1, `${id}: one press opens them`);
+      const order = await box.locator(".act-label").allTextContents();
       assert.deepEqual(order, activity.filter((a) => a.kind === "tool" || a.kind === "stopped").map((a) => a.label), `${id}: each in its place`);
     }
   }

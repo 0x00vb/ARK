@@ -150,6 +150,26 @@ for (const theme of ["light", "dark"]) test(`changed files are one line that ope
   await shot(page, `changes-open-${theme}`);
 }, { theme }));
 
+for (const theme of ["light", "dark"]) test(`a stopped chat goes on with one press (${theme})`, () => fixture(async (page, { calls }) => {
+  const go = page.getByRole("button", { name: "Continue", exact: true });
+  assert.equal(await page.getByText("Stopped.", { exact: true }).count(), 1);
+  assert.equal(await go.count(), 1);
+  await shot(page, `continue-after-stop-${theme}`);
+  await go.click();
+  await go.waitFor({ state: "detached" });
+  assert.deepEqual(calls.filter((c) => c.method === "send").map((c) => c.params.text), ["Continue"]);
+}, { theme, results: [EDIT], answer: "The total counts quantities now.", ended: { cancelled: true, resume: true, activity: [...rows([EDIT]), { kind: "stopped", label: "Stopped.", tone: "warning" }] } }));
+
+for (const theme of ["light", "dark"]) test(`a run a restart cut says so with its steps folded (${theme})`, () => fixture(async (page) => {
+  assert.equal(await page.locator(".work-summary").innerText(), "Interrupted before it finished.");
+  assert.equal(await page.locator('.work[data-open="true"]').count(), 0);
+  await shot(page, `interrupted-then-done-${theme}`);
+}, { theme, results: [EDIT], answer: "The total counts quantities now.", ended: { activity: [{ kind: "stopped", label: "Interrupted before it finished.", tone: "warning" }, ...rows([EDIT])] } }));
+
+test("a chat that cannot go on offers no Continue", () => fixture(async (page) => {
+  assert.equal(await page.getByRole("button", { name: "Continue", exact: true }).count(), 0);
+}, { results: [EDIT] }));
+
 const restores = (calls) => resources(calls, "file_restore").map((c) => c.params.operation.input).filter((i) => !i.check);
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 

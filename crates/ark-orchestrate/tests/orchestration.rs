@@ -907,6 +907,9 @@ struct Restarts {
 
 impl Restarts {
     fn new() -> Self {
+        Self::with_processes(false)
+    }
+    fn with_processes(processes: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let runs = Arc::new(AtomicUsize::new(0));
         let ark = Ark::builder()
@@ -915,6 +918,7 @@ impl Restarts {
             .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
             .planner(false)
             .critic(false)
+            .processes(processes)
             .build()
             .unwrap();
         let project = ark.create_project("p", "").unwrap();
@@ -1116,6 +1120,32 @@ async fn a_change_cut_short_by_a_restart_is_not_run_again_on_its_own() {
     let o = r.orch(&m2, None);
     let t = o.wait("t-dead0003").await.unwrap();
     assert_eq!(t.state, TaskState::Done, "{:?}", t.error);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_resumed_run_is_told_the_commands_that_stopped_with_ark() {
+    let r = Restarts::with_processes(true);
+    let m = Script::new("m", vec![answer("noted")]);
+    {
+        let o = r.orch(&m, None);
+        o.spawn(AgentSpec::new("w").model("m")).await.unwrap();
+    }
+    r.left_open("t-dead0005", "running", json!({}));
+    // ARK died with its command running: the record the next start sweeps.
+    let dir = r._dir.path().join("processes");
+    let owner = format!("{}/w", r.project.id);
+    let records = json!([{ "pid": 999_999_u32, "command": "npm run dev", "owner": owner,
+        "started": 1, "recorded": 1 }]);
+    std::fs::write(dir.join("running.json"), records.to_string()).unwrap();
+    drop(ark_sdk::prelude::ark_proc::Processes::open(&dir).unwrap());
+
+    let o = r.orch(&m, None);
+    let done = o.wait("t-dead0005").await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let texts = m.texts();
+    assert!(texts[0].contains("stopped with it"), "{}", texts[0]);
+    assert!(texts[0].contains("- npm run dev"), "{}", texts[0]);
 }
 
 #[tokio::test]

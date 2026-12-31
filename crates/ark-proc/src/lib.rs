@@ -47,6 +47,10 @@ const KEEP_ENDED_ALL: usize = 40;
 const STOP_GRACE: Duration = Duration::from_secs(5);
 /// The record of running processes, for the sweep after a crash.
 const RUNNING: &str = "running.json";
+/// Commands ARK's end stopped, each kept until the chat that started it is told.
+const LOST: &str = "lost.json";
+/// The newest ones kept, for chats that never run again.
+const KEEP_LOST: usize = 50;
 
 /// Where a process is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,7 +293,9 @@ struct Inner {
 impl Drop for Inner {
     fn drop(&mut self) {
         // The runtime is going away: nothing it started outlives it.
-        for p in self.procs.lock().unwrap().iter() {
+        let procs = self.procs.lock().unwrap();
+        lose(&self.dir, lost_among(&procs));
+        for p in procs.iter() {
             if p.running() {
                 signal_group(p.pid, Signal::Kill);
             }
@@ -823,19 +829,37 @@ impl Processes {
 
     /// Stop every running process (the runtime is stopping).
     pub async fn stop_all(&self) {
-        let ids: Vec<String> = self
-            .inner
-            .procs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| p.running())
-            .map(|p| p.id.clone())
-            .collect();
+        let ids: Vec<String> = {
+            let procs = self.inner.procs.lock().unwrap();
+            lose(&self.inner.dir, lost_among(&procs));
+            let running = procs.iter().filter(|p| p.running());
+            running.map(|p| p.id.clone()).collect()
+        };
         let stops = ids.iter().map(|id| self.stop(id));
         for s in stops {
             s.await;
         }
+    }
+
+    /// What `owner`'s next run is told, once: its commands that stopped when ARK did.
+    pub fn take_lost(&self, owner: &str) -> Option<String> {
+        let _one_at_a_time = self.inner.procs.lock().unwrap();
+        let (mine, rest): (Vec<Lost>, Vec<Lost>) = read_lost(&self.inner.dir)
+            .into_iter()
+            .partition(|l| l.owner == owner);
+        if mine.is_empty() {
+            return None;
+        }
+        write_lost(&self.inner.dir, &rest);
+        let mut note = String::from(
+            "ARK closed, and these commands you had started stopped with it. They are not \
+             running now and will not finish; start one again if you still need it:",
+        );
+        for l in mine {
+            note.push_str("\n- ");
+            note.push_str(&l.command);
+        }
+        Some(note)
     }
 
     /// Write the running processes' groups, for the sweep after a crash.
@@ -851,6 +875,7 @@ impl Processes {
             .map(|p| Record {
                 pid: p.pid,
                 command: p.command.clone(),
+                owner: p.owner.clone(),
                 started: unix(p.started),
                 recorded: unix(now),
             })
@@ -909,9 +934,59 @@ struct Record {
     /// The group leader (the shell), whose id is the group's.
     pid: u32,
     command: String,
+    /// The chat that started it.
+    #[serde(default)]
+    owner: Option<String>,
     /// Unix seconds.
     started: u64,
     recorded: u64,
+}
+
+/// A command that ARK's end stopped, for the chat that started it.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Lost {
+    owner: String,
+    command: String,
+}
+
+/// The running ones a chat started.
+fn lost_among(procs: &[Arc<Proc>]) -> Vec<Lost> {
+    let running = procs.iter().filter(|p| p.running());
+    running
+        .filter_map(|p| {
+            Some(Lost {
+                owner: p.owner.clone()?,
+                command: p.command.clone(),
+            })
+        })
+        .collect()
+}
+
+fn read_lost(dir: &Path) -> Vec<Lost> {
+    std::fs::read(dir.join(LOST))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_lost(dir: &Path, lost: &[Lost]) {
+    let path = dir.join(LOST);
+    if lost.is_empty() {
+        let _ = std::fs::remove_file(path);
+    } else if let Ok(json) = serde_json::to_vec_pretty(lost) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+fn lose(dir: &Path, new: Vec<Lost>) {
+    if new.is_empty() {
+        return;
+    }
+    let mut all = read_lost(dir);
+    all.retain(|l| !new.contains(l));
+    all.extend(new);
+    let old = all.len().saturating_sub(KEEP_LOST);
+    write_lost(dir, &all[old..]);
 }
 
 /// End the groups a runtime that did not stop cleanly left running: only a group whose leader
@@ -922,6 +997,13 @@ fn sweep(dir: &Path) {
         return;
     };
     let records: Vec<Record> = serde_json::from_slice(&bytes).unwrap_or_default();
+    let lost = records.iter().filter_map(|r| {
+        Some(Lost {
+            owner: r.owner.clone()?,
+            command: r.command.clone(),
+        })
+    });
+    lose(dir, lost.collect());
     for r in records {
         match leader_started(r.pid) {
             Some(started) if started.abs_diff(r.started) <= 2 => {

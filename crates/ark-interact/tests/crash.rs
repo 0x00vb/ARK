@@ -58,7 +58,7 @@ fn step(name: &str) -> Completion {
     }
 }
 
-fn open(dir: &std::path::Path, script: Vec<Completion>) -> Interaction {
+fn open(dir: &std::path::Path, model: Arc<MockProvider>) -> Interaction {
     let ark = Ark::builder()
         .store_root(dir)
         .tool(Arc::new(Notes))
@@ -67,9 +67,10 @@ fn open(dir: &std::path::Path, script: Vec<Completion>) -> Interaction {
                 .core_actions(["notes.read", "notes.wait"])
                 .build(),
         )
-        .provider(Arc::new(MockProvider::new("m", script)) as Arc<dyn ark_model::Provider>)
+        .provider(model as Arc<dyn ark_model::Provider>)
         .planner(false)
         .critic(false)
+        .processes(true)
         .build()
         .unwrap();
     let (approver, _rx) = ChannelApprover::channel();
@@ -89,7 +90,8 @@ fn open(dir: &std::path::Path, script: Vec<Completion>) -> Interaction {
 async fn a_killed_turn_shows_what_it_did_and_where_it_stopped() {
     if std::env::var(CHILD).is_ok() {
         let dir = std::path::PathBuf::from(std::env::var(DIR).unwrap());
-        let mut ix = open(&dir, vec![step("notes.read"), step("notes.wait")]);
+        let script = vec![step("notes.read"), step("notes.wait")];
+        let mut ix = open(&dir, Arc::new(MockProvider::new("m", script)));
         ix.run_turn("read the notes, then wait", &TurnControl::new(), |_, _| {})
             .await;
         return;
@@ -118,7 +120,13 @@ async fn a_killed_turn_shows_what_it_did_and_where_it_stopped() {
     c.wait().unwrap();
 
     // The next process: the chat that was killed, reopened.
-    let mut ix = open(dir.path(), vec![]);
+    let done = Completion {
+        content: "Done.".into(),
+        tool_calls: vec![],
+        usage: Usage::default(),
+    };
+    let model = Arc::new(MockProvider::new("m", vec![done]));
+    let mut ix = open(dir.path(), model.clone());
     let mut turns = Vec::new();
     for s in ix.sessions(true).unwrap() {
         assert!(ix.resume(&s.id).unwrap());
@@ -168,4 +176,20 @@ async fn a_killed_turn_shows_what_it_did_and_where_it_stopped() {
     // The terminal says the same.
     let recap = serde_json::to_string(&ix.recap()).unwrap();
     assert!(recap.contains("Interrupted before it finished."), "{recap}");
+
+    // The chat's command died with ARK: its next run is told.
+    #[cfg(unix)]
+    {
+        let processes = dir.path().join("processes");
+        let owner = format!("session:{}", ix.session().id());
+        let records = serde_json::json!([{ "pid": 999_999_u32, "command": "npm run dev",
+            "owner": owner, "started": 1, "recorded": 1 }]);
+        std::fs::write(processes.join("running.json"), records.to_string()).unwrap();
+        drop(ark_sdk::prelude::ark_proc::Processes::open(&processes).unwrap());
+        ix.run_turn("continue", &TurnControl::new(), |_, _| {})
+            .await;
+        let asked = format!("{:?}", model.recorded());
+        assert!(asked.contains("stopped with it"), "{asked}");
+        assert!(asked.contains("npm run dev"), "{asked}");
+    }
 }

@@ -39,7 +39,8 @@ const TOOLISH = new Set(["tool", "retrieval", "reuse", "capability", "present", 
 function problemLine(block, answered = false) {
   if (!block) return;
   const failed = answered ? "" : '.act[data-status="failed"], ';
-  const problem = block.querySelector(`${failed}.act[data-status="denied"], .act[data-status="refused"]`)
+  // An interruption is never only a step; a stop the person pressed is, once answered.
+  const problem = block.querySelector(`${failed}.act[data-status="denied"], .act[data-status="refused"], .act[data-kind="stopped"]:not([data-label="Stopped."])`)
     || block.querySelector(".act[data-review]");
   block.querySelector(".work-summary").textContent = problem ? clip(problem.dataset.label || "", 60) : "";
   if (problem) block.dataset.summary = "";

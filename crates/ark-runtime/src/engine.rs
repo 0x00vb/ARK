@@ -1621,12 +1621,15 @@ mod effect_tests {
         let root = tempfile::tempdir().unwrap();
         let engine = Engine::new(Store::open(root.path()).unwrap(), Registry::new());
         let project = engine.create_project("messages", "").unwrap();
-        let uncertain = effect("unconfirmed", "still uncertain", Some("task-1"));
+        // Written as ".12Z" and ".120003Z": the later one is first as text.
+        let mut uncertain = effect("unconfirmed", "still uncertain", Some("task-1"));
+        uncertain.created_at = time::macros::datetime!(2026-12-31 12:00:00.12 UTC);
         engine
             .store
             .put_invocation(&project.id, &uncertain)
             .unwrap();
-        let confirmed = effect("confirmed", "", Some("task-1"));
+        let mut confirmed = effect("confirmed", "", Some("task-1"));
+        confirmed.created_at = time::macros::datetime!(2026-12-31 12:00:00.120003 UTC);
         engine
             .store
             .put_invocation(&project.id, &confirmed)

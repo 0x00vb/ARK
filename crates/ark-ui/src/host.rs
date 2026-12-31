@@ -6541,12 +6541,7 @@ impl Host {
                 if !held.is_empty() {
                     let rows = v.as_array_mut().expect("a list");
                     rows.extend(held);
-                    rows.sort_by(|a, b| {
-                        b["updated_at"]
-                            .as_str()
-                            .unwrap_or("")
-                            .cmp(a["updated_at"].as_str().unwrap_or(""))
-                    });
+                    crate::client::newest_first(rows, "updated_at");
                 }
                 Ok(v)
             }

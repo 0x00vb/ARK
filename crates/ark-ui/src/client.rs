@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use std::cmp::Reverse;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat, ClientAgent};
@@ -90,7 +91,7 @@ pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
             open.push(row);
         }
     }
-    done.sort_by_key(|row| std::cmp::Reverse(row["updatedMs"].as_u64()));
+    done.sort_by_key(|row| Reverse(row["updatedMs"].as_u64()));
     open.extend(done);
     open.truncate(TASKS);
     Ok(json!({ "items": open }))
@@ -248,7 +249,7 @@ pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
         .flatten()
         .filter(|item| item["done"].is_object())
         .collect::<Vec<_>>();
-    items.sort_by_key(|item| std::cmp::Reverse(item["at_ms"].as_u64()));
+    items.sort_by_key(|item| Reverse(item["at_ms"].as_u64()));
     let mut threads = HashMap::new();
     let items = items
         .into_iter()
@@ -417,8 +418,17 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
             }
         }
     }
-    rows.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
+    newest_first(&mut rows, "updatedAt");
     Ok(rows)
+}
+
+/// Newest first by the RFC 3339 time under `key`, rows without one last. Compared as instants:
+/// as text, a time with its last zeros cut sorts after a later one.
+pub(crate) fn newest_first(rows: &mut [Value], key: &str) {
+    rows.sort_by_cached_key(|row| {
+        let at = row[key].as_str();
+        Reverse(at.and_then(|at| OffsetDateTime::parse(at, &Rfc3339).ok()))
+    });
 }
 
 fn agent_item(entry: &ClientAgent) -> Value {
@@ -1195,6 +1205,24 @@ mod tests {
         assert_eq!(notes[1]["note"], "Too large to show here.");
         let typed: ark_protocol::NoteDetail = serde_json::from_value(notes[1].clone()).unwrap();
         assert_eq!(json!(typed), notes[1]);
+    }
+
+    #[test]
+    fn chats_are_newest_first_when_a_time_has_its_last_zeros_cut() {
+        let mut rows = [
+            json!({ "updatedAt": "2026-12-31T12:00:00.12Z" }),
+            json!({}),
+            json!({ "updatedAt": "2026-12-31T12:00:00.120003Z" }),
+        ];
+        newest_first(&mut rows, "updatedAt");
+        assert_eq!(
+            rows.map(|row| row["updatedAt"].as_str().map(str::to_string)),
+            [
+                Some("2026-12-31T12:00:00.120003Z".into()),
+                Some("2026-12-31T12:00:00.12Z".into()),
+                None
+            ]
+        );
     }
 
     #[test]

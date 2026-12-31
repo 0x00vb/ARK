@@ -50,6 +50,7 @@
 ### Fixed
 
 - Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
+- A message that was confirmed as sent no longer reads as "could not confirm", and lists no longer come out of order, when two times fall within the same second. The store reads time order in its indexes, which it replaces the first time it opens; stored rows do not change.
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
 - Closing ARK no longer waits for a command an agent is waiting for: the command is stopped and the work goes on after the restart. A change under way still finishes first.
 - Work a restart cut, once it ended well, no longer shows "Interrupted before it finished." above its answer, and the request is not stored twice: the line is a step under "Worked for".

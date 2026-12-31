@@ -4011,3 +4011,33 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 @media (pointer: coarse) { .vault-card .sched-input { min-height: 44px; font-size: 16px; } .vault-card .btn { min-height: 44px; } }
 .vault-work .sect-field > .sched-input { justify-self: stretch; }
 .vault-work .sched-input:read-only { background: transparent; box-shadow: none; }
+
+/* Settings > Usage, and its line above the composer. */
+.usage-page { display: flex; flex-direction: column; gap: 14px; }
+.usage-plan { border: 1px solid var(--hair); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.usage-plan h2 { margin: 0; font-size: 14px; }
+.usage-window { display: grid; grid-template-columns: 7em minmax(40px, 1fr) auto 9.5em; gap: 10px; align-items: center; font-size: 13px; }
+.usage-share { display: grid; grid-template-columns: 9em minmax(40px, 1fr) 3em; gap: 10px; align-items: center; font-size: 13px; }
+.usage-shares { display: flex; flex-direction: column; gap: 8px; }
+.usage-name { overflow-wrap: anywhere; }
+.usage-bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.usage-fill { display: block; height: 100%; background: var(--accent); }
+.usage-bar[data-tone="near"] .usage-fill { background: var(--warn); }
+.usage-bar[data-tone="full"] .usage-fill { background: var(--err); }
+.usage-reset, .usage-note { color: var(--text-2); }
+.usage-was { grid-column: 2 / -1; color: var(--text-2); }
+.usage-note { margin: 0; font-size: 13px; }
+.usage-heard, .usage-foot { margin: 0; font-size: 12px; color: var(--text-3); }
+.usage-plan > .segs { align-self: flex-start; }
+.usage-line { display: flex; align-items: flex-start; gap: 8px; padding: 0 8px 6px; font-size: 13px; color: var(--text-2); }
+.usage-line[hidden] { display: none; }
+.usage-words { flex: 1; min-width: 0; }
+.usage-close { border: 0; background: transparent; color: var(--text-2); cursor: pointer; padding: 0 4px; font-size: 15px; line-height: 1.2; }
+@media (max-width: 560px) {
+  .usage-window { grid-template-columns: 1fr auto; row-gap: 4px; }
+  .usage-window .usage-bar { grid-row: 2; grid-column: 1 / -1; }
+  .usage-window .usage-reset { grid-column: 1 / -1; }
+  .usage-was { grid-column: 1 / -1; }
+  .usage-share { grid-template-columns: 6.5em minmax(40px, 1fr) 3em; }
+}
+@media (pointer: coarse) { .usage-close { min-width: 40px; min-height: 40px; } }

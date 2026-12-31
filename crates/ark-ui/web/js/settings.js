@@ -15,7 +15,7 @@ const SHARED = {
   advanced: { title: "Advanced", icon: "code" },
 };
 /// The order of the pages; an app's own come before them, Advanced closes the list.
-const ORDER = ["account", "general", "agents", "vault", "models", "computers", "devices", "advanced"];
+const ORDER = ["account", "general", "agents", "vault", "models", "usage", "computers", "devices", "advanced"];
 const PARTS = ["appearance", "startup", "instructions", "permissions", "updates"];
 
 const byOrder = (order) => (a, b) => order.indexOf(a.id) - order.indexOf(b.id);

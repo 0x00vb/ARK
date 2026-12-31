@@ -20,6 +20,7 @@ import { Sidebar, ARK, agentKey, hiddenProjects, sidebarGrip } from "./sidebar.j
 import { openRecent } from "./recent.js";
 import { Topbar } from "./topbar.js";
 import { SETTINGS, settingsView, registerAppearance, registerUpdates } from "./settings.js";
+import { registerUsage, usageLine } from "./usage.js";
 import { Pane, invocationView, artifactView } from "./pane.js";
 import { registry, installApi, dispatchExt, presenterFor, onExt, waitForExtension, loadedExtensions, viewForCommand } from "./ext.js";
 import { registerBuiltins, BUILTINS } from "./workbench.js";
@@ -61,6 +62,8 @@ import { openLinksOutside, openPlaces, setOpener } from "./links.js";
 import { hereUrl, loopbackPort } from "./ports.js";
 
 const transport = connect();
+const planUsage = () => transport.call("plan_usage");
+let planLine = null;
 if (transport.updates) {
   reportInput(transport.updates);
   watchHolds();
@@ -1651,6 +1654,7 @@ function onEvent(msg) {
       sidebar.refresh(state.sessionId);
       refreshRing();
       composer.clearSteering();
+      planLine.refresh();
       if (msg.model_away) chooseAnother(composer, asked);
       const next = composer.takeNext(msg.undelivered || []);
       if (next) setTimeout(() => submit(next.text, { images: next.images, named: next.named, context: next.context }), 120);
@@ -2564,12 +2568,14 @@ async function bootOnce(again) {
   if (again && was && locationKey(was) !== locationKey(summary.location)) dispatchExt("ark:summary", { kind: "summary", summary });
   places.load();
   composer.placeholder = `Ask ${hello.summary.name} anything`;
+  planLine.refresh();
   if (!again) {
     sidebar.renderExtensions();
     topbar.render();
     // ARK's own Settings sections.
     registerAppearance(window.ark);
     registerUpdates(window.ark);
+    registerUsage(window.ark, planUsage);
     registerInstructions(window.ark);
     if (hello.vault) registerVault(window.ark);
     registerGrants(window.ark);
@@ -2738,6 +2744,9 @@ async function start() {
     return at?.session ? { id: locationKey(at), runtime: at.runtime, project: at.project } : null;
   } });
   places = new Places(api);
+  planLine = usageLine(primaryElements.dock, planUsage, () => api.openSettings("usage"));
+  // The pace moves with no turn here: other chats and agents use the plan too.
+  setInterval(() => document.hidden || planLine.refresh(), 60_000);
   acceptDrops(api, captureDraft, $(".main"), {
     accepts: () => !state.view || !!views.get(state.view)?.ctl?.captureUploadOrigin,
     captureOrigin: () => {

@@ -156,6 +156,24 @@ test("the line is above the composer on the start screen and in agent chats", ()
   await page.evaluate(() => window.agentChat.dispose());
 }));
 
+// Codex names every window as a bucket, most of them `codex`.
+for (const [title, name, bucket, said] of [
+  ["its own bucket is the plan, named once", "Codex", "codex", "Codex 5 hours"],
+  ["and once beside the account's name", "Codex, Work", "codex", "Codex, Work 5 hours"],
+  ["another bucket keeps its name and gets the length", "Codex", "Reviews", "Codex Reviews 5 hours"],
+]) {
+  const windows = [
+    { bucket, minutes: 300, used_percent: 40, resets_at: now() + 3600, runs_out: now() + 600 },
+    week(84, { bucket, runs_out: now() + 86400 }),
+  ];
+  test(`several Codex windows run out: ${title}`, () => fixture({ plans: [{ ...codex, name, reported_ms: Date.now(), windows }] }, async (page) => {
+    const line = page.locator(".usage-line");
+    await line.waitFor();
+    const text = await line.locator(".usage-words").textContent();
+    assert.ok(text.startsWith(`At today's pace, ${said} runs out `), text);
+  }));
+}
+
 test("nothing used", () => fixture({}, async (page) => {
   await openUsage(page);
   await page.getByText("Nothing used yet.", { exact: true }).waitFor();

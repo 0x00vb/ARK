@@ -1259,6 +1259,8 @@ pub(super) fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     if words.contains("unknown variant")
         || words.contains("invalid type: sequence, expected a string")
         || words.starts_with("That operation is not open to")
+        // A call it does not list, refused by name to the computer it joined.
+        || words.contains("` is not open to ")
     {
         Older(place.into()).into()
     } else {

@@ -1137,6 +1137,37 @@ async fn untouched(world: &World, schedule: &str) {
     assert_eq!(World::run_on(world.a()).await, 1);
 }
 
+/// An older computer refuses the report by its name: the Usage page gets plain words, whether
+/// the computer is linked (`unknown method`) or joined (its scope refuses).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_chat_on_an_older_computer_asks_to_update_it_for_usage() {
+    let world = World::new().await;
+    world
+        .a()
+        .call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    for (refusal, words) in [
+        (
+            "unknown method `chat_plan_usage`",
+            "vps runs an older version that cannot do this",
+        ),
+        (
+            "`chat_plan_usage` is not open to the runtime this computer joined",
+            "Update ARK on vps to do this from here",
+        ),
+    ] {
+        world
+            .proxy
+            .rule(move |body| match body.contains("chat_plan_usage") {
+                true => Fate::Answer(json!({"ok": false, "error": refusal})),
+                false => Fate::Pass,
+            });
+        let said = world.a().call("plan_usage", json!({})).await.unwrap_err();
+        assert_eq!(said.to_string(), words);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_that_is_refused_changes_nothing() {
     let world = World::new().await;

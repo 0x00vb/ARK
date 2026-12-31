@@ -992,10 +992,10 @@ impl Host {
             | "subscription_usage"
             | "plan_usage" => {
                 let chat = self.shown_held()?;
-                Some(
-                    self.on_place(&chat, &format!("chat_{method}"), params.clone())
-                        .await,
-                )
+                let answer = self
+                    .on_place(&chat, &format!("chat_{method}"), params.clone())
+                    .await;
+                Some(answer.map_err(|error| super::placed::older(&chat.place, error)))
             }
             "place_models" => {
                 let place = s("place");

@@ -109,8 +109,11 @@ function spoken(report) {
   const { plan, w } = one;
   let words = fullWords;
   if (ending(w)) {
-    // With several running out, the window is named too.
-    const which = w.bucket ? ` ${capital(w.bucket)}` : out.length > 1 ? ` ${length(w.minutes).toLowerCase()}` : "";
+    // With several running out, the window is named too. A bucket that repeats the plan's name
+    // says nothing.
+    const bucket = w.bucket?.toLowerCase() === plan.name.split(",")[0].toLowerCase() ? null : w.bucket;
+    const several = out.filter((each) => !bucket || (each.plan === plan && each.w.bucket === bucket)).length > 1;
+    const which = `${bucket ? ` ${capital(bucket)}` : ""}${several ? ` ${length(w.minutes).toLowerCase()}` : ""}`;
     words = () => `At today's pace, ${plan.name}${which} runs out ${runsOutAt(w.runs_out)}, before it resets ${resetDay(w.resets_at)}.`;
   }
   return { key: key(one), words: words(w) };

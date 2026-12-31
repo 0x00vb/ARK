@@ -146,6 +146,37 @@ fn each_plan_shows_its_windows_and_who_in_ark_used_it() {
     );
 }
 
+/// The chat's trace keeps its own calls, the task's events keep the task's: neither twice.
+#[test]
+fn a_chat_turn_that_starts_a_task_is_counted_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let project = agent(&store, "Alpha", "eng");
+    chat_turn(
+        &store,
+        "2026-12-31T10:00:00Z",
+        call("claude:sonnet", 100, 0, 0),
+    );
+    task_call(
+        &store,
+        &project,
+        "eng",
+        NOW - HOUR,
+        "claude:sonnet",
+        [300, 0, 0],
+    );
+
+    let report = plan_usage(&store, &[claude_week()], &[], NOW).unwrap();
+
+    assert_eq!(
+        shares(&report, "claude"),
+        [
+            (None, "sonnet".into(), 25.0),
+            (Some("eng".into()), "sonnet".into(), 75.0),
+        ]
+    );
+}
+
 /// The bound of the plan: a report on 120,000 events. Run with `--ignored --nocapture`.
 #[test]
 #[ignore = "a timing, run by hand"]

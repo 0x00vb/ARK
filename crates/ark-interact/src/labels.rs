@@ -157,10 +157,11 @@ impl Labels {
             .unwrap_or_else(|| default_label(action, input))
     }
 
-    /// What an agent waits for while a call about a command it started runs, never the
-    /// command's text. `None` for any other call.
+    /// What an agent waits for while a call about a command it started runs: what it said the
+    /// command is for, else its kind, never its text. `None` for any other call.
     pub fn waiting(&self, action: &str, input: &Value) -> Option<String> {
         match action {
+            PROCESS_START if purpose(input).is_some() => self.working(action, input),
             PROCESS_START => {
                 let said = command_said(input.get("command")?.as_str()?).1;
                 Some(checking(said, &serde_json::json!({ "wait": 1 })))
@@ -170,6 +171,14 @@ impl Labels {
             }
             _ => None,
         }
+    }
+
+    /// What a chat says is going on while a call runs, without its steps: what the agent said
+    /// the call is for, else what it waits for.
+    pub(crate) fn working(&self, action: &str, input: &Value) -> Option<String> {
+        purpose(input)
+            .map(|p| clip(&p, 80))
+            .or_else(|| self.waiting(action, input))
     }
 
     pub fn result_detail(&self, action: &str, ok: bool, summary: &str) -> String {
@@ -1452,6 +1461,16 @@ mod tests {
             let start = json!({ "command": command });
             assert_eq!(l.waiting("process.start", &start).as_deref(), Some(words));
         }
+        let start = json!({ "command": "make x", "purpose": "build the sign-in page" });
+        assert_eq!(
+            l.waiting("process.start", &start).as_deref(),
+            Some("Build the sign-in page")
+        );
+        assert_eq!(
+            l.working("process.list", &wait),
+            l.waiting("process.list", &wait)
+        );
+        assert_eq!(l.working("files.read", &json!({ "path": "a.md" })), None);
         assert_eq!(l.call_label("process.stop", &id), "Stopping a command");
         assert_eq!(
             l.result_detail("process.start", true, "p1 grep \"a: b\" x: ended, exit 0"),

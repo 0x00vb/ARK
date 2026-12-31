@@ -91,6 +91,7 @@ replaces what the two amendments above show of the steps of a running turn.
 |---|---|
 | What the agent says | Its messages, as they come |
 | The work | One line at the end, "Working" and the turn's time. A click opens every step, and again closes them, as "Worked for" does after |
+| A step runs for 3 s or more | The same line says what the agent said it is for, else what it waits for ("Waiting for the tests"), and the step's own time. The words are `Labels::working`, over the `Labels::waiting` that Now and the sidebar show, and travel in the step (`Activity::working`) |
 | A step failed | Nothing: the agent goes on, and it is one of the steps. A denied or refused one keeps its line |
 | A step to review, a picture the Computer took, a question | As before |
 

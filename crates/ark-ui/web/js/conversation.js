@@ -483,10 +483,6 @@ class TurnView {
     const steps = !!this.agent.querySelector(".act");
     this.workEl.disabled = !steps;
     if (steps) this.workEl.setAttribute("aria-expanded", String(this.stepsOpen));
-    // An app's own words ("Signing in…") stand until the turn takes its first step or writes.
-    const words = ((this.waits || !(this.calls || this.textEl)) && this.note) || "Working";
-    const line = this.workEl.querySelector(".shimmer");
-    if (line.textContent !== words) line.textContent = words;
     this.tick();
   }
 
@@ -503,12 +499,25 @@ class TurnView {
     for (const block of this.agent.querySelectorAll(".work")) problemLine(block, this.live || this.state.ended === "answered");
   }
 
+  /// What the live line says, and since when: a step that takes long says what it is for or
+  /// waits for (the runtime's words, as in Now) and its own time; else the turn's. An app's own
+  /// words ("Signing in…") stand until the turn takes its first step or writes.
+  saying() {
+    const step = [...this.agent.querySelectorAll('.act[data-status="running"][data-working][data-since]')].pop();
+    const ran = step ? Date.now() - Number(step.dataset.since) : 0;
+    if (ran >= STEP_TIMED_MS) return { words: step.dataset.working, ms: ran };
+    const words = ((this.waits || !(this.calls || this.textEl)) && this.note) || "Working";
+    return { words, ms: this.waits ? 0 : performance.now() - this.started };
+  }
+
   tick() {
-    const s = Math.floor((performance.now() - this.started) / 1000);
+    const { words, ms } = this.saying();
     const stop = touch() || this.unstoppable ? "" : " · esc to stop";
-    const time = s >= 1 && !this.waits ? `${duration(s * 1000)}${stop}` : "";
-    const elapsed = this.workEl?.querySelector(".elapsed");
-    if (elapsed && elapsed.textContent !== time) elapsed.textContent = time;
+    const time = ms >= 1000 ? `${duration(ms)}${stop}` : "";
+    for (const [part, text] of [[".shimmer", words], [".elapsed", time]]) {
+      const el = this.workEl?.querySelector(part);
+      if (el && el.textContent !== text) el.textContent = text;
+    }
     for (const row of this.agent.querySelectorAll('.act[data-status="running"][data-since]')) {
       const ms = Date.now() - Number(row.dataset.since);
       row.querySelector(".act-meta").textContent = ms >= STEP_TIMED_MS ? duration(ms) : "";
@@ -729,6 +738,7 @@ class TurnView {
       // Unknown for a step read back without its start: it shows no time.
       const since = Number(a.at);
       if (since > 0) row.dataset.since = since;
+      if (a.working) row.dataset.working = a.working;
     }
     blk.rows.append(row);
     this.paintLive();

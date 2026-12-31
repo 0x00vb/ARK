@@ -81,6 +81,9 @@ pub struct Activity {
     /// A `Result` of a call that did not work. See [`failed_call`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
+    /// What a chat that hides its steps says while a `Tool` runs. See [`Labels::working`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working: Option<String>,
 }
 
 impl Activity {
@@ -98,6 +101,7 @@ impl Activity {
             link: None,
             notice: None,
             failed: false,
+            working: None,
         }
     }
     fn detail(mut self, d: impl Into<String>) -> Self {
@@ -152,6 +156,7 @@ pub fn describe(
             let mut a = Activity::new(K::Tool, labels.call_label(action, &shown));
             a.call = Some(id.clone());
             a.action = Some(action.clone());
+            a.working = labels.working(action, input);
             a
         }
         HarnessEvent::ToolResult {

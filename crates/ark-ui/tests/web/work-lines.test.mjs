@@ -234,7 +234,7 @@ async function running(page, id) {
     const thread = new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {} });
     thread.begin("Look into it");
     const send = (type, activity, extra) => thread.event({ kind: "event", event: { type, ok: true }, activity, ...extra });
-    window.step = (n) => send("tool_call", { kind: "tool", label: `Reading file ${n}`, call: `c${n}`, action: "files.read" }, { at: Date.now() });
+    window.step = (n, working) => send("tool_call", { kind: "tool", label: `Reading file ${n}`, call: `c${n}`, action: "files.read", working }, { at: Date.now() });
     window.done = (n) => send("tool_result", { kind: "result", call: `c${n}`, label: "12 lines" });
     window.say = (text) => thread.event({ kind: "text", text });
     window.end = () => thread.live.done({ ok: true, answer: "Found it.", elapsed_ms: 130000 });
@@ -277,6 +277,27 @@ test("while a turn runs the chat holds what the agent says and one line, which o
   assert.equal(await box.locator(".prose:visible").count(), 4, "the messages stay");
   assert.equal(await box.locator(".worked").innerText(), "Worked for 2m 10s");
   assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a step that takes long says in the live line what it is for or waits for, with its own time", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.clock.install();
+  const box = await running(page, "waits");
+  const line = box.locator(".working-line");
+  await page.clock.runFor(60000);
+  await page.evaluate(() => { window.step(1, "Waiting for the tests"); });
+  await page.clock.runFor(1000);
+  assert.equal(await line.locator(".shimmer").innerText(), "Working", "a short step does not change the line");
+  await page.clock.runFor(240000);
+  assert.equal(await line.locator(".shimmer").innerText(), "Waiting for the tests");
+  assert.match(await line.locator(".elapsed").innerText(), /^4m( 1s)? · esc to stop$/, "the step's time, not the turn's");
+  assert.equal(await box.locator(".act:visible").count(), 0);
+  await page.evaluate(() => window.done(1));
+  await page.clock.runFor(500);
+  assert.equal(await line.locator(".shimmer").innerText(), "Working");
+  assert.match(await line.locator(".elapsed").innerText(), /^5m/);
   await context.close();
 });
 

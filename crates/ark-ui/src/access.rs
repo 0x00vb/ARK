@@ -180,7 +180,7 @@ struct File {
     /// credential opens no other route, and an older binary ignores them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     computer_tokens: Vec<Entry>,
-    /// Codes a computer trades for its credential ([`Tokens::computer_code`]).
+    /// Codes a computer trades for its credential ([`Tokens::computer_code_for`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     computer_codes: Vec<Link>,
     /// Tokens this computer gave the runtime it joined ([`Tokens::create_hub`]). Kept apart:
@@ -861,19 +861,9 @@ impl Tokens {
     }
 
     /// A code a computer trades once for its credential (ADR 0138): `K7Q4-ZP2M`, good for
-    /// `valid_for`. Wrong codes count with every other typed code ([`PAIR_TRIES`]).
-    pub fn computer_code(&self, valid_for: Duration) -> anyhow::Result<String> {
-        self.computer_code_named(valid_for, "")
-    }
-
-    /// [`computer_code`](Self::computer_code) for a computer this runtime names `name` (not
-    /// empty: the name it gets here, whatever it calls itself when it joins).
-    pub fn computer_code_named(&self, valid_for: Duration, name: &str) -> anyhow::Result<String> {
-        self.computer_code_for(valid_for, name, "")
-    }
-
-    /// [`computer_code_named`](Self::computer_code_named) for a computer of the person whose
-    /// ARK Account is `account` (empty: not known).
+    /// `valid_for`. Wrong codes count with every other typed code ([`PAIR_TRIES`]). `name` is
+    /// the name it gets here, whatever it calls itself when it joins (empty: its own), and
+    /// `account` the ARK Account of the person whose computer it is (empty: not known).
     pub fn computer_code_for(
         &self,
         valid_for: Duration,
@@ -1164,7 +1154,9 @@ mod tests {
     fn a_computer_is_live_until_its_credential_ends() {
         let dir = tempfile::tempdir().unwrap();
         let t = Tokens::in_store(dir.path());
-        let code = t.computer_code(Duration::from_secs(60)).unwrap();
+        let code = t
+            .computer_code_for(Duration::from_secs(60), "", "")
+            .unwrap();
         let joined = t.redeem_computer_named(&code).unwrap().unwrap();
         assert!(t.computer_live(&joined.id));
         assert!(

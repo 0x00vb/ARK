@@ -1274,3 +1274,27 @@ async fn a_ticket_the_owner_gives_an_agent_runs_on_their_sign_in() {
     assert!(record.contains(r#""state":"done""#), "{record}");
     assert_eq!(lent_today(&owner).await, 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_code_the_owners_window_shows_makes_the_computer_theirs() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("window-code", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let shown = hub.owner.call("computer_invite", json!({})).await.unwrap();
+    let mine = joined_with(&hub, "mine", shown["code"].as_str().unwrap()).await;
+    let (_, done) = send(&hub.host, "hi").await;
+    assert_eq!(done["ok"], true, "{done}");
+    assert_eq!(lent_today(&mine).await, 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_code_nobody_is_known_to_ask_for_names_no_account() {
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("unknown-code", "Hello from a Claude.");
+    let hub = hub().await;
+    let shown = hub.host.call("computer_invite", json!({})).await.unwrap();
+    let unknown = joined_with(&hub, "unknown", shown["code"].as_str().unwrap()).await;
+    let (_, done) = send(&hub.host, "hi").await;
+    assert!(done.to_string().contains(NO_LENDER), "{done}");
+    assert_eq!(lent_today(&unknown).await, 0);
+}

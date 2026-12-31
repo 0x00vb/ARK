@@ -10,6 +10,7 @@
 
 - `ark_orchestrate::TaskSpec` and `TaskRecord` have a new field, `started_by` (`StartedBy`), `Mail` has `by`, and `ark_runtime::steer::SteeringInput` has `owners`.
 - `ark_model::Provider` has a new method, `may_be_lent`, false by default: a provider that wraps others forwards it.
+- `ark_ui::access::Tokens::computer_code` and `computer_code_named` are gone: use `computer_code_for`, which takes the name and the ARK Account.
 - An app that calls `Host::call` or an `Orchestrator` for its person says so with `per_agent::started_by_owner(true, ...)`; otherwise that work is not lent a sign-in.
 
 ### Changed

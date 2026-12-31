@@ -20,6 +20,7 @@ use ark_interact::ark_sdk::prelude::ark_connect::Secrets;
 use ark_interact::links::{Link, Links};
 pub use ark_reach;
 use ark_reach::{Build, Facts, Plan, ServeContract, Session, Ssh, Target, Tunnel};
+use ark_sdk::prelude::ark_runtime::per_agent::owners_call;
 use ark_sdk::prelude::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -41,7 +42,7 @@ pub fn invite(store_root: &std::path::Path, name: &str) -> anyhow::Result<String
         !name.is_empty() && name.chars().count() <= 64,
         "a computer needs a name of 1 to 64 characters"
     );
-    crate::access::Tokens::in_store(store_root).computer_code_named(INVITE, name)
+    crate::access::Tokens::in_store(store_root).computer_code_for(INVITE, name, "")
 }
 
 /// [`invite`] for a computer of the person whose ARK Account is `account`, as the program that
@@ -227,14 +228,16 @@ impl Computers {
         cfg!(unix) && self.tokens.get().is_some()
     }
 
-    /// A code a computer trades to join, good for ten minutes, and when it ends.
+    /// A code a computer trades to join, good for ten minutes, and when it ends. One the owner
+    /// asks for is for a computer of theirs: it carries their account, when it is known.
     pub(crate) fn invite(&self) -> anyhow::Result<(String, u64)> {
         let tokens = self
             .tokens
             .get()
             .filter(|_| cfg!(unix))
             .ok_or_else(|| anyhow::anyhow!("computers cannot join this runtime"))?;
-        let code = tokens.computer_code(INVITE)?;
+        let account = self.owner.get().filter(|_| owners_call());
+        let code = tokens.computer_code_for(INVITE, "", account.map_or("", String::as_str))?;
         let ends = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)

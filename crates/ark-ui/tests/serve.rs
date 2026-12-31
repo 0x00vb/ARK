@@ -4859,6 +4859,7 @@ async fn a_flood_beyond_the_wait_gets_503_with_retry_after() {
     late.read_to_end(&mut out)
         .await
         .expect("the answer, not a reset");
+    drop(late);
     let late = String::from_utf8_lossy(&out).into_owned();
     assert!(
         late.starts_with("HTTP/1.1 503"),
@@ -4871,6 +4872,18 @@ async fn a_flood_beyond_the_wait_gets_503_with_retry_after() {
         waited >= Duration::from_secs(4) && waited < Duration::from_secs(10),
         "{waited:?}"
     );
+
+    // Whoever is turned away keeps a place for a moment after the answer, until it hangs up. They
+    // leave first, or they would free the room while it is being filled.
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while slow.len() > 16 {
+            slow.retain(|sock| !matches!(sock.try_read(&mut [0u8; 16]), Ok(n) if n > 0));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("only the uploads with a working place are left");
+    tokio::time::sleep(Duration::from_millis(300)).await;
 
     // Connections that send nothing fill the room: the next one is answered at once.
     let mut idle = Vec::new();

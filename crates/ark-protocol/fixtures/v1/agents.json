@@ -17,6 +17,7 @@
       "description": "",
       "folder": "/work/research",
       "own_folder": false,
+      "location": {"runtime": "r1", "project": "p1"},
       "commands": [{"name": "compact", "summary": "Summarise this chat to free room", "runs_there": true}]
     }
   ]

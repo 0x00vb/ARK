@@ -3643,11 +3643,10 @@ pub fn reads_as_note(text: &str) -> bool {
     }
 }
 
-/// The default step limit of a turn the person is present for, and of work started from a
-/// chat. Scheduled runs have [`UNATTENDED_STEPS`] as a ceiling, beside limits on
-/// time, tokens and model calls (ADR 0154).
-pub const DEFAULT_STEPS: usize = 40;
-pub const UNATTENDED_STEPS: usize = 200;
+/// The step limit where no budget sets one: only against a loop the stall guard misses, far
+/// above real use. Work that progresses goes on; an unattended run is bounded by time, tokens
+/// and model calls (ADR 0154).
+pub const DEFAULT_STEPS: usize = 1_000;
 
 /// The longest one-line reply that reads as a note on the steps (ADR 0051 measured them at 39
 /// to 205 characters).

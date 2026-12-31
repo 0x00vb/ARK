@@ -760,6 +760,21 @@ fn a_name_is_split_at_each_in_and_a_plain_name_is_not_split() {
 }
 
 #[tokio::test]
+async fn a_request_with_no_budget_makes_as_many_agents_as_it_needs() {
+    let mut replies = vec![loads("agents.create")];
+    replies.extend((0..9).map(|i| {
+        let name = format!("bot-{i}");
+        call("agents.create", json!({ "name": name, "role": "helps" }))
+    }));
+    replies.push(answer("made"));
+    let (_dir, _ark, o, _person) = setup(Seen::new(replies), Desk::new());
+    o.spawn(AgentSpec::new("alfred").model("m")).await.unwrap();
+    let turn = o.run("alfred", said("make nine bots")).await.unwrap();
+    assert!(turn.error.is_none(), "{:?}", turn.error);
+    assert!((0..9).all(|i| o.agent(&format!("bot-{i}")).is_some()));
+}
+
+#[tokio::test]
 async fn a_request_that_made_the_limit_in_another_project_cannot_make_one_more_here_in_a_later_turn(
 ) {
     let m = Seen::new(vec![

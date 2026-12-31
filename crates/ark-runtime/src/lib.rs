@@ -69,7 +69,7 @@ pub use engine::{Engine, Expect, LastRestore, ReservedFolder, Restored};
 pub use error::{AgentError, UNUSABLE_REPLY};
 pub use harness::{
     reads_as_note, FileBefore, Harness, HarnessEvent, HarnessOutcome, DEFAULT_STEPS,
-    STATE_DIGEST_ITEMS, UNATTENDED_STEPS,
+    STATE_DIGEST_ITEMS,
 };
 pub use knowledge::{KnowledgeHit, KnowledgeProvider};
 pub use ledger::StoreLedger;

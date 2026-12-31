@@ -340,7 +340,7 @@ impl Budget {
     /// The step limit is a ceiling; time, tokens and model calls are what bound the run.
     pub fn unattended() -> Budget {
         Budget {
-            max_steps: Some(ark_runtime::UNATTENDED_STEPS),
+            max_steps: Some(ark_runtime::DEFAULT_STEPS),
             max_tokens: Some(UNATTENDED_TOKENS),
             max_model_calls: Some(UNATTENDED_MODEL_CALLS),
             timeout_secs: Some(UNATTENDED_MINUTES * 60),
@@ -357,7 +357,7 @@ impl Budget {
     /// `self` with steps, model calls, tokens and time cut to the most an unattended run may
     /// have.
     pub fn clamped(mut self) -> Budget {
-        self.max_steps = self.max_steps.map(|n| n.min(ark_runtime::UNATTENDED_STEPS));
+        self.max_steps = self.max_steps.map(|n| n.min(ark_runtime::DEFAULT_STEPS));
         self.max_model_calls = self.max_model_calls.map(|n| n.min(UNATTENDED_MODEL_CALLS));
         self.max_tokens = self.max_tokens.map(|n| n.min(UNATTENDED_TOKENS));
         self.timeout_secs = self.timeout_secs.map(|n| n.min(UNATTENDED_MINUTES * 60));
@@ -598,7 +598,7 @@ mod tests {
         );
         let all = Budget::resolve(&Budget::default(), &Budget::default());
         assert_eq!(all, Budget::unattended());
-        assert_eq!(all.max_steps, Some(200));
+        assert_eq!(all.max_steps, Some(ark_runtime::DEFAULT_STEPS));
         assert_eq!(all.max_tokens, Some(4_000_000));
         assert_eq!(all.timeout_secs, Some(90 * 60));
     }
@@ -611,12 +611,12 @@ mod tests {
             .model_calls(10_000)
             .timeout_secs(48 * 3600);
         let b = Budget::resolve(&Budget::default(), &agent);
-        assert_eq!(b.max_steps, Some(ark_runtime::UNATTENDED_STEPS));
+        assert_eq!(b.max_steps, Some(ark_runtime::DEFAULT_STEPS));
         assert_eq!(b.max_tokens, Some(UNATTENDED_TOKENS));
         assert_eq!(b.max_model_calls, Some(UNATTENDED_MODEL_CALLS));
         assert_eq!(b.timeout_secs, Some(UNATTENDED_MINUTES * 60));
         let b = Budget::resolve(&Budget::default().steps(7_000), &Budget::default());
-        assert_eq!(b.max_steps, Some(ark_runtime::UNATTENDED_STEPS));
+        assert_eq!(b.max_steps, Some(ark_runtime::DEFAULT_STEPS));
     }
 
     #[test]

@@ -353,6 +353,9 @@ const RUNS_KEPT: usize = 50;
 const MAX_FAILURES: u32 = 3;
 
 /// Tokens one agent's scheduled runs may spend in a local day (ADR 0154).
+/// Only against a program that loops: far above what one request asks for.
+const STARTS_GUARD: u32 = 1_000;
+
 pub const UNATTENDED_TOKENS_PER_DAY: u64 = 20_000_000;
 
 impl Orchestrator {
@@ -4256,6 +4259,31 @@ impl Inner {
         }
     }
 
+    /// Wait for the tasks `id` runs after; how it ends when one of them did not finish.
+    async fn wait_for_after(self: &Arc<Self>, id: &str, after: &[String]) -> Option<Final> {
+        self.queued(id, TaskEvent::Block, format!("tasks {}", after.join(", ")));
+        for d in after {
+            let cancel = self.cancel_token(id);
+            let rec = tokio::select! {
+                r = self.wait_record(d) => match r {
+                    Ok(record) => record,
+                    Err(error) => return Some(Final::failed(error.to_string())),
+                },
+                _ = cancel.cancelled() => return Some(self.stopped_before_start(id)),
+            };
+            if rec.state == TaskState::Failed && rec.stopped_early().is_some() {
+                return Some(Final::failed(format!("{WAITED_FOR_STOPPED}{d}")));
+            }
+            if rec.state != TaskState::Done {
+                return Some(Final::failed(format!(
+                    "task {d}, which this task runs after, is {}",
+                    rec.state.as_str()
+                )));
+            }
+        }
+        None
+    }
+
     /// Run a task to its end: dependencies, queueing, attempts, suspends.
     async fn drive(self: &Arc<Self>, id: &str) -> Final {
         let (owner, after) = {
@@ -4266,22 +4294,8 @@ impl Inner {
         // Read before anything says what it waits for now.
         let came_back = self.came_back(id);
         if !after.is_empty() {
-            self.queued(id, TaskEvent::Block, format!("tasks {}", after.join(", ")));
-            for d in &after {
-                let cancel = self.cancel_token(id);
-                let rec = tokio::select! {
-                    r = self.wait_record(d) => match r { Ok(record) => record, Err(error) => return Final::failed(error.to_string()) },
-                    _ = cancel.cancelled() => return self.stopped_before_start(id),
-                };
-                if rec.state == TaskState::Failed && rec.stopped_early().is_some() {
-                    return Final::failed(format!("{WAITED_FOR_STOPPED}{d}"));
-                }
-                if rec.state != TaskState::Done {
-                    return Final::failed(format!(
-                        "task {d}, which this task runs after, is {}",
-                        rec.state.as_str()
-                    ));
-                }
+            if let Some(end) = self.wait_for_after(id, &after).await {
+                return end;
             }
         }
         // One that has not started takes a free chat rather than wait for a busy one.
@@ -6488,6 +6502,16 @@ impl Inner {
         Err(OrchError::NotAllowed("cyclic conversation origin".into()))
     }
 
+    /// How many agents a request may make, and how many independent turns it may start: the
+    /// smaller of the budgets the person set on it, else only [`STARTS_GUARD`].
+    fn starts_allowed(st: &State, task: &TaskRt, root: &str) -> usize {
+        [&task.record, &st.tasks[root].record]
+            .iter()
+            .filter_map(|t| t.budget.max_delegations)
+            .min()
+            .unwrap_or(STARTS_GUARD) as usize
+    }
+
     /// How many independent turns the request `task` belongs to may start, and how many it has
     /// started: colleagues (`agents.start`) and chats opened on another model count together
     /// (ADR 0126, 0152).
@@ -6497,13 +6521,7 @@ impl Inner {
             .tasks
             .get(task)
             .ok_or_else(|| OrchError::UnknownTask(task.into()))?;
-        let limit = source
-            .record
-            .budget
-            .max_delegations
-            .unwrap_or(8)
-            .min(st.tasks[&root].record.budget.max_delegations.unwrap_or(8))
-            .min(8) as usize;
+        let limit = Self::starts_allowed(st, source, &root);
         let starts = st
             .tasks
             .values()
@@ -7079,13 +7097,7 @@ impl Inner {
             ));
         }
         let root = Self::conversation_root(st, task)?;
-        let limit = t
-            .record
-            .budget
-            .max_delegations
-            .unwrap_or(8)
-            .min(st.tasks[&root].record.budget.max_delegations.unwrap_or(8))
-            .min(8) as usize;
+        let limit = Self::starts_allowed(st, t, &root);
         let used = st
             .agents
             .values()

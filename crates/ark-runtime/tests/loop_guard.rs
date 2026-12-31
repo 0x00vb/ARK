@@ -178,7 +178,7 @@ async fn varied_real_work_is_not_cut_off() {
     .await;
     assert_eq!(r.nudges, 0, "no nudge while every step is new");
     assert_eq!(r.stops, 0);
-    assert_eq!(r.steps, 40, "ran to the step limit");
+    assert_eq!(r.steps, ark_runtime::DEFAULT_STEPS, "ran to the step limit");
     assert!(r.ran_out);
 
     let m = looping(|i| ("svc.read".into(), json!({ "key": format!("k{i}") })));

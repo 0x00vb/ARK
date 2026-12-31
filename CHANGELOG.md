@@ -21,6 +21,7 @@
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - ARK no longer runs at most 4 to 16 tasks at once: a task starts while this computer has memory for it, leaving you a share, and otherwise waits for its turn. Your own message never waits behind agents.
 - How many requests an account takes at once is no longer fixed: a subscription goes up while the provider answers and comes down when it refuses. An API key never goes above what it did before.
+- Work that progresses goes on: a turn no longer stops at 40 steps (200 unattended), and a request no longer stops at 8 agents created or started. Repeating itself, your budgets and Stop still end it.
 - After a restart, the tasks of one chat go on oldest first, and one that had not started takes a free chat instead of waiting behind a newer one.
 - A connected program can keep 1,000 unfinished tasks in a project, as many as one call may name (was 20): a guard against a program that loops, not a working limit.
 - The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.

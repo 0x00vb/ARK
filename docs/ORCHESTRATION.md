@@ -131,8 +131,8 @@ stored permissions.
 
 Identical recipient, objective and context within one sending task return the original turn,
 including across restart. A new external request can send the same brief again. One external
-request's lineage may create eight agents and start eight independent turns, or fewer when
-its delegation budget is smaller. Objective and context limits are 8,000 and 16,000 characters.
+request's lineage may create agents and start independent turns up to its delegation budget;
+without one only a guard against a loop holds (1,000). Objective and context limits are 8,000 and 16,000 characters.
 
 Desktop lists each agent once within its project. Kept agents stay visible. Search includes
 names and roles even before an agent's first turn. See [ADR 0086](adr/0087-agent-conversations-start-independent-turns.md).

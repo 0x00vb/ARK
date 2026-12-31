@@ -741,6 +741,72 @@ async fn tools_hear_which_task_calls_them_and_when_it_ends() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_allowed_only_process_start_still_ends_its_commands_with_its_task() {
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .processes(true)
+        .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("p", "").unwrap();
+    // More than the list keeps of ended commands, so letting them go shows.
+    let echoes = (0..10)
+        .map(|i| ("process.start", json!({ "command": format!("echo {i}") })))
+        .collect();
+    let quick = Script::new("quick", vec![calls(echoes), answer("done")]);
+    // One permit: the command starts, and the next call waits until the task is stopped.
+    let gate = Arc::new(Notify::new());
+    gate.notify_one();
+    let sleep = (
+        "process.start",
+        json!({ "command": "sleep 300", "wait": 1 }),
+    );
+    let held = Script::with("held", vec![calls(vec![sleep])], Duration::ZERO, Some(gate));
+    let o = Orchestrator::builder(&ark, &project)
+        .configure_models(move |b| {
+            b.provider("quick", quick as Arc<dyn Provider>)
+                .provider("held", held as Arc<dyn Provider>)
+        })
+        .build()
+        .unwrap();
+    for (name, model) in [("a", "quick"), ("b", "held")] {
+        let spec = AgentSpec::new(name).model(model).tools(["process.start"]);
+        o.spawn(spec.allow_mutate(true)).await.unwrap();
+    }
+    let processes = ark.processes().unwrap();
+
+    let done = o.submit("a", TaskSpec::new("x")).unwrap();
+    assert_eq!(o.wait(&done).await.unwrap().state, TaskState::Done);
+    assert_eq!(processes.list().len(), 8);
+
+    let stopped = o.submit("b", TaskSpec::new("y")).unwrap();
+    let id = 'found: {
+        for _ in 0..500 {
+            if let Some(p) = processes
+                .list()
+                .into_iter()
+                .find(|p| p.command == "sleep 300")
+            {
+                break 'found p.id;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the command did not start");
+    };
+    o.cancel(&stopped).unwrap();
+    assert_eq!(o.wait(&stopped).await.unwrap().state, TaskState::Cancelled);
+    let ended = processes
+        .wait_end(&id, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert_eq!(format!("{:?}", ended.state), "Stopped");
+}
+
 #[tokio::test]
 async fn terminate_closes_the_agent() {
     let f = fixture();

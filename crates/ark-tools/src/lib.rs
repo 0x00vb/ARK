@@ -587,6 +587,15 @@ impl Adapter for Filtered {
     fn whole_output(&self, action: &str, output: &serde_json::Value) -> Option<serde_json::Value> {
         self.inner.whole_output(action, output)
     }
+    fn continued(&self, works: &[String]) -> Vec<String> {
+        self.inner.continued(works)
+    }
+    fn task_ended(&self, task: &str, stopped: bool) {
+        self.inner.task_ended(task, stopped);
+    }
+    fn summary(&self) -> Option<&str> {
+        self.inner.summary()
+    }
 }
 
 /// Whether `action` matches a pattern: an exact name (`fs.read`), a namespace (`fs.*`) or
@@ -662,6 +671,30 @@ mod tests {
         fn read(&self, id: &ArtifactId) -> Result<Vec<u8>> {
             Err(AdapterError::ArtifactNotFound(id.to_string()))
         }
+    }
+
+    /// A method added to [`Adapter`] and forgotten by the wrapper would answer with its default
+    /// for an agent allowed only some of the actions.
+    #[test]
+    fn a_narrowed_adapter_passes_on_every_method() {
+        let methods = |head: &str| {
+            let body = include_str!("lib.rs").split_once(head).unwrap().1;
+            let mut names: Vec<&str> = body
+                .split_once("\n}\n")
+                .unwrap()
+                .0
+                .lines()
+                .filter_map(|l| l.strip_prefix("    "))
+                .filter_map(|l| l.strip_prefix("async ").unwrap_or(l).strip_prefix("fn "))
+                .filter_map(|l| l.split(['(', '<']).next())
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(
+            methods("\nimpl Adapter for Filtered {"),
+            methods("\npub trait Adapter: Send + Sync {")
+        );
     }
 
     #[tokio::test]

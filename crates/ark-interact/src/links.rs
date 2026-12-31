@@ -246,7 +246,7 @@ pub const HUB_CALLS: &[&str] = &[
 pub const LEND_PATH: &str = "/lend/v1/complete";
 
 /// Whether `path` is one of the reads a runtime makes on a joined computer's `client/v1` for
-/// a client of its own (ADR 0139): an agent's conversations, one chat, or a result of one chat.
+/// a client of its own (ADR 0139): an agent's conversations, one chat, what it changed, or a result of one chat.
 /// Nothing else.
 pub fn client_read_allowed(path: &str) -> bool {
     let seg = |s: &str| {
@@ -259,7 +259,7 @@ pub fn client_read_allowed(path: &str) -> bool {
     if let Some(rest) = path.strip_prefix("/client/v1/chats/") {
         return match rest.split_once("/results/") {
             Some((chat, result)) => seg(chat) && seg(result),
-            None => seg(rest),
+            None => seg(rest.strip_suffix("/changes").unwrap_or(rest)),
         };
     }
     if let Some(rest) = path.strip_prefix("/client/v1/agents/") {

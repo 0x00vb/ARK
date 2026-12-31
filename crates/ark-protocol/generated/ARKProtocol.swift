@@ -345,6 +345,51 @@ public struct Bootstrap: Codable, Equatable, Sendable {
     }
 }
 
+public struct ChangedFile: Codable, Equatable, Sendable {
+    public let after: String?
+    public let before: String?
+    public let note: String?
+    public let path: String
+    public let status: String
+
+    public init(
+        after: String? = nil,
+        before: String? = nil,
+        note: String? = nil,
+        path: String,
+        status: String
+    ) {
+        self.after = after
+        self.before = before
+        self.note = note
+        self.path = path
+        self.status = status
+    }
+}
+
+public struct ChangedTurn: Codable, Equatable, Sendable {
+    public let files: [ChangedFile]
+    public let index: Int
+
+    public init(
+        files: [ChangedFile],
+        index: Int
+    ) {
+        self.files = files
+        self.index = index
+    }
+}
+
+public struct ChatChanges: Codable, Equatable, Sendable {
+    public let turns: [ChangedTurn]
+
+    public init(
+        turns: [ChangedTurn]
+    ) {
+        self.turns = turns
+    }
+}
+
 public struct ChatMessage: Codable, Equatable, Sendable {
     public let author: String
     public let body: String

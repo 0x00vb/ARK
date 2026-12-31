@@ -582,6 +582,31 @@ wire!(
     }
 );
 wire!(
+    pub struct ChangedFile {
+        path: String,
+        /// `new`, `changed` or `removed`.
+        status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        /// Why a version has no text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    }
+);
+wire!(
+    pub struct ChangedTurn {
+        index: u64,
+        files: Vec<ChangedFile>,
+    }
+);
+wire!(
+    pub struct ChatChanges {
+        turns: Vec<ChangedTurn>,
+    }
+);
+wire!(
     pub struct WorkingItem {
         id: String,
         title: String,
@@ -928,6 +953,7 @@ pub struct ProtocolSchema {
     tasks: TaskList,
     notes: NoteList,
     note: NoteDetail,
+    changes: ChatChanges,
     home: HomeSnapshot,
     chats: ChatsSnapshot,
     conversation: ConversationSnapshot,
@@ -1037,6 +1063,14 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/note.json")).unwrap();
         let decoded: NoteDetail = serde_json::from_value(note.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), note);
+    }
+
+    #[test]
+    fn changes_fixture_decodes_and_round_trips() {
+        let changes: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/changes.json")).unwrap();
+        let decoded: ChatChanges = serde_json::from_value(changes.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), changes);
     }
 
     #[test]

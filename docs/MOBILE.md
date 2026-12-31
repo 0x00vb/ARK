@@ -487,6 +487,11 @@ Markdown, its tasks and what you decided on them. A note named like a file that 
 (`.env`, `*.pem`, `*.key`) is not sent. The rule reads the name, not the text. A hub token is
 refused.
 
+Protocol 1.18 also adds `GET /client/v1/chats/{id}/changes` (capability `changes.read`): the files
+each of the last 50 turns changed, with the text before and after, from the same records the
+window's changes view reads. Files made to be opened and files whose name says they hold keys are
+left out. A version over 512 KB, not text, or past 4 MB in one answer has a `note` and no text.
+
 Protocol 1.18 adds `chatId` to a question of Home: the chat it waits in, read with
 `GET /client/v1/chats/{id}`. Absent for a question of a linked computer, whose chats this phone
 cannot open.

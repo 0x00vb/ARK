@@ -451,6 +451,75 @@
       ],
       "type": "object"
     },
+    "ChangedFile": {
+      "properties": {
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "note": {
+          "description": "Why a version has no text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "description": "`new`, `changed` or `removed`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ChangedTurn": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          },
+          "type": "array"
+        },
+        "index": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "index",
+        "files"
+      ],
+      "type": "object"
+    },
+    "ChatChanges": {
+      "properties": {
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/ChangedTurn"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "turns"
+      ],
+      "type": "object"
+    },
     "ChatMessage": {
       "properties": {
         "author": {
@@ -2341,6 +2410,9 @@
     "bootstrap": {
       "$ref": "#/$defs/Bootstrap"
     },
+    "changes": {
+      "$ref": "#/$defs/ChatChanges"
+    },
     "chat_model_input": {
       "$ref": "#/$defs/ChatModelInput"
     },
@@ -2525,6 +2597,7 @@
     "tasks",
     "notes",
     "note",
+    "changes",
     "home",
     "chats",
     "conversation",

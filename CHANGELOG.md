@@ -19,6 +19,7 @@
 - `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
 - A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
 - A paired phone can list notes and read one, with its tasks and what you decided (`GET /client/v1/notes`, protocol 1.18). A note named like a file that holds keys is not sent.
+- A paired phone can read what each turn of a chat changed, file by file, before and after (`GET /client/v1/chats/{id}/changes`, protocol 1.18). Files that hold keys are not sent.
 
 ### Changed
 

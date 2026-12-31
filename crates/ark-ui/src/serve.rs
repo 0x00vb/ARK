@@ -1528,7 +1528,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(client_authed.then(|| "tasks.list".to_string()))
-                .chain(client_authed.then(|| "notes.read".to_string()))
+                .chain(client_authed.then(read_capabilities).into_iter().flatten())
                 .chain(client_authed.then(|| "tasks.change".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
@@ -3405,12 +3405,24 @@ fn client_device_id(credential: &str) -> String {
     format!("{:x}", Sha256::digest(credential.as_bytes()))
 }
 
+/// What [`client_read`] answers beyond the lists every client has.
+fn read_capabilities() -> [String; 2] {
+    ["notes.read", "changes.read"].map(String::from)
+}
+
 /// Whether `path` is one of the lists and pages [`client_read`] answers.
 fn is_client_read(path: &str) -> bool {
     matches!(
         path,
         "/client/v1/done" | "/client/v1/tasks" | "/client/v1/notes"
     ) || path.starts_with("/client/v1/notes/")
+        || client_changes_path(path).is_some()
+}
+
+fn client_changes_path(path: &str) -> Option<&str> {
+    path.strip_prefix("/client/v1/chats/")?
+        .strip_suffix("/changes")
+        .filter(|chat| !chat.contains('/'))
 }
 
 /// What a paired device reads of Desktop's lists: what was done, the tasks and the notes.
@@ -3428,6 +3440,9 @@ async fn client_read<S: AsyncWrite + Unpin>(
             "401 Unauthorized",
         )
         .await;
+    }
+    if let Some(id) = client_changes_path(path) {
+        return client_changes(sock, host, id).await;
     }
     let body = match path {
         "/client/v1/done" => crate::client::done(host).await?,
@@ -3453,6 +3468,45 @@ async fn client_read<S: AsyncWrite + Unpin>(
                 }
             }
         }
+    };
+    respond(
+        sock,
+        "200 OK",
+        "application/json",
+        body.to_string().as_bytes(),
+    )
+    .await
+}
+
+/// What a chat changed, read on the computer the chat runs on.
+async fn client_changes<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    host: &Arc<Host>,
+    id: &str,
+) -> anyhow::Result<()> {
+    let read = match host.client_mirror_chat(id) {
+        Some((placed, chat)) => match host.client_mirror_changes(&placed, &chat, id).await {
+            Ok(body) => Some(body),
+            Err(error) => {
+                return client_error(
+                    sock,
+                    "computer_unavailable",
+                    &error.to_string(),
+                    "503 Service Unavailable",
+                )
+                .await;
+            }
+        },
+        None => crate::client::changes(host, id).await?,
+    };
+    let Some(body) = read else {
+        return client_error(
+            sock,
+            "chat_missing",
+            "That chat no longer exists.",
+            "404 Not Found",
+        )
+        .await;
     };
     respond(
         sock,

@@ -12,6 +12,7 @@ use crate::resource::{ResourceOperation, ResourceOperationKind};
 use ark_interact::ark_orchestrate::{
     agent_threads, stored_turn_chat, AgentState, AgentThread, TaskRecord, TaskState,
 };
+use ark_sdk::prelude::ark_core::ProjectId;
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     let hello = host.call("hello", json!({})).await?;
@@ -587,6 +588,139 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         "canContinue": can_continue(&read),
         "model": model,
     }))
+}
+
+/// The most of one version a client is sent, as much as the window reads to compare it.
+const VERSION_BYTES: u64 = 512 * 1024;
+/// The turns of a chat one answer looks at, newest first.
+const CHANGED_TURNS: usize = 50;
+/// The most text one answer of changes carries.
+const CHANGES_BYTES: u64 = 4 * 1024 * 1024;
+/// Made to open or send, though no viewer reads them: the window's list (turn-changes.js).
+const PACKED: &[&str] = &[
+    "ppt", "pptx", "key", "odp", "odt", "ods", "rtf", "epub", "zip", "gz", "tar", "7z", "mp4",
+    "mov", "webm", "mp3", "wav", "m4a", "psd", "fig", "blend", "stl", "step", "dxf", "dwg",
+];
+
+/// A file the window shows as something to open, not as a change to read.
+fn deliverable(path: &str, new: bool) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let extension = name
+        .split('.')
+        .skip(1)
+        .last()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ark_sdk::prelude::ark_files::kind_of(path).as_str() {
+        "sheet" | "document" | "pdf" | "image" | "map" | "model" => true,
+        "markdown" if new => true,
+        _ => PACKED.contains(&extension.as_str()),
+    }
+}
+
+/// What each turn of a chat changed in its project's files, from the same records the window's
+/// changes view reads. `None` when there is no such chat.
+pub(crate) async fn changes(host: &Arc<Host>, id: &str) -> anyhow::Result<Option<Value>> {
+    let engine = host.engine_for_client();
+    // Each turn's number and the calls it made.
+    let mut turns_calls = Vec::new();
+    if let Some(entry) = host.client_agent(id)? {
+        // A teammate's turns are its tasks, as its conversation reads them.
+        let tasks = host.client_agent_tasks(&entry, thread_of_chat(&entry, id))?;
+        for (at, task) in tasks.into_iter().enumerate().rev().take(CHANGED_TURNS) {
+            let project = ProjectId(task.execution_scope.unwrap_or(entry.agent.scope.clone()));
+            let mut calls = Vec::new();
+            for call in &task.tool_calls {
+                calls.extend(engine.store.get_invocation(&project, &call.invocation)?);
+            }
+            turns_calls.push((at as u64, project, calls));
+        }
+    } else {
+        let sessions = host.call("sessions", json!({ "all": true })).await?;
+        let mut rows = sessions.as_array().into_iter().flatten();
+        if !rows.any(|row| row["id"] == id) {
+            return Ok(None);
+        }
+        if let Some(opened) = ark_sdk::prelude::ark_runtime::Session::open(engine, id)? {
+            let project = opened.execution_project(engine)?;
+            for index in (0..opened.turn_count()).rev().take(CHANGED_TURNS) {
+                let calls = engine.work_calls(&project, &opened.work_of(index))?;
+                turns_calls.push((u64::from(index), project.clone(), calls));
+            }
+        }
+    }
+    let mut left = CHANGES_BYTES;
+    let mut turns = Vec::new();
+    // Newest first, so the latest changes are the ones that keep their text.
+    for (index, project, calls) in turns_calls {
+        let (mut wrote, mut held) = (Vec::new(), Vec::new());
+        let (mut before, mut after) = (HashMap::new(), HashMap::new());
+        for call in calls {
+            let (mut kept, mut written) = (Vec::new(), HashSet::new());
+            for produced in &call.produced {
+                let Some(artifact) = engine.store.get_artifact(&project, produced)? else {
+                    continue;
+                };
+                let Some(path) = artifact.meta["path"].as_str().map(str::to_string) else {
+                    continue;
+                };
+                if artifact.meta["before"] == true {
+                    kept.push((path, artifact));
+                } else {
+                    if !wrote.contains(&path) {
+                        wrote.push(path.clone());
+                    }
+                    written.insert(path.clone());
+                    after.insert(path, artifact);
+                }
+            }
+            for (path, artifact) in kept {
+                // A version before with nothing written is a removal.
+                if !written.contains(&path) {
+                    after.remove(&path);
+                }
+                before.entry(path.clone()).or_insert_with(|| {
+                    held.push(path);
+                    artifact
+                });
+            }
+        }
+        held.retain(|path| !wrote.contains(path));
+        let mut files = Vec::new();
+        for path in wrote.into_iter().chain(held) {
+            let (old, new) = (before.get(&path), after.get(&path));
+            let name = path.rsplit('/').next().unwrap_or(&path);
+            if crate::copy::holds_keys(name) || deliverable(&path, old.is_none()) {
+                continue;
+            }
+            let status = match (old, new) {
+                (None, _) => "new",
+                (Some(_), None) => "removed",
+                _ => "changed",
+            };
+            let mut file = json!({ "path": path, "status": status });
+            for (side, artifact) in [("before", old), ("after", new)] {
+                let Some(artifact) = artifact else { continue };
+                let text = (artifact.size <= VERSION_BYTES.min(left))
+                    .then(|| engine.store.read_blob(&artifact.id))
+                    .transpose()?
+                    .and_then(|bytes| String::from_utf8(bytes).ok());
+                match text {
+                    Some(text) => {
+                        left -= artifact.size;
+                        file[side] = json!(text);
+                    }
+                    None => file["note"] = json!("Too large or not text to compare."),
+                }
+            }
+            files.push(file);
+        }
+        if !files.is_empty() {
+            turns.push(json!({ "index": index, "files": files }));
+        }
+    }
+    turns.reverse();
+    Ok(Some(json!({ "turns": turns })))
 }
 
 pub(crate) async fn create_chat(

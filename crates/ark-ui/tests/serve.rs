@@ -530,6 +530,47 @@ impl Adapter for Notes {
     }
 }
 
+/// Leaves what a turn that edits files leaves: versions before and after.
+struct Writer;
+
+#[async_trait::async_trait]
+impl Adapter for Writer {
+    fn name(&self) -> &str {
+        "writer"
+    }
+    fn actions(&self) -> Vec<ActionDescriptor> {
+        vec![ActionDescriptor::new(
+            "writer.write",
+            "write",
+            RiskTier::Read,
+        )]
+    }
+    async fn run(
+        &self,
+        _action: &str,
+        _i: Value,
+        _c: &RunCtx<'_>,
+    ) -> ark_tools::Result<ActionOutput> {
+        use ark_sdk::prelude::ark_core::ArtifactKind::Text;
+        use ark_sdk::prelude::ark_tools::ProducedArtifact as File;
+        let wrote = |path: &str, text: &str| File::bytes(Text, path, text.into()).at(path);
+        let was = |path: &str, text: &str| File::before(Text, path, text.into());
+        let mut out = ActionOutput::json(json!({ "ok": true }));
+        for file in [
+            wrote("app.rs", "two\n"),
+            was("app.rs", "one\n"),
+            wrote("new.rs", "fresh\n"),
+            was("gone.txt", "bye\n"),
+            wrote(".env", "TOKEN=after"),
+            was(".env", "TOKEN=before"),
+            wrote("report.pdf", "made to open"),
+        ] {
+            out = out.with_artifact(file);
+        }
+        Ok(out)
+    }
+}
+
 async fn close_listener(listener: ark_ui::ClientServer) {
     let port = listener.port;
     drop(listener);
@@ -2348,6 +2389,7 @@ fn model() -> Arc<MockProvider> {
         MockProvider::new("m", vec![])
             .with_chunk_delay(Duration::from_millis(200))
             .with_fallback(|req| {
+                let writes = req.messages.iter().any(|m| m.content.contains("zzwrite"));
                 if req.messages.iter().any(|m| m.tool_call_id.is_some()) {
                     Completion {
                         content: "Read.".into(),
@@ -2359,7 +2401,7 @@ fn model() -> Arc<MockProvider> {
                         content: String::new(),
                         tool_calls: vec![ToolCall {
                             id: "c".into(),
-                            name: "notes.read".into(),
+                            name: if writes { "writer.write" } else { "notes.read" }.into(),
                             arguments: json!({}),
                         }],
                         usage: Usage::default(),
@@ -2503,7 +2545,12 @@ fn app_with_provider(dir: &std::path::Path, provider: Arc<dyn ark_model::Provide
     let ark = Ark::builder()
         .store_root(dir)
         .tool(Arc::new(Notes))
-        .profile(AgentProfile::builder().core_actions(["notes.read"]).build())
+        .tool(Arc::new(Writer))
+        .profile(
+            AgentProfile::builder()
+                .core_actions(["notes.read", "writer.write"])
+                .build(),
+        )
         .provider(provider)
         .planner(false)
         .critic(false)
@@ -4308,7 +4355,7 @@ impl PhoneRuntime {
                 "project",
                 "spawn_agent",
                 "",
-                json!({"spec":{"name":name,"role":"Does work","tools":["notes.*","saver.*"]}}),
+                json!({"spec":{"name":name,"role":"Does work","tools":["notes.*","saver.*","writer.*"]}}),
             )
             .await
             .unwrap();
@@ -6038,4 +6085,63 @@ async fn an_id_nobody_knows_is_answered_and_never_drops_the_connection() {
     for answer in &answers[..4] {
         assert!(answer.ends_with(" 404"), "{answers:#?}");
     }
+}
+
+#[tokio::test]
+async fn the_phone_reads_what_a_chat_changed() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let thread = runtime.start_thread(&project, "researcher").await;
+    let sent = runtime.chat_send(&thread, "zzwrite").await;
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let path = format!("/client/v1/chats/{thread}/changes");
+    let (mut status, mut read) = (String::new(), Value::Null);
+    for _ in 0..200 {
+        (status, read) = runtime.phone.get(&path).await;
+        if read["turns"]
+            .as_array()
+            .is_some_and(|turns| !turns.is_empty())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(status.contains("200"), "{status} {read}");
+    // Neither the file with keys nor the one made to be opened is a change to read.
+    assert_eq!(
+        read["turns"][0]["files"],
+        json!([
+            { "path": "app.rs", "status": "changed", "before": "one\n", "after": "two\n" },
+            { "path": "new.rs", "status": "new", "after": "fresh\n" },
+            { "path": "gone.txt", "status": "removed", "before": "bye\n" },
+        ]),
+        "{read}"
+    );
+    assert!(!read.to_string().contains("TOKEN"), "{read}");
+    let (_, capabilities) = runtime.phone.get("/client/v1/hello").await;
+    assert!(capabilities.to_string().contains("changes.read"));
+    let (status, _) = runtime.phone.get("/client/v1/chats/no-such/changes").await;
+    assert!(status.contains("404"), "{status}");
+    let anonymous = raw(
+        runtime.served.port,
+        format!("GET {path} HTTP/1.1\r\nHost: runtime.example\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+    // A plain chat keeps its turns itself.
+    let plain = runtime.plain_chat().await;
+    let sent = runtime.chat_send(&plain, "zzwrite").await;
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let changes = format!("/client/v1/chats/{plain}/changes");
+    let mut read = Value::Null;
+    for _ in 0..200 {
+        (_, read) = runtime.phone.get(&changes).await;
+        if read["turns"][0]["files"].is_array() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(read["turns"][0]["files"][0]["path"], "app.rs", "{read}");
+    // A chat of an agent on a joined computer is read there.
+    assert!(ark_interact::links::client_read_allowed(&path));
 }

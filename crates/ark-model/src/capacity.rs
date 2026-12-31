@@ -24,21 +24,16 @@ pub struct Capacity {
     /// Minimum time between the starts of two requests, in milliseconds (0: none).
     #[serde(default)]
     pub min_interval_ms: u64,
-    /// Vendor sessions kept open at once (subscriptions only). The least recently used idle
-    /// one is released when a new one would go over.
-    #[serde(default = "default_sessions")]
-    pub max_sessions: usize,
 }
 
-/// How many tasks run at once: one per GiB of memory this process may use, 4 to 16, as each holds
-/// a context and runs commands. An account keeps as many vendor sessions open: with fewer, a task
-/// that runs a command would lose its session and send its whole context again.
-pub fn tasks_at_once() -> usize {
-    ark_os::memory::gib().clamp(4, 16) as usize
+tokio::task_local! {
+    static BEHIND: ();
 }
 
-fn default_sessions() -> usize {
-    tasks_at_once()
+/// Runs `work`, which no person waits on, behind the person's own: of all such requests only
+/// one at a time stands in an account's line, so a person's is at most one place from its front.
+pub async fn behind<F: std::future::Future>(work: F) -> F::Output {
+    BEHIND.scope((), work).await
 }
 
 impl Capacity {
@@ -46,15 +41,10 @@ impl Capacity {
         Capacity {
             max_concurrent: n.max(1),
             min_interval_ms: 0,
-            max_sessions: default_sessions(),
         }
     }
     pub fn with_min_interval(mut self, ms: u64) -> Self {
         self.min_interval_ms = ms;
-        self
-    }
-    pub fn with_max_sessions(mut self, n: usize) -> Self {
-        self.max_sessions = n.max(1);
         self
     }
 
@@ -101,6 +91,8 @@ pub struct Limiter {
     account: String,
     capacity: Capacity,
     slots: Arc<Semaphore>,
+    /// Where requests made [`behind`] wait before they join the line for a slot.
+    behind: tokio::sync::Mutex<()>,
     waiting: AtomicUsize,
     started: AtomicU64,
     /// When the last request started, for `min_interval_ms`.
@@ -120,6 +112,7 @@ impl Limiter {
             account: account.into(),
             slots: Arc::new(Semaphore::new(capacity.max_concurrent.max(1))),
             capacity,
+            behind: tokio::sync::Mutex::new(()),
             waiting: AtomicUsize::new(0),
             started: AtomicU64::new(0),
             last_start: tokio::sync::Mutex::new(None),
@@ -138,12 +131,17 @@ impl Limiter {
     /// Wait for a slot, then for the minimum interval and any cool-down.
     pub async fn acquire(&self) -> Permit {
         self.waiting.fetch_add(1, Ordering::SeqCst);
+        let line = match BEHIND.try_with(|_| ()) {
+            Ok(()) => Some(self.behind.lock().await),
+            Err(_) => None,
+        };
         let permit = self
             .slots
             .clone()
             .acquire_owned()
             .await
             .expect("the limiter's semaphore is never closed");
+        drop(line);
         {
             let mut last = self.last_start.lock().await;
             let cool = *self.cool_until.lock().unwrap();
@@ -331,6 +329,34 @@ mod tests {
         assert_eq!(peak.load(Ordering::SeqCst), 2);
         assert_eq!(limiter.snapshot().started, 6);
         assert_eq!(limiter.snapshot().waiting, 0);
+    }
+
+    #[tokio::test]
+    async fn a_persons_request_does_not_wait_behind_the_agents() {
+        let limiter = Arc::new(Limiter::new("acct", Capacity::concurrent(1)));
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let held = limiter.acquire().await;
+        let mut jobs = Vec::new();
+        for who in ["agent", "agent", "agent", "person"] {
+            let (l, order) = (limiter.clone(), order.clone());
+            let job = async move {
+                let _p = l.acquire().await;
+                order.lock().unwrap().push(who);
+            };
+            jobs.push(match who {
+                "agent" => tokio::spawn(behind(job)),
+                _ => tokio::spawn(job),
+            });
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(held);
+        for j in jobs {
+            j.await.unwrap();
+        }
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["agent", "person", "agent", "agent"]
+        );
     }
 
     #[tokio::test]

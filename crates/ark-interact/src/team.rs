@@ -27,8 +27,9 @@ use crate::orchestration::{PERSON_EVERY_MINUTES, PERSON_SCHEDULES};
 pub const TEAM_AGENTS: usize = 8;
 /// Live agents a project may hold before a program can add more.
 pub const PROJECT_AGENTS: usize = 32;
-/// Tasks and schedules one call may name, and unfinished tasks from outside a project may have.
-pub const TEAM_TASKS: usize = 50;
+/// Tasks and schedules one call may name, and unfinished tasks from outside a project may have:
+/// a guard against a program that loops, far above real use.
+pub const TEAM_TASKS: usize = 1000;
 /// The longest a [`result`] call waits.
 pub const RESULT_WAIT_SECS: u64 = 50;
 const ROLE_CHARS: usize = 200;

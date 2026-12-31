@@ -259,7 +259,7 @@ fn world_with(hold: bool, wait: bool) -> World {
     let project = ark.create_project("team", "a test").unwrap();
     let mm = m.clone();
     let o = Orchestrator::builder(&ark, &project)
-        .max_parallel(if hold { 1 } else { 8 })
+        .room(std::sync::Arc::new(move || if hold { 0 } else { 8 }))
         .approvals(Arc::new(ApprovalGate::new(Arc::new(Refuse(
             asked.clone(),
             wait,

@@ -11,7 +11,7 @@
 //! | Rule | Why |
 //! |---|---|
 //! | One task at a time per chat of an agent | a chat has one context and one vendor session |
-//! | At most `max_parallel` running tasks | a bound on local work. What an account allows is counted per request ([`ark_model::capacity::Limiter`]): a task that waits for a command asks nothing of it |
+//! | A task starts while this computer has memory for it (`places`); the person's own turn at once | what each one holds is memory, not a count. What an account allows is counted per request ([`ark_model::capacity::Limiter`]): a task that waits for a command asks nothing of it |
 //! | A task waiting on tasks it delegated gives back its capacity | a parent never blocks its own children |
 //! | Delegating up the chain that is waiting is refused | it would wait on itself |
 
@@ -31,7 +31,7 @@ use ark_runtime::{
 };
 use ark_sdk::Ark;
 use ark_tools::{action_matches, Registry};
-use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{broadcast, watch};
 
 use crate::board::{
     self, calm, described, rank_before, shown, Board, WorkChange, WorkEvent, WorkItem, WorkState,
@@ -66,6 +66,7 @@ pub use general::{GeneralWorkResult, GeneralWorkStart, GeneralWorkState};
 pub use groups::GroupChange;
 mod ownership;
 mod pictures;
+mod places;
 mod resolution;
 pub(crate) use threads::own_thread;
 mod results;
@@ -104,7 +105,7 @@ pub struct OrchestratorBuilder<'a> {
     models: Option<Arc<dyn ModelResolver>>,
     configure: Option<Box<dyn FnOnce(ModelsBuilder) -> ModelsBuilder + 'a>>,
     approvals: Option<Arc<ApprovalGate>>,
-    max_parallel: usize,
+    room: ark_os::memory::Room,
     daily_tokens: u64,
     profiles: Vec<NamedProfile>,
 }
@@ -154,10 +155,9 @@ impl<'a> OrchestratorBuilder<'a> {
         });
         self
     }
-    /// Tasks running at once across all accounts
-    /// (default [`ark_model::capacity::tasks_at_once`]).
-    pub fn max_parallel(mut self, n: usize) -> Self {
-        self.max_parallel = n.max(1);
+    /// What says how many more tasks fit (default [`ark_os::memory::room`]).
+    pub fn room(mut self, room: ark_os::memory::Room) -> Self {
+        self.room = room;
         self
     }
     /// Tokens one agent's scheduled runs may spend in a local day (default
@@ -210,7 +210,7 @@ impl<'a> OrchestratorBuilder<'a> {
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
             daily_tokens: self.daily_tokens,
-            global: Arc::new(Semaphore::new(self.max_parallel)),
+            places: places::Places::new(self.room),
             chat_waits: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
             events,
@@ -366,7 +366,7 @@ impl Orchestrator {
             models: None,
             configure: None,
             approvals: None,
-            max_parallel: ark_model::capacity::tasks_at_once(),
+            room: Arc::new(ark_os::memory::room),
             daily_tokens: UNATTENDED_TOKENS_PER_DAY,
             profiles: Vec::new(),
         }
@@ -1787,7 +1787,7 @@ pub(crate) enum Stop {
 
 #[derive(Default)]
 struct Slots {
-    global: Option<OwnedSemaphorePermit>,
+    place: Option<places::Place>,
     /// Delegation waits in progress; capacity is given back while any runs.
     waiters: usize,
 }
@@ -1925,7 +1925,7 @@ pub(crate) struct Inner {
     holding: Mutex<HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
     /// See [`OrchestratorBuilder::unattended_tokens_per_day`].
     daily_tokens: u64,
-    global: Arc<Semaphore>,
+    places: Arc<places::Places>,
     pub state: Mutex<State>,
     events: broadcast::Sender<OrchEvent>,
     stream: String,
@@ -4381,7 +4381,12 @@ impl Inner {
                 }
                 return Final::left().holding(guard);
             }
-            let attempt = self.attempt(id, &owner, &models, resumed).await;
+            let run = self.attempt(id, &owner, &models, resumed);
+            let attempt = if self.persons(id) {
+                run.await
+            } else {
+                ark_model::capacity::behind(run).await
+            };
             if let Some(thread) = &thread {
                 self.close_thread_models(&owner, thread).await;
             }
@@ -4771,18 +4776,34 @@ impl Inner {
         };
         let mut s = slots.lock().await;
         let cancel = self.cancel_token(id);
-        let global = match self.global.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => {
-                self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
-                tokio::select! {
-                    p = self.global.clone().acquire_owned() => p.expect("never closed"),
-                    _ = cancel.cancelled() => return false,
-                }
-            }
+        let Some(place) = self.place(id, &cancel).await else {
+            return false;
         };
-        s.global = Some(global);
+        s.place = Some(place);
         true
+    }
+
+    /// Whether the person waits on `id`: their own turn in a chat, or its continuation.
+    fn persons(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(id)
+            .is_some_and(|t| threads::persons_turn(&st, &t.record))
+    }
+
+    /// A place for `id` to run in, saying that it waits while there is none. None: cancelled.
+    async fn place(&self, id: &str, cancel: &CancelToken) -> Option<places::Place> {
+        if self.persons(id) {
+            return Some(self.places.take_now());
+        }
+        if let Some(place) = self.places.try_take() {
+            return Some(place);
+        }
+        self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
+        tokio::select! {
+            place = self.places.take() => Some(place),
+            _ = cancel.cancelled() => None,
+        }
     }
 
     async fn release(&self, id: &str) {
@@ -4794,7 +4815,7 @@ impl Inner {
             t.slots.clone()
         };
         let mut s = slots.lock().await;
-        s.global = None;
+        s.place = None;
         s.waiters = 0;
     }
 
@@ -7816,7 +7837,7 @@ impl Inner {
         let mut s = slots.lock().await;
         s.waiters += 1;
         if s.waiters == 1 {
-            s.global = None;
+            s.place = None;
         }
         let on = {
             let st = self.state.lock().unwrap();
@@ -7854,17 +7875,10 @@ impl Inner {
         if cancel.is_cancelled() {
             return;
         }
-        let global = match self.global.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => {
-                self.queued(parent, TaskEvent::Queue, WAITING_TURN.into());
-                tokio::select! {
-                    p = self.global.clone().acquire_owned() => p.expect("never closed"),
-                    _ = cancel.cancelled() => return,
-                }
-            }
+        let Some(place) = self.place(parent, &cancel).await else {
+            return;
         };
-        s.global = Some(global);
+        s.place = Some(place);
         self.move_task(parent, TaskEvent::Start, |t| t.waiting_on = None);
         self.sync_agent_state(&owner);
         self.emit(EventKind::TaskResumed {

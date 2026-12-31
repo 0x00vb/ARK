@@ -426,7 +426,7 @@ async fn a_parent_waiting_on_children_gives_back_its_capacity() {
         ],
     );
     let o = Orchestrator::builder(&f.ark, &f.project)
-        .max_parallel(1)
+        .room(std::sync::Arc::new(|| 0))
         .configure_models(|b| b.provider("m", lead as Arc<dyn Provider>))
         .build()
         .unwrap();

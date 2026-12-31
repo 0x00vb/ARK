@@ -19,7 +19,8 @@
 
 - For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
-- A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
+- ARK no longer runs at most 4 to 16 tasks at once: a task starts while this computer has memory for it, leaving you a share, and otherwise waits for its turn. Your own message never waits behind agents.
+- A connected program can keep 1,000 unfinished tasks in a project, as many as one call may name (was 20): a guard against a program that loops, not a working limit.
 - The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
 - A question about a command written for one time (several lines or commands, a heredoc, an inline script) no longer offers "Always allow": the saved rule would never match again. Rules already saved stay.
 - Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.

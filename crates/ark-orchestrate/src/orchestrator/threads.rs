@@ -87,7 +87,7 @@ fn answered_turn<'a>(st: &'a State, turn: &TaskRecord) -> Option<&'a TaskRecord>
 
 /// The person's own chat turn, work handed on from another computer, or the continuation of one
 /// in the same chat (ADR 0126): the turns that follow their chat's mode.
-fn persons_turn(st: &State, task: &TaskRecord) -> bool {
+pub(super) fn persons_turn(st: &State, task: &TaskRecord) -> bool {
     task.own_chat_turn()
         || task.handed_turn()
         || (task.origin == Origin::External

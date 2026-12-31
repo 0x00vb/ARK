@@ -249,6 +249,22 @@ pub struct Message {
     /// reads them ([`Provider::reads_pictures`]). In memory only: never serialized.
     #[serde(skip)]
     pub pictures: Vec<Picture>,
+    /// Why it must be remembered once its round is dropped. In memory only: never sent.
+    #[serde(skip)]
+    pub keep: Keep,
+}
+
+/// What the runtime knows of a message that has to outlive its round.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Keep {
+    #[default]
+    Nothing,
+    /// The result of a call that changes something.
+    Change,
+    /// A call that did not run: refused, denied or not answered.
+    NotRun,
+    /// What the person added while the task ran.
+    Added,
 }
 
 /// An image a model sees.
@@ -312,6 +328,7 @@ impl Message {
             tool_call_id: None,
             tool_name: None,
             pictures: Vec::new(),
+            keep: Keep::Nothing,
         }
     }
     /// An assistant turn that requested tool calls.
@@ -323,7 +340,13 @@ impl Message {
             tool_call_id: None,
             tool_name: None,
             pictures: Vec::new(),
+            keep: Keep::Nothing,
         }
+    }
+    /// The same message, marked as one to remember.
+    pub fn kept(mut self, keep: Keep) -> Self {
+        self.keep = keep;
+        self
     }
     /// A tool result to feed back to the model.
     pub fn tool_result(call: &ToolCall, content: impl Into<String>) -> Self {
@@ -334,6 +357,7 @@ impl Message {
             tool_call_id: Some(call.id.clone()),
             tool_name: Some(call.name.clone()),
             pictures: Vec::new(),
+            keep: Keep::Nothing,
         }
     }
     /// The same message with images ([`Message::pictures`]).

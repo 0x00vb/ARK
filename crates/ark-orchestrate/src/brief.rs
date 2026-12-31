@@ -178,6 +178,12 @@ impl Brief<'_> {
                 let _ = writeln!(s, "- {}: {}", st.by, clip(&st.text, chars));
             }
         }
+        if !t.added.is_empty() {
+            s.push_str("\n== ADDED WHILE THIS TASK RAN ==\n");
+            for text in &t.added {
+                let _ = writeln!(s, "- {text}");
+            }
+        }
         if !self.inbox.is_empty() {
             s.push_str("\n== MESSAGES ==\n");
             for m in self.inbox {
@@ -288,6 +294,7 @@ mod tests {
             tool_calls: vec![],
             rules: vec![],
             rules_held_back: 0,
+            added: vec![],
             brief_tokens: 0,
             model: String::new(),
             created_ms: 0,

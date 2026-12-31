@@ -812,10 +812,13 @@ impl ark_model::session::SessionBackend for Restarted {
 #[tokio::test]
 async fn a_restart_keeps_what_the_person_added_in_the_main_and_a_side_chat() {
     use ark_model::session::{MemoryLedger, SessionBackend, SubscriptionRuntime};
-    const ADDED: &str = "use the harbour draft, not the old one";
+    // Longer than a line of chat history: it has to reach the next run whole.
+    let added = &format!(
+        "use the harbour draft, not the old one. {}END-OF-ADDED",
+        "keep its headings. ".repeat(150)
+    );
     for side in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let ledger = Arc::new(MemoryLedger::default());
         let gate = Arc::new(Notify::new());
         let process = |number: u32, sent: Sent| {
             let ark = Ark::builder()
@@ -833,7 +836,8 @@ async fn a_restart_keeps_what_the_person_added_in_the_main_and_a_side_chat() {
                 process: number,
             });
             let subs = SubscriptionRuntime::builder()
-                .ledger(ledger.clone())
+                // Each process has its own: the old vendor session is not reused.
+                .ledger(Arc::new(MemoryLedger::default()))
                 .backends(Arc::new(move |p: &str, _: &str| {
                     (p == "fake").then(|| backend.clone() as Arc<dyn SessionBackend>)
                 }))
@@ -855,7 +859,7 @@ async fn a_restart_keeps_what_the_person_added_in_the_main_and_a_side_chat() {
         let id = o.submit("w", spec("write the chapter")).unwrap();
         until("the first call", || before.lock().unwrap().len() == 1).await;
         assert!(o
-            .message_thread("user", "w", thread.as_deref(), ADDED, "")
+            .message_thread("user", "w", thread.as_deref(), added, "")
             .unwrap());
         gate.notify_one();
         until("the second call", || before.lock().unwrap().len() == 2).await;
@@ -872,20 +876,14 @@ async fn a_restart_keeps_what_the_person_added_in_the_main_and_a_side_chat() {
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
         {
             let after = after.lock().unwrap();
-            let (vendor, open, text) = &after[0];
-            if *open {
-                assert!(text.contains("write the chapter"), "side {side}: {text}");
-                assert!(text.contains(ADDED), "side {side}: {text}");
-            } else {
-                assert!(
-                    before
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .any(|(v, _, t)| v == vendor && t.contains(ADDED)),
-                    "side {side}: the resumed session never got the message"
-                );
-            }
+            let (_, open, text) = &after[0];
+            assert!(*open, "side {side}: the old vendor session was reused");
+            assert!(text.contains("write the chapter"), "side {side}: {text}");
+            assert!(
+                text.split_once("== TASK ==")
+                    .is_some_and(|(_, t)| t.contains(added.as_str())),
+                "side {side}: {text}"
+            );
         }
         if side {
             let calls = after.lock().unwrap().len();

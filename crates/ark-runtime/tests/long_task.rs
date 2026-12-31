@@ -11,7 +11,8 @@ use ark_model::session::{Base, Delta, SessionBackend, SessionPolicy, Subscriptio
 use ark_model::{Completion, Message, MockProvider, Provider, ToolCall, ToolDef, Usage};
 use ark_runtime::session::Goal;
 use ark_runtime::{
-    AgentProfile, DistillerSet, Engine, Harness, HarnessEvent, ModelRouter, Steering,
+    AgentProfile, ApprovalDecision, ApprovalGate, ApprovalRequest, Approver, DistillerSet, Engine,
+    Harness, HarnessEvent, ModelRouter, Steering,
 };
 use ark_tools::{ActionOutput, Adapter, ProducedArtifact, Registry, RunCtx};
 use serde_json::json;
@@ -489,4 +490,116 @@ async fn a_turn_at_its_step_limit_says_it_ran_out() {
         .await
         .unwrap();
     assert!(!out.ran_out, "its own answer");
+}
+
+/// Allows the first question and leaves every later one unanswered.
+struct OnceThenSilent(AtomicUsize);
+
+#[async_trait::async_trait]
+impl Approver for OnceThenSilent {
+    async fn decide(&self, _r: &ApprovalRequest) -> ApprovalDecision {
+        match self.0.fetch_add(1, Ordering::SeqCst) {
+            0 => ApprovalDecision::AllowOnce,
+            _ => ApprovalDecision::Unanswered,
+        }
+    }
+}
+
+fn write(n: usize, path: &str) -> Completion {
+    let mut c = step(0);
+    c.tool_calls[0] = ToolCall {
+        id: format!("w{n}"),
+        name: "docs.write".into(),
+        arguments: json!({ "path": path }),
+    };
+    c
+}
+
+/// The harness marks what changed and what did not run, so neither is forgotten.
+#[tokio::test]
+async fn a_change_and_an_unanswered_one_stay_after_their_rounds_are_dropped() {
+    let (_dir, engine, project) = engine();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = calls.clone();
+    let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(move |_| {
+        match c.fetch_add(1, Ordering::SeqCst) {
+            0 => write(0, "pay.js"),
+            1 => write(1, "bill.js"),
+            n => step_of(n, 50),
+        }
+    }));
+    let gate = Arc::new(ApprovalGate::new(Arc::new(OnceThenSilent(
+        AtomicUsize::new(0),
+    ))));
+    Harness::new(ModelRouter::single(model.clone() as Arc<dyn Provider>))
+        .planner(false)
+        .critic(false)
+        .approvals(Some(gate))
+        .budget(6_000)
+        .max_steps(60)
+        .ask(&engine, &profile(), &project, REQUEST, |_| {})
+        .await
+        .unwrap();
+    let last = all_text(&model.recorded().last().unwrap().messages);
+    assert!(last.contains("docs.write path=pay.js"), "{last}");
+    assert!(last.contains("Nobody answered"), "{last}");
+}
+
+#[tokio::test]
+async fn ten_long_messages_stay_within_the_budget_and_each_can_be_read() {
+    const BUDGET: u32 = 16_000;
+    let (_dir, engine, project) = engine();
+    let steer = Steering::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (s, c) = (steer.clone(), calls.clone());
+    let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(move |_| {
+        let n = c.fetch_add(1, Ordering::SeqCst);
+        if (1..=10).contains(&n) {
+            s.push(format!("MSG{n}-START {}MSG{n}-END", "word ".repeat(1600)));
+        }
+        step_of(n, 40)
+    }));
+    Harness::new(ModelRouter::single(model.clone() as Arc<dyn Provider>))
+        .planner(false)
+        .critic(false)
+        .budget(BUDGET)
+        .max_steps(45)
+        .steering(Some(steer))
+        .ask(&engine, &profile(), &project, REQUEST, |_| {})
+        .await
+        .unwrap();
+    let requests = model.recorded();
+    for (i, r) in requests.iter().enumerate() {
+        let size = tokens(&r.messages);
+        assert!(size <= BUDGET, "request {i}: {size}");
+    }
+    let last = all_text(&requests.last().unwrap().messages);
+    assert!(
+        last.contains("web/js/part39.js: const"),
+        "the newest result stays"
+    );
+    let (_, after) = last
+        .split_once("get_evidence(invocation=\"")
+        .expect("a pointer to the rest");
+    let id = after.split_once('"').unwrap().0;
+    let kept = engine
+        .store
+        .resolve_invocation(&project, id)
+        .unwrap()
+        .unwrap();
+    let lines: Vec<&str> = kept.output["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l.as_str())
+        .collect();
+    assert!(
+        lines.iter().all(|l| l.chars().count() <= 400),
+        "a read shows each line whole"
+    );
+    let whole = lines.concat();
+    for n in 1..=10 {
+        assert!(whole.contains(&format!("MSG{n}-START")), "message {n}");
+        assert!(whole.contains(&format!("MSG{n}-END")), "message {n}");
+    }
 }

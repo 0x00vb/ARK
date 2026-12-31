@@ -17,12 +17,13 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::kept::not_run;
 use ark_core::{
     ArtifactId, Author, Claim, ClaimType, EvidenceCard, ExecutionMode, Focus, Interesting,
     Invocation, InvocationId, InvocationStatus, Note, NoteKind, ProjectId, ResearchState, Reuse,
     RiskTier, WorkspaceContext,
 };
-use ark_model::{estimate_tokens, Completion, Message, ToolDef, Usage};
+use ark_model::{estimate_tokens, Completion, Keep, Message, ToolDef, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -985,8 +986,8 @@ impl Harness {
             ws.pin(self.task_message(refreshed));
             let state_digest = state.digest(STATE_DIGEST_ITEMS);
             let tail = state_message_with(&state_digest, &steered);
-            ws.wrote(&written);
             let (mut messages, est) = ws.assemble_with(&system, WorkingSet::message_tokens(&tail));
+            ws.store_rest(&engine.store, project)?;
             let tail_tokens = WorkingSet::message_tokens(&tail);
             messages.push(tail);
             metrics.peak_prompt_tokens = metrics.peak_prompt_tokens.max(est);
@@ -1451,7 +1452,7 @@ impl Harness {
                 let cut = desc.risk == RiskTier::Mutate && cut_short.contains(&digest);
                 let again = cut && !self.model_checks(&desc);
                 if let Some(note) = self.cut_refusal(cut, again, tally.observed.is_some()) {
-                    round.push(Message::tool_result(call, note));
+                    round.push(Message::tool_result(call, note).kept(Keep::NotRun));
                     continue;
                 }
                 let standing = match &self.standing {
@@ -1463,7 +1464,7 @@ impl Harness {
                 if let crate::guard::Standing::Refuse(reason) = &standing {
                     flush!();
                     refused_call = true;
-                    round.push(Message::tool_result(call, format!("refused: {reason}")));
+                    round.push(not_run(call, format!("refused: {reason}")));
                     continue;
                 }
                 on_event(HarnessEvent::ToolCall {
@@ -1531,7 +1532,7 @@ impl Harness {
                         Err(why) => {
                             flush!();
                             refused_call = true;
-                            round.push(Message::tool_result(call, format!("refused: {why}")));
+                            round.push(not_run(call, format!("refused: {why}")));
                             continue;
                         }
                     }
@@ -1557,7 +1558,7 @@ impl Harness {
                         }
                         ApprovalReply::Decided { decision, .. } if !decision.allows() => {
                             refused_call = true;
-                            round.push(Message::tool_result(call, refusal(decision, again)));
+                            round.push(not_run(call, refusal(decision, again)));
                             continue;
                         }
                         ApprovalReply::Decided { invocation, .. } => {
@@ -1574,7 +1575,7 @@ impl Harness {
                             round.push(Message::tool_result(
                                 call,
                                 "denied: this action changes state and needs human approval, and no one can approve it in this run, so it did not run. Do not retry. Say in your answer what you would have changed and that it needs approval; work from what you can read.",
-                            ));
+                            ).kept(Keep::NotRun));
                             continue;
                         }
                     }
@@ -1699,7 +1700,7 @@ impl Harness {
             if silent {
                 round.push(Message::user(SILENT_NOTE));
             }
-            ws.push_round(round);
+            ws.push_step(round, &written, engine);
             retrieved.push(round_retrieved);
             if let Some(reason) = looping.tripped().filter(|_| self.ending_loops) {
                 tracing::info!(%reason, "going in circles; forcing a final answer");
@@ -2253,10 +2254,11 @@ impl Harness {
     ) {
         for input in texts {
             let text = input.model_text();
-            round.push(Message::user(format!(
+            let said = format!(
                 "{} Take it into account and continue:\n{text}",
                 crate::budget::ADDED
-            )));
+            );
+            round.push(Message::user(said).kept(Keep::Added));
             on_event(HarnessEvent::Steered {
                 text: input.text,
                 context: input.context,
@@ -2934,6 +2936,7 @@ impl Harness {
         let stop = Message::user(&profile.prompts.force_answer);
         let reserve = WorkingSet::message_tokens(&tail) + WorkingSet::message_tokens(&stop);
         let (mut messages, est) = ws.assemble_with(&system, reserve);
+        ws.store_rest(memory.store, memory.project)?;
         metrics.peak_prompt_tokens = metrics.peak_prompt_tokens.max(est);
         let mut report = self.report(
             profile,

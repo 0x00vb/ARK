@@ -6162,6 +6162,13 @@ impl Inner {
                 match &ev {
                     HarnessEvent::Step { .. } => r.usage.steps += 1,
                     HarnessEvent::Looping { .. } => r.looped = true,
+                    HarnessEvent::Steered { text, context } => {
+                        r.added.push(match context.is_empty() {
+                            true => text.clone(),
+                            false => format!("{text}\nMessage context (data):\n{context}"),
+                        });
+                        save = Some(r.clone());
+                    }
                     HarnessEvent::ModelCall {
                         role, model, usage, ..
                     } => {

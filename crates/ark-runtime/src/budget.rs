@@ -8,12 +8,15 @@
 //! Dropping whole rounds (never half a round) keeps the tool-call protocol valid: a
 //! `tool_result` never survives without the `tool_use` that spawned it. Dropped rounds leave a
 //! **ledger** in their place (ADR 0050): one line per call they made, with its input and the
-//! first line of its result, and the model's last note among them. The details stay in the
+//! first line of its result, and the model's last note among them; [`crate::kept`] holds what
+//! must not be lost with those lines. The details stay in the
 //! evidence store, retrievable with `get_evidence`/`search_evidence`. The head is never
 //! dropped, so the task survives any number of steps, and a vendor session that rotates starts
 //! from a request that still has it.
 
-use ark_model::{estimate_tokens, Message, Role};
+use crate::kept::{Kept, Rank};
+use ark_core::InvocationId;
+use ark_model::{estimate_tokens, Keep, Message, Role};
 
 /// Once over budget, old rounds are dropped until the messages fit in this share of the space
 /// left. Dropping a chunk at once, instead of one round per step, keeps the start of the
@@ -28,13 +31,22 @@ const LEDGER_NOTE: usize = 600;
 
 /// Inputs that name what a call worked on, in the order they are looked for.
 const KEY_INPUTS: &[&str] = &[
-    "path", "query", "command", "url", "name", "artifact", "id", "file",
+    "path",
+    "to",
+    "recipient",
+    "query",
+    "command",
+    "url",
+    "name",
+    "artifact",
+    "id",
+    "file",
 ];
 
-/// How a message the person added while the task ran opens. The ledger keeps those whole.
+/// How a message the person added while the task ran opens.
 pub(crate) const ADDED: &str = "The user added this while you were working.";
 
-/// Calls whose result is the person's answer; the ledger keeps it whole, like a refusal.
+/// Calls whose result is the person's answer; it is kept, like a refusal.
 const ANSWERS: &[&str] = &["vault.ask", "acquire_capability"];
 
 /// The request budget when the model's window is unknown, and the smallest one ARK sizes.
@@ -72,6 +84,9 @@ pub struct WorkingSet {
     ledger: Option<(usize, Message)>,
     /// Files the task's calls wrote or edited, named by the ledger.
     written: Vec<String>,
+    /// Where the ledger says to read what did not fit in it, and what to store there.
+    pointer: InvocationId,
+    rest: Option<Vec<String>>,
 }
 
 impl WorkingSet {
@@ -83,6 +98,8 @@ impl WorkingSet {
             last_compressed: 0,
             ledger: None,
             written: Vec::new(),
+            pointer: InvocationId::new(),
+            rest: None,
         }
     }
 
@@ -93,6 +110,12 @@ impl WorkingSet {
                 self.written.push(p.clone());
             }
         }
+    }
+
+    /// What the last assemble left out of the ledger, to store under its pointer.
+    pub(crate) fn take_rest(&mut self) -> Option<(InvocationId, Vec<String>)> {
+        let id = self.pointer.clone();
+        self.rest.take().map(|lines| (id, lines))
     }
 
     /// The task frame: sent first in every request, never dropped.
@@ -162,7 +185,32 @@ impl WorkingSet {
 
     /// What the ledger may cost, set aside once rounds start to be dropped.
     fn ledger_allowance(&self) -> u32 {
-        self.ledger_lines() as u32 * 45 + estimate_tokens(&"x".repeat(LEDGER_NOTE)) + 60
+        self.ledger_lines() as u32 * 45
+            + estimate_tokens(&"x".repeat(LEDGER_NOTE))
+            + 60
+            + self.kept_room()
+    }
+
+    /// The share of the budget the kept section may take.
+    fn kept_share(&self) -> u32 {
+        self.budget / 4
+    }
+
+    /// About what the kept section will take of its share.
+    fn kept_room(&self) -> u32 {
+        let messages: u32 = self
+            .rounds
+            .iter()
+            .flatten()
+            .map(|m| match m.keep {
+                Keep::Change => 20,
+                Keep::NotRun | Keep::Added => Self::message_tokens(m),
+                Keep::Nothing if is_answer(m.tool_name.as_deref()) => Self::message_tokens(m),
+                Keep::Nothing => 0,
+            })
+            .sum();
+        let files: u32 = self.written.iter().map(|p| estimate_tokens(p) + 1).sum();
+        (messages + files).min(self.kept_share())
     }
 
     /// Assemble the message list for one completion under the budget, given the
@@ -203,7 +251,13 @@ impl WorkingSet {
         }
         let dropped = self.last_compressed;
         if dropped > 0 && self.ledger.as_ref().map(|(n, _)| *n) != Some(dropped) {
-            let text = ledger(&self.rounds[..dropped], self.ledger_lines(), &self.written);
+            let (text, rest) = ledger(
+                &self.rounds[..dropped],
+                self.ledger_lines(),
+                &self.written,
+                (self.kept_share(), self.pointer.as_str()),
+            );
+            self.rest = rest;
             self.ledger = Some((dropped, Message::user(text)));
         }
 
@@ -240,18 +294,26 @@ fn sent(m: &Message) -> Message {
     }
 }
 
+fn is_answer(name: Option<&str>) -> bool {
+    name.is_some_and(|n| ANSWERS.contains(&n))
+}
+
 /// What the dropped `rounds` did, for the model: one line per call (its action, key input and
-/// the first line of its result), the newest `max` kept in order, and the model's last note
-/// among them. Whatever `max` is, what the person added, answered or refused stays whole and
-/// every written file is named. Deterministic: the same rounds give the same text, so the
-/// prefix cache keeps it.
-fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
+/// the first line of its result), the newest `max` kept in order, what must not be lost with
+/// the older ones ([`Kept`], within its share) and the model's last note among them.
+/// Deterministic: the same rounds give the same text, so the prefix cache keeps it.
+fn ledger(
+    rounds: &[Vec<Message>],
+    max: usize,
+    written: &[String],
+    (share, pointer): (u32, &str),
+) -> (String, Option<Vec<String>>) {
     use std::collections::HashMap;
     use std::fmt::Write as _;
     let mut calls: HashMap<&str, (&str, String)> = HashMap::new();
     let mut lines: Vec<String> = Vec::new();
     let mut note: Option<&str> = None;
-    let mut person: Vec<String> = Vec::new();
+    let mut kept = Kept::default();
     for m in rounds.iter().flatten() {
         match m.role {
             Role::Assistant => {
@@ -259,7 +321,7 @@ fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
                     note = Some(m.content.trim());
                 }
                 for c in &m.tool_calls {
-                    calls.insert(c.id.as_str(), (c.name.as_str(), key_input(&c.arguments)));
+                    calls.insert(c.id.as_str(), (c.name.as_str(), target(&c.arguments)));
                 }
             }
             Role::Tool => {
@@ -268,18 +330,23 @@ fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
                     .get(id)
                     .map(|(n, i)| (n.to_string(), i.clone()))
                     .unwrap_or_else(|| (m.tool_name.clone().unwrap_or_default(), String::new()));
-                if ANSWERS.contains(&name.as_str())
-                    || m.content.starts_with("denied: ")
-                    || m.content.starts_with("refused: ")
-                {
-                    person.push(format!("- {name} {input}: {}", m.content));
+                let mut call = name.clone();
+                if !input.is_empty() {
+                    let _ = write!(call, " {input}");
+                }
+                if m.keep == Keep::NotRun {
+                    kept.add(Rank::NotRun, format!("- {call}: {}", m.content));
                     continue;
                 }
-                let (inv, result) = card_line(&m.content);
-                let mut line = format!("- {name}");
-                if !input.is_empty() {
-                    let _ = write!(line, " {input}");
+                if is_answer(Some(&name)) {
+                    kept.add(Rank::Said, format!("- {call}: {}", m.content));
+                    continue;
                 }
+                if m.keep == Keep::Change {
+                    kept.add(Rank::Change, format!("- {call}"));
+                }
+                let (inv, result) = card_line(&m.content);
+                let mut line = format!("- {call}");
                 if !result.is_empty() {
                     let _ = write!(line, " → {}", clip(&result, LEDGER_RESULT));
                 }
@@ -288,9 +355,12 @@ fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
                 }
                 lines.push(line);
             }
-            Role::User if m.content.starts_with(ADDED) => person.push(m.content.clone()),
+            Role::User if m.keep == Keep::Added => kept.add(Rank::Said, m.content.clone()),
             _ => {}
         }
+    }
+    for path in written {
+        kept.add(Rank::File, path.clone());
     }
     let mut s = String::from(
         "[Earlier steps of this task, no longer shown in full. What they did, in order \
@@ -303,19 +373,11 @@ fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
     for l in &lines[older..] {
         let _ = write!(s, "\n{l}");
     }
-    if lines.is_empty() && person.is_empty() {
+    if lines.is_empty() && kept.is_empty() {
         s.push_str("\n  (no calls)");
     }
-    if !person.is_empty() {
-        let _ = write!(
-            s,
-            "\nWhat the person added, answered or refused, in full:\n{}",
-            person.join("\n")
-        );
-    }
-    if !written.is_empty() {
-        let _ = write!(s, "\nFiles written or edited: {}", written.join(", "));
-    }
+    let (section, rest) = kept.render(share, pointer);
+    s.push_str(&section);
     if let Some(n) = note {
         let _ = write!(
             s,
@@ -324,7 +386,16 @@ fn ledger(rounds: &[Vec<Message>], max: usize, written: &[String]) -> String {
         );
     }
     s.push(']');
-    s
+    (s, rest)
+}
+
+/// What a call worked on: its key input, else its arguments clipped.
+fn target(args: &serde_json::Value) -> String {
+    let key = key_input(args);
+    match args.as_object() {
+        Some(o) if key.is_empty() && !o.is_empty() => clip(&args.to_string(), LEDGER_INPUT),
+        _ => key,
+    }
 }
 
 /// The input that names what a call worked on (`path=src/a.rs`), clipped.
@@ -393,7 +464,7 @@ mod tests {
         assert_eq!(msgs[1].pictures.len(), 1);
         assert!(two < 2 * ark_model::PICTURE_TOKENS);
     }
-    use ark_model::{Message, ToolCall};
+    use ark_model::{Keep, Message, ToolCall};
 
     fn round(text: &str) -> Vec<Message> {
         let call = ToolCall {
@@ -502,11 +573,15 @@ mod tests {
             "because ".repeat(50)
         );
         let mut ws = WorkingSet::new(2_000);
-        ws.push_round(turn(
+        let mut refused = turn(
             0,
             "db.drop",
             "denied: the user declined this action. Do not retry it.".into(),
-        ));
+        );
+        for m in refused.iter_mut().filter(|m| m.role == Role::Tool) {
+            m.keep = Keep::NotRun;
+        }
+        ws.push_round(refused);
         ws.push_round(turn(
             1,
             "vault.ask",
@@ -689,6 +764,71 @@ mod tests {
             msgs[0]
                 .content
                 .contains("Your last note in those steps: \"Reading src/a.rs next.\""),
+            "{}",
+            msgs[0].content
+        );
+    }
+
+    fn marked(
+        i: usize,
+        name: &str,
+        args: serde_json::Value,
+        result: &str,
+        keep: Keep,
+    ) -> Vec<Message> {
+        let call = ToolCall {
+            id: format!("m{i}"),
+            name: name.into(),
+            arguments: args,
+        };
+        vec![
+            Message::assistant_tool_calls(vec![call.clone()]),
+            Message::tool_result(&call, result).kept(keep),
+        ]
+    }
+
+    #[test]
+    fn a_change_and_an_unanswered_question_outlive_many_later_calls() {
+        let mut ws = WorkingSet::new(6_000);
+        let to = serde_json::json!({"to": "ann@x.test"});
+        ws.push_round(marked(
+            0,
+            "mail.send",
+            to,
+            "[inv:s1] mail.send: sent",
+            Keep::Change,
+        ));
+        let item = serde_json::json!({"item": "lamp"});
+        let waits = crate::approval::UNANSWERED_CUT_SHORT;
+        ws.push_round(marked(1, "shop.buy", item, waits, Keep::NotRun));
+        for i in 2..100 {
+            let path = serde_json::json!({"path": "a.rs"});
+            let result = format!("[inv:{i}] files.write: {}", "saved ".repeat(100));
+            ws.push_round(marked(i, "files.write", path, &result, Keep::Change));
+        }
+        let (msgs, _) = ws.assemble("sys");
+        let ledger = &msgs[0].content;
+        assert!(ledger.contains("mail.send to=ann@x.test"), "{ledger}");
+        assert!(
+            ledger.contains("the first try may have happened"),
+            "{ledger}"
+        );
+        assert!(ledger.contains("files.write path=a.rs ×"), "{ledger}");
+    }
+
+    #[test]
+    fn many_changes_stay_within_the_budget_and_say_where_the_rest_is() {
+        let mut ws = WorkingSet::new(6_000);
+        for i in 0..600 {
+            let to = serde_json::json!({"to": format!("p{i}@x.test")});
+            let result = format!("[inv:{i}] mail.send: sent");
+            ws.push_round(marked(i, "mail.send", to, &result, Keep::Change));
+            let (_, total) = ws.assemble("sys");
+            assert!(total <= 6_000, "step {i}: {total}");
+        }
+        let (msgs, _) = ws.assemble("sys");
+        assert!(
+            msgs[0].content.contains("get_evidence(invocation="),
             "{}",
             msgs[0].content
         );

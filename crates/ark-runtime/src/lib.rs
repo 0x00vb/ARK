@@ -30,6 +30,7 @@ pub mod evidence;
 pub mod folder;
 pub mod harness;
 pub mod instructions;
+mod kept;
 pub mod knowledge;
 pub mod learn;
 pub mod ledger;

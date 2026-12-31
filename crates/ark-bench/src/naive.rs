@@ -10,9 +10,7 @@
 
 use std::time::Instant;
 
-use ark_sdk::prelude::ark_model::{
-    estimate_tokens, Message, RetryPolicy, Role as MsgRole, ToolDef,
-};
+use ark_sdk::prelude::ark_model::{estimate_tokens, Message, RetryPolicy, ToolDef};
 use ark_sdk::prelude::ark_runtime::catalog::action_tooldef;
 use ark_sdk::prelude::*;
 
@@ -101,12 +99,8 @@ impl Naive {
                 });
             }
             self.transcript.push(Message {
-                role: MsgRole::Assistant,
-                content: completion.content.clone(),
                 tool_calls: completion.tool_calls.clone(),
-                tool_call_id: None,
-                tool_name: None,
-                pictures: Vec::new(),
+                ..Message::assistant(completion.content.clone())
             });
             for call in &completion.tool_calls {
                 on_event(HarnessEvent::ToolCall {

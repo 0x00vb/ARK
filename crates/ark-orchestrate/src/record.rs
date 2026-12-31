@@ -657,6 +657,9 @@ pub struct TaskRecord {
     pub rules: Vec<RuleRef>,
     #[serde(default)]
     pub rules_held_back: usize,
+    /// What was added while it ran and reached the model: a run after a restart is told it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
     /// Estimated tokens of the brief the agent received (its whole view of the task).
     #[serde(default)]
     pub brief_tokens: u32,
@@ -984,6 +987,7 @@ impl TaskRecord {
             tool_calls: Vec::new(),
             rules: Vec::new(),
             rules_held_back: 0,
+            added: Vec::new(),
             brief_tokens: 0,
             model: String::new(),
             created_ms: now_ms(),

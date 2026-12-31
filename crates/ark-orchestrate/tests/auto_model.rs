@@ -127,4 +127,20 @@ async fn a_chat_makes_agents_whose_model_ark_chooses() {
         assert_eq!(agent.spec.work, Some(work), "{name}");
         assert_eq!(agent.model, model, "{name}");
     }
+
+    // The person writes to an agent they just set to "ARK chooses": the run is on the model
+    // picked for its kind, never on one called "auto". The stand-in cannot answer, so only
+    // which model was asked for counts.
+    o.select_idle_model("builder", "claude:opus", "fixed")
+        .await
+        .unwrap();
+    o.select_idle_model("builder", "auto", "chooses")
+        .await
+        .unwrap();
+    let task = o
+        .submit_once("builder", TaskSpec::new("hello"), "message")
+        .await
+        .unwrap();
+    let done = o.wait(&task).await.unwrap();
+    assert_eq!(done.model, "claude:sonnet", "{:?}", done.error);
 }

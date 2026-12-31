@@ -19,6 +19,7 @@
 - Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
 - An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. While a turn runs, the steps fold under the message that started them.
 - A command's row says what it is for (`process.start` takes an optional `purpose`).
+- A long message to an agent shows its first 8 lines and a round arrow that opens it.
 
 ### Fixed
 
@@ -41,6 +42,8 @@
 - The example of the guide keeps what it sends until it is answered: a second press, or one after a lost answer, writes it once.
 - The example of the guide says that the lists could not be read, instead of showing them as empty, and the guide shows how to read typed values, emptied numbers, cell edits and more than 200 rows.
 - What an agent run by another program writes while it works on a task it was given shows in ARK Desktop as it writes it, not only at the end. It is live only: after a reload the last message stays. The web page and the iPhone do not draw it.
+- A chat an app draws (`ark.chatView`) adds to a turn where it is. Before, every step drew the whole turn again, and a selection, an opened step or the place where the person was reading was lost. Text being written keeps its paragraphs, lists and code in place too.
+- `ark.chatView`: `working.waits` says a run waits, in its live line; `was` gives a turn the key it had before.
 
 ## [0.89.1] - 2026-12-30
 

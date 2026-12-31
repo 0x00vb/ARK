@@ -358,6 +358,8 @@ ADR 0103, ADR 0110, ADR 0112. One sidebar: Search and + (a new agent, from the a
 | `/history [words]` | This agent's chats in the search overlay, filtered as you type; Enter opens one, switching folder when needed. ARK's list spans every folder. The terminal shows the same list as a report (ADR 0110) |
 | Folders | Palette: Open folder…, Upload a folder…, Show {name} again (a folder hidden before ADR 0110). An empty ARK chat's Folder row: Choose folder… |
 | Agent exchanges | When an agent's turn reached other agents, its chat shows one quiet line under that turn ("2 messages with CMO", "Messaged CSO and CMO"), in the muted colour with the pets at 16 px. It is one button: it opens what they said over the chat surface (no modal), read only, with Back and Esc returning to the same scroll. Apps pass `exchanges` to `ark.chatView` (ADR 0119) |
+| Long message | A message to an agent over 8 lines shows its first 8 and a round arrow that opens and closes it |
+| Drawing | A turn that goes on is added to where it is (`TurnView.goOn`); one read again takes the place of the old one and keeps every node that says the same (`replace`). `tests/web/steady.mjs` watches a page for what is drawn again, goes away, moves or loses focus |
 | Empty chat | Nothing, then a typing mark for one second, then one line from `greeting.js`, with the first word of `ark.profile()` when there is one. Not sent to the model, not stored. A chat already greeted in this window shows its line at once |
 
 A consumer can mark its agent chat view with `agentConversation: true`. The shared

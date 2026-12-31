@@ -880,6 +880,21 @@ kbd { font: 11px var(--font); color: var(--text-3); }
   font-size: 15px; line-height: 1.5;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* A long message shows its first lines; the round arrow at its end opens it and closes it. */
+.bubble.long { position: relative; }
+.bubble.long:not([data-open]) > .bubble-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }
+.bubble.long[data-more]:not([data-open]) > .bubble-words { -webkit-mask-image: linear-gradient(#000 calc(100% - 4.5em), transparent); mask-image: linear-gradient(#000 calc(100% - 4.5em), transparent); }
+.bubble.long[data-open] { padding-bottom: 40px; }
+.bubble-fold { position: absolute; right: 8px; bottom: 8px; display: none; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: color-mix(in srgb, var(--text) 10%, var(--bubble)); color: var(--text-2); cursor: pointer; transition: transform 160ms var(--ease), color var(--dur-ui) var(--ease); }
+.bubble.long[data-more] > .bubble-fold { display: grid; }
+.bubble-fold .ico { width: 14px; height: 14px; transition: rotate 220ms var(--ease); }
+.bubble-fold[aria-expanded="true"] .ico { rotate: 180deg; }
+.bubble-fold:active { transform: scale(0.95); }
+.bubble-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.bubble-fold::after { content: ""; position: absolute; inset: 0; }
+@media (hover: hover) { .bubble-fold:hover { color: var(--text); } }
+@media (pointer: coarse) { .bubble-fold::after { inset: -8px; } }
+@media (prefers-reduced-motion: reduce) { .bubble-fold, .bubble-fold .ico { transition: none; } }
 .user.steered { flex-direction: column; align-items: flex-end; margin: 4px 0; }
 .user.steered .bubble { font-size: 14px; padding: 7px 13px; }
 .user-note { font-size: 12px; color: var(--text-3); margin: 4px 6px 0; }

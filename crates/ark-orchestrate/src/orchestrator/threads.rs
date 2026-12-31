@@ -1383,6 +1383,32 @@ impl Inner {
         }
     }
 
+    /// Whether `id` came back from a restart and has not taken its place yet.
+    pub(super) fn came_back(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(id)
+            .is_some_and(|t| t.record.waiting_on.as_deref() == Some(super::RESTARTED))
+    }
+
+    /// Whether an older task of `id`'s chat has yet to take its place there after a restart.
+    pub(super) fn older_coming_back(&self, id: &str) -> bool {
+        let older: Vec<String> = {
+            let st = self.state.lock().unwrap();
+            let Some(mine) = st.tasks.get(id).map(|t| &t.record) else {
+                return false;
+            };
+            (st.tasks.values().map(|t| &t.record))
+                .filter(|t| t.owner == mine.owner && !t.state.is_final())
+                .filter(|t| (t.created_ms, &t.id) < (mine.created_ms, &mine.id))
+                .filter(|t| t.waiting_on.as_deref() == Some(super::RESTARTED))
+                .map(|t| t.id.clone())
+                .collect()
+        };
+        let lane = self.task_lane(id);
+        older.iter().any(|t| self.task_lane(t) == lane)
+    }
+
     /// The execution lane of task `id`: its own conversation, or [`DEFAULT_LANE`].
     pub(super) fn task_lane(&self, id: &str) -> String {
         let st = self.state.lock().unwrap();

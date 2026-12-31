@@ -10,7 +10,7 @@
 //!
 //! | Rule | Why |
 //! |---|---|
-//! | One task at a time per chat of an agent | a chat has one context and one vendor session |
+//! | One task at a time per chat of an agent, the oldest first | a chat has one context and one vendor session |
 //! | A task starts while this computer has memory for it (`places`); the person's own turn at once | what each one holds is memory, not a count. What an account allows is counted per request ([`ark_model::capacity::Limiter`]): a task that waits for a command asks nothing of it |
 //! | A task waiting on tasks it delegated gives back its capacity | a parent never blocks its own children |
 //! | Delegating up the chain that is waiting is refused | it would wait on itself |
@@ -4263,6 +4263,8 @@ impl Inner {
             let t = &st.tasks[id].record;
             (t.owner.clone(), t.after.clone())
         };
+        // Read before anything says what it waits for now.
+        let came_back = self.came_back(id);
         if !after.is_empty() {
             self.queued(id, TaskEvent::Block, format!("tasks {}", after.join(", ")));
             for d in &after {
@@ -4281,6 +4283,9 @@ impl Inner {
                     ));
                 }
             }
+        }
+        // One that has not started takes a free chat rather than wait for a busy one.
+        if !after.is_empty() || came_back {
             if let Err(error) = self.chat_when_ready(id) {
                 return Final::failed(error.to_string());
             }
@@ -4327,7 +4332,12 @@ impl Inner {
                     }
                 }
             }
-            // One task at a time per conversation of an agent.
+            // One task at a time per conversation of an agent, the oldest first: after a
+            // restart each comes back on its own, in no order.
+            if !self.engine.is_stopping() && self.older_coming_back(id) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            }
             let lock = match self.agent_execution_lock(&owner, &self.task_lane(id)) {
                 Ok(lock) => lock,
                 Err(error) => return Final::failed(error.to_string()),
@@ -4547,6 +4557,8 @@ impl Inner {
             }
             if let Err(error) = self.start(id) {
                 tracing::error!(task = %id, %error, "could not recover work execution");
+                // It is not on its way: its chat does not wait for it.
+                self.update_task(id, |t| t.waiting_on = None);
             }
         }
     }

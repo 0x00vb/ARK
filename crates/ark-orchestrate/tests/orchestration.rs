@@ -937,6 +937,65 @@ async fn work_a_stopped_process_left_open_continues_after_a_restart() {
 }
 
 #[tokio::test]
+async fn after_a_restart_the_oldest_task_of_a_chat_goes_first() {
+    let r = Restarts::new();
+    let m = Script::new("m", (0..8).map(|_| answer("done")).collect());
+    r.orch(&m, None)
+        .spawn(AgentSpec::new("w").model("m"))
+        .await
+        .unwrap();
+    // The youngest is stored first.
+    for i in (0..8).rev() {
+        r.left_open(
+            &format!("t-{}", 8 - i),
+            "queued",
+            json!({ "objective": format!("job {i}"), "created_ms": i + 1 }),
+        );
+    }
+    let o = r.orch(&m, None);
+    for i in 1..=8 {
+        o.wait(&format!("t-{i}")).await.unwrap();
+    }
+    let texts = m.texts();
+    let ran: Vec<usize> = texts
+        .iter()
+        .map(|t| {
+            (0..8)
+                .rfind(|i| {
+                    t.rfind(&format!("job {i}"))
+                        == (0..8).filter_map(|j| t.rfind(&format!("job {j}"))).max()
+                })
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(ran, (0..8).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn after_a_restart_a_task_not_yet_started_does_not_wait_for_a_busy_chat() {
+    let r = Restarts::new();
+    let m = Script::new("m", vec![answer("one"), answer("two")]);
+    let chat = {
+        let o = r.orch(&m, None);
+        o.spawn(AgentSpec::new("w").model("m")).await.unwrap();
+        o.start_thread("w").unwrap()
+    };
+    let shared = json!({ "thread": chat, "outside": "cli" });
+    r.left_open("t-old", "running", shared.clone());
+    let mut fresh = shared;
+    fresh["created_ms"] = json!(2);
+    fresh["attempts"] = json!(0);
+    fresh["started_ms"] = json!(null);
+    r.left_open("t-new", "queued", fresh);
+    let o = r.orch(&m, None);
+    let old = o.wait("t-old").await.unwrap();
+    let new = o.wait("t-new").await.unwrap();
+    assert_eq!(old.thread.as_deref(), Some(chat.as_str()));
+    assert_eq!(new.state, TaskState::Done, "{:?}", new.error);
+    assert_ne!(new.thread, old.thread);
+}
+
+#[tokio::test]
 async fn a_change_cut_short_by_a_restart_is_not_run_again_on_its_own() {
     let r = Restarts::new();
     let m = Script::new("m", vec![answer("ran again")]);

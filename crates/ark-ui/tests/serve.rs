@@ -5866,7 +5866,7 @@ async fn a_phone_is_told_a_turn_stopped_halfway_can_go_on() {
             .await;
         assert_eq!(stopped["status"], "completed", "{stopped}");
         let stopped = settled(phone, &chat, "Hold this turn.").await;
-        assert_eq!(stopped["canContinue"], false, "{stopped}");
+        assert_eq!(stopped["canContinue"], true, "{stopped}");
     }
 }
 

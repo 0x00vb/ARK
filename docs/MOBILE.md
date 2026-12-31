@@ -430,7 +430,7 @@ function. A mutation's receipt says `completed`, `refused` (with words to show) 
 | `schedules.control` | `schedule.pause`, `schedule.resume`, `schedule.run`, `schedule.delete` | the agent's chat id, `{schedule}` |
 | `tasks.change` | `task.change` | the task's id, `{state: "done" or "open"}` or `{agent}` |
 
-Protocol 1.17 adds `canContinue` to a chat read. True when the chat's last turn stopped halfway with
+Protocol 1.17 adds `canContinue` to a chat read. True when the chat's last turn stopped halfway or was stopped, with
 nothing running: offer Continue and send "Continue" with `chat.send`, as the window does. Re-read the
 chat on `turn_finished`; a linked computer's chat carries that computer's answer.
 

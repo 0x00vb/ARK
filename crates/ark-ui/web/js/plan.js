@@ -378,7 +378,7 @@ function plan(el, ark, deps, params) {
   function editing(r) {
     const f = {
       row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when),
-      known: agents.some((a) => a.project === r.project && a.name === r.agent), build: () => form(f),
+      known: hasAgent(r), build: () => form(f),
     };
     return f;
   }
@@ -446,8 +446,11 @@ function plan(el, ark, deps, params) {
     }
   }
 
+  /// A helper made for one schedule is in no list of agents, and is there while the schedule is.
+  const hasAgent = (r) => r.own_agent || agents.some((a) => a.project === r.project && a.name === r.agent);
+
   function row(r) {
-    const known = agents.some((a) => a.project === r.project && a.name === r.agent);
+    const known = hasAgent(r);
     const state = !known ? "its agent was deleted" : r.away ? r.place : r.paused ? "paused" : r.status;
     const tone = scheduleTone(r);
     const b = h(`button.sched-row${r.paused || r.away || !known ? ".dim" : ""}`, { type: "button", role: "listitem", "data-id": r.id },
@@ -508,7 +511,8 @@ function plan(el, ark, deps, params) {
     let queue = Promise.resolve();
     const commit = (objective = () => f.words) => (queue = queue.then(() => save(f, objective().trim(), say, drawWhen, reshow)));
     words.onblur = () => { if (!far) void commit(); };
-    const chat = f.row.chat && f.known ? () => {
+    // Its chat opens with a listed agent: a schedule's own helper has none.
+    const chat = f.row.chat && agent() ? () => {
       const session = f.row.place ? agent()?.session : null;
       void ark.openAgentChat(f.row.agent, { project: f.row.project, conversation: f.row.chat, ...(session ? { session } : {}) });
     } : null;

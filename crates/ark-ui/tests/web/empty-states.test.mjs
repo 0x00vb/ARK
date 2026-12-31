@@ -374,6 +374,20 @@ const dropFile = (page) => page.evaluate(async () => {
   for (const kind of ["dragenter", "dragover", "drop"]) main.dispatchEvent(new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true }));
 });
 
+for (const width of [1180, 390]) test(`one example repeats every week, fills the box and sends nothing, and fits at ${width}px`, () => fixture(async (page) => {
+  await first(page).waitFor();
+  const weekly = examples(page).nth(2);
+  assert.equal(await weekly.innerText(), "Every Monday, write my shop’s post");
+  await weekly.click();
+  assert.equal(await box(page).inputValue(), "Every Monday, write my shop’s post");
+  assert.equal((await started(page)).length, 0, "the person sends it");
+  // As long as it would be in Spanish.
+  await weekly.evaluate((el) => { el.textContent = "Todos los lunes, escribí la publicación de mi negocio"; });
+  const at = await weekly.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= width, JSON.stringify(at));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}, { viewport: { width, height: 844 } }));
+
 test("with no agent: one question, the message box focused, three examples and nothing else", () => fixture(async (page) => {
   await first(page).waitFor();
   assert.equal(await first(page).locator(".empty-line").innerText(), "What do you need?");

@@ -92,6 +92,8 @@ pub struct ScheduleView {
     pub admission_retry_ms: Option<u64>,
     pub id: String,
     pub agent: String,
+    /// Made for this schedule alone (ADR 0120): no list of agents has it, and it is not deleted.
+    pub own_agent: bool,
     /// The board item it starts, when it is one.
     pub item: Option<String>,
     pub objective: String,
@@ -520,6 +522,7 @@ pub fn schedule_view(
         admission_retry_ms: s.admission_retry_ms,
         id: s.id.clone(),
         agent: s.agent.clone(),
+        own_agent: s.own_agent,
         item: s.task.item.clone(),
         objective: s.task.objective.clone(),
         context: s.task.context.clone(),

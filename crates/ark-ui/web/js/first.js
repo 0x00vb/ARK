@@ -5,7 +5,7 @@ import { emptyState } from "./empty.js";
 // The first screen of a window that has only agents and none yet: a question, the chat's message
 // box and three examples. The app's `start` makes the agent and takes the message.
 
-const EXAMPLES = ["Make a price list for my bakery", "Write a polite payment reminder", "List what I need to tile a bathroom"];
+const EXAMPLES = ["Make a price list for my bakery", "Write a polite payment reminder", "Every Monday, write my shop’s post"];
 
 /// `start({ location, text, images })` resolves true when the message is taken and false when the
 /// person turned back; `location()` is where files go and where the agent is made.

@@ -1649,6 +1649,17 @@ test("agents of one project in their own folders: a picked folder shows only its
   assert.equal(await page.locator(".sched-row.dim").count(), 0, "no row reads as a deleted agent's");
 }, { agents: ownFolders(), scheds: { p: [sched("s-1", "Engineer", "Review the booking page"), sched("s-2", "Ceo", "Plan the launch"), sched("s-3", "Fre", "Count the orders")] } }));
 
+test("a task with a helper of its own is not a deleted agent's: it reads as scheduled and can run now", () => fixture(async (page) => {
+  await openSchedules(page);
+  const row = page.locator(".sched-row", { hasText: "Count the orders" });
+  await row.waitFor();
+  assert.doesNotMatch(await row.innerText(), /deleted/);
+  assert.equal(await page.locator(".sched-row.dim").count(), 0);
+  await row.click();
+  await page.getByRole("button", { name: "More" }).click();
+  assert.equal(await page.getByRole("menuitem", { name: "Run now" }).isDisabled(), false);
+}, { scheds: { a: [sched("s-1", "count-the-orders", "Count the orders", { own_agent: true })] } }));
+
 test("a folder of this computer that keeps failing is named after a few quiet tries, never shown as no schedules", () => fixture(async (page, { control }) => {
   control.silent = "b";
   await openSchedules(page);

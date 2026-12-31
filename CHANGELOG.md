@@ -22,6 +22,7 @@
 - An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. While a turn runs, the steps fold under the message that started them.
 - A command's row says what it is for (`process.start` takes an optional `purpose`).
 - A long message to an agent shows its first 8 lines and a round arrow that opens it.
+- On the first screen, the third example asks for work that repeats every week.
 
 ### Fixed
 
@@ -46,6 +47,7 @@
 - What an agent run by another program writes while it works on a task it was given shows in ARK Desktop as it writes it, not only at the end. It is live only: after a reload the last message stays. The web page and the iPhone do not draw it.
 - A chat an app draws (`ark.chatView`) adds to a turn where it is. Before, every step drew the whole turn again, and a selection, an opened step or the place where the person was reading was lost. Text being written keeps its paragraphs, lists and code in place too.
 - `ark.chatView`: `working.waits` says a run waits, in its live line; `was` gives a turn the key it had before.
+- A scheduled task with a helper of its own no longer reads "its agent was deleted", and can be run now.
 
 ## [0.89.1] - 2026-12-30
 

@@ -36,7 +36,7 @@ mod tool;
 
 pub use install::Installs;
 pub use shell::Shell;
-pub use tool::{distill, ProcessTool, LIST, START, STOP};
+pub use tool::{distill, state_of, ProcessTool, LIST, START, STOP};
 
 /// Output kept per process, for the window and the agent.
 const KEEP: usize = 256 * 1024;

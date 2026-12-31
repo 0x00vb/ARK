@@ -2014,6 +2014,25 @@ fn changes_made(calls: &[ark_core::Invocation]) -> Vec<String> {
         .collect()
 }
 
+/// The calls of a run that stopped, with each command as it ended: its call answers while the
+/// command goes on, and the command stops with ARK. One that had not ended was cut short, and one
+/// that failed may run again (the tests after a fix). Only one that ended well is done.
+fn as_they_ended(mut calls: Vec<ark_core::Invocation>) -> Vec<ark_core::Invocation> {
+    use ark_core::InvocationStatus as Status;
+    use ark_sdk::prelude::ark_proc;
+    for call in calls
+        .iter_mut()
+        .filter(|i| i.action == ark_proc::START && i.status == Status::Ok)
+    {
+        call.status = match ark_proc::state_of(&call.output) {
+            Some(ark_proc::State::Exited) if call.output["code"] == 0 => Status::Ok,
+            Some(ark_proc::State::Exited) => Status::Failed,
+            _ => Status::Running,
+        };
+    }
+    calls
+}
+
 /// The changes a resumed run had under way when it stopped, and a line each for its brief.
 fn cut_by_restart(
     calls: &[ark_core::Invocation],
@@ -5526,11 +5545,11 @@ impl Inner {
         // not make them twice.
         let mut done = if resumed && task.submission.is_some() {
             match self.engine.work_calls(&scope, id) {
-                Ok(calls) => calls,
+                Ok(calls) => as_they_ended(calls),
                 Err(error) => return Attempt::Fatal(error.to_string()),
             }
         } else if resumed {
-            self.done_before(id, &scope)
+            as_they_ended(self.done_before(id, &scope))
         } else {
             Vec::new()
         };

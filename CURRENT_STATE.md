@@ -4,7 +4,7 @@
 |---|---|
 | Asked | Two agents at once in one git repository must not step on each other |
 | Change | ADR 0190, `CHANGELOG.md` `[Unreleased]`. A copy belongs to a chat (`own_copy::Whose`); plan `../board/evidence/nothing-loose-20261231/PLAN.md`, section 2 |
-| Checks | `crates/ark-runtime/tests/own_copy.rs`, `crates/ark-orchestrate/tests/own_copy.rs`, `crates/ark-ui/tests/web/agent-copy.test.mjs`. Three earlier reviews failed; it ships only when an independent review passes |
+| Checks | `crates/ark-runtime/tests/own_copy.rs`, `crates/ark-orchestrate/tests/own_copy.rs`, `crates/ark-ui/tests/web/agent-copy.test.mjs`. Three reviews failed; the fourth passed (`../board/evidence/copy-per-chat-20261231/REVIEW-4.md`). The merge options fix came after it |
 | Limits | Folders with several repositories stay shared; turns with ARK outside an agent's chat are not counted; a branch merged by squash keeps its copy; the copy of a deleted chat stays on disk; no tickets, Accept or Discard; no iPhone screen |
 | Not verified | A live model, Desktop's own window, a linked computer, a very large repository |
 

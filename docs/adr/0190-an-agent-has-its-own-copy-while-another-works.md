@@ -1,4 +1,4 @@
-# 0190. An agent has its own copy of the folder while another works there
+# 0190. A chat has its own copy of the folder while another works there
 
 Date: 2026-12-31. Status: accepted. Amends ADR 0036 (a copy per task was left for later) and
 ADR 0052 (an agent's folder).
@@ -10,18 +10,24 @@ repository used one checkout: the second one's branch was cut on top of the firs
 
 ## Decision
 
-- When work starts in a git repository where another agent's work is under way, its agent gets a
-  git worktree of its own, on a new branch `ark/<agent>` cut from the default branch. One agent
-  alone works in the person's folder.
-- The copy belongs to the agent, not to the task: its next message finds the work there. Work an
-  agent hands on runs where the first agent works. A run that goes on after a restart stays where
-  it was.
-- The copy is at `<store>/copies/<scope>.<hash of the person's folder>`, or in `.copies` of the
-  work root. That it exists is the state. There is no record of it: branch, diff and "merged" are
+- When work starts in a git repository where other work is under way, of another agent or of
+  another chat of the same one, its chat gets a git worktree of its own, on a new branch
+  `ark/<agent>` cut from the default branch. Work alone happens in the person's folder.
+- The copy belongs to the chat, not to the agent or the task: the next message of that chat finds
+  the work there, and a new chat is new work. Work handed on, over any number of agents, runs in
+  the copy of the chat the person asked in. A run that goes on after a restart stays where it was.
+- A chat whose work in the person's folder is not in the default branch yet (a commit, or a file
+  it wrote and did not commit) stays in that folder, also when others are at work there. When git
+  cannot say, it stays.
+- The copy is at `<store>/copies/<scope>.<hash of the chat and the person's folder>`, or in
+  `.copies` of the work root. That it exists is the state. There is no record of it: branch, diff and "merged" are
   asked of git each time.
-- `Engine::workspace_dir` answers the copy, so tools, files, terminals, the program's folder and
-  the permission checks follow it and reach nothing wider. `Engine::home_dir` is the person's
-  folder.
+- The engine of a run is bound to its folder: there `Engine::workspace_dir` answers the copy, so
+  tools, files, terminals, the program's folder and the permission checks follow it and reach
+  nothing wider. Outside a run `Engine::chat_dir` answers the folder of a chat, and
+  `Engine::home_dir` the person's.
+- An agent's first chat is made before its first run, to name the copy. For the schedule tools it
+  still counts as a chat with no record yet, as before.
 - Bringing the work computes the merge first (`git merge-tree`) and moves the person's branch with
   `git merge --ff-only`. It takes the `seen` of what the person looked at (both commits, the
   person's branch, the agent's files) and is refused when any of it changed since. One Bring runs
@@ -83,7 +89,7 @@ repository used one checkout: the second one's branch was cut on top of the firs
 - When the person commits after a crash that cut a Bring, ARK leaves the files as they are.
 - A git killed with the computer leaves its own lock files (`index.lock`). ARK puts the files back
   but does not delete the lock: the refusal names it.
-- Two chats of one agent at once share its folder.
+- The copy of a deleted chat stays on the disk, with its work. Nothing in ARK lists it yet.
 - An agent moved to another folder leaves its copy of the old one on the disk; it is found again
   when the agent goes back.
 - The person's own turns with ARK, outside an agent's chat, are not counted as work in the folder.

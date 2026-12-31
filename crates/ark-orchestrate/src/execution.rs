@@ -70,6 +70,13 @@ impl ExecutionSelection {
         }
     }
 
+    /// Give a new agent the model and the kind of work chosen for it.
+    pub fn apply_to(&self, spec: &mut crate::AgentSpec, inherited: &str) -> Result<(), OrchError> {
+        spec.model = self.apply(Some(inherited))?;
+        spec.work = self.work;
+        Ok(())
+    }
+
     pub fn explicit(&self) -> bool {
         self.model.is_some() || self.reasoning.is_some()
     }

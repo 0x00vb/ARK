@@ -507,10 +507,7 @@ impl Inner {
         };
         let preflight_lane = format!("{project}/work/{id}");
         let of = agent.as_ref().map(|a| &a.spec);
-        let models = self.models_of(&preflight_lane, selected, of).await?;
-        let model = self.models.selection_spec(&models);
-        self.models.close(&preflight_lane).await;
-        drop(models);
+        let model = self.admitted_model(&preflight_lane, selected, of).await?;
         let mut artifacts = Vec::new();
         let mut references = spec.artifacts.clone();
         for reference in ark_runtime::session::artifact_references(&format!(

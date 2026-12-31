@@ -11,8 +11,10 @@ ready (0142, 0144) and runs a chain of models that falls back (0158). It ships n
    today's default.
 2. A pure function (`ark_model::pick`) turns the agent's kind of work (`plan`, `build`, `simple`,
    `security`), its limits (`never`, `only`) and the ready catalog into an ordinary chain.
-3. Plan tries Claude Opus, Build and Simple try Claude Sonnet, then today's default. An agent with
-   no kind of work and no limits uses today's default.
+3. Plan tries Claude Opus, Build tries Claude Sonnet, Simple and Security try DeepSeek V4.1
+   Flash on the OpenCode Go plan (through the OpenCode program). A model that is not ready or not
+   allowed gives way to the next one: the default among subscriptions and local models. No kind
+   of work goes straight to that default.
 4. ARK never picks by itself a pay-per-use API, Fable, a second account or a lent sign-in. A model
    picked by hand always wins.
 5. Limits hold for every link of the chain, including those from `ARK_MODEL_FALLBACK`. When

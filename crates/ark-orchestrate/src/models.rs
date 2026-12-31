@@ -291,9 +291,6 @@ impl ModelResolver for Models {
         lane: &str,
         wanted: &ark_model::pick::Wanted,
     ) -> Result<AgentModels, OrchError> {
-        if wanted.is_default() {
-            return self.resolve(lane, None).await;
-        }
         let chain = ark_model::pick::chain(wanted, &ark_model::catalog().await);
         let Some((first, rest)) = chain.split_first() else {
             return Err(OrchError::NotAllowed(

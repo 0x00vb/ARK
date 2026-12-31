@@ -33,11 +33,6 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    /// Nothing to go by: the runtime's own default answers.
-    pub fn is_default(&self) -> bool {
-        self.work.is_none() && self.never.is_empty() && self.only.is_empty()
-    }
-
     fn allows(&self, spec: &str) -> bool {
         let spec = spec.to_ascii_lowercase();
         let provider = spec.split(':').next().unwrap_or_default();
@@ -69,15 +64,17 @@ pub fn pick(wanted: &Wanted, backends: &[Backend], also: &[String]) -> Vec<Strin
         b.models.retain(|m| allowed(m));
         b.model_options.retain(|o| allowed(&o.id));
     }
-    let preferred = match wanted.work {
-        Some(Work::Plan) => Some("claude:opus"),
-        Some(Work::Build | Work::Simple) => Some("claude:sonnet"),
-        Some(Work::Security) | None => None,
-    };
-    let ready = ready_chat_models(&usable);
-    let preferred = preferred
-        .filter(|p| ready.iter().any(|r| r.id == *p))
-        .map(str::to_string);
+    // The plan's table 4. A kind whose model is not ready goes on to the next allowed one.
+    let preferred = wanted.work.map(|work| match work {
+        Work::Plan => "claude:opus",
+        Work::Build => "claude:sonnet",
+        // Served by the Go plan, through the OpenCode program: the direct API is pay-per-use.
+        Work::Simple | Work::Security => "opencode-go/deepseek-v4.1-flash",
+    });
+    let preferred = preferred.and_then(|p| {
+        let ready = ready_chat_models(&usable).into_iter();
+        ready.map(|r| r.id).find(|id| id.ends_with(p))
+    });
     let extra = also.iter().filter(|spec| {
         let provider = spec.split(':').next().unwrap_or_default();
         usable.iter().any(|b| b.provider == provider) && wanted.allows(spec)

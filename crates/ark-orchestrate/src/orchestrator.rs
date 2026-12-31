@@ -2757,22 +2757,22 @@ impl Inner {
     /// that resolves: skipped, and its signals expire.
     async fn reflect_agent(&self, agent: &str, now: u64) -> Result<(), ark_runtime::AgentError> {
         use ark_runtime::reflect::{self, Target};
-        let (spec, scope, project) = {
+        let (of, scope, project) = {
             let st = self.state.lock().unwrap();
             // A turn that started since the agent was picked goes first.
             let Some(a) = st.agents.get(agent).filter(|a| a.record.running.is_empty()) else {
                 return Ok(());
             };
             (
-                a.record.spec.model.clone(),
+                a.record.spec.clone(),
                 ProjectId(a.record.scope.clone()),
                 ProjectId(a.record.project.clone()),
             )
         };
         reflect::claim(&self.engine.store, &scope, now)?;
-        let spec = ark_runtime::learn::model_override().or(spec);
+        let spec = ark_runtime::learn::model_override().or_else(|| of.model.clone());
         let lane = format!("{}/learn", self.lane(agent));
-        let models = match self.models.resolve(&lane, spec.as_deref()).await {
+        let models = match self.models_of(&lane, spec.as_deref(), Some(&of)).await {
             Ok(models) => models,
             Err(error) => {
                 tracing::warn!(%error, agent, "no model to reflect with");
@@ -3425,6 +3425,19 @@ impl Inner {
             only: a.only.clone(),
         });
         self.models.choose(lane, &wanted.unwrap_or_default()).await
+    }
+
+    /// The spec of the model that work for `model` will run on, found without calling it.
+    pub(crate) async fn admitted_model(
+        &self,
+        lane: &str,
+        model: Option<&str>,
+        agent: Option<&AgentSpec>,
+    ) -> Result<String, OrchError> {
+        let models = self.models_of(lane, model, agent).await?;
+        let admitted = self.models.selection_spec(&models);
+        self.models.close(lane).await;
+        Ok(admitted)
     }
 
     /// All that making an agent of `spec` needs here.
@@ -7010,8 +7023,7 @@ impl Inner {
             spec.allow_mutate &= room.alone;
             spec.parent = None;
             spec.title = crate::spec::display_title(name);
-            spec.model = selection.apply(Some(&room.inherited))?;
-            spec.work = selection.work;
+            selection.apply_to(&mut spec, &room.inherited)?;
             (spec, room.root)
         };
         if selection.explicit() {
@@ -7120,8 +7132,7 @@ impl Inner {
             let mut spec = source.record.spec.colleague(name, role, instructions, "");
             spec.allow_mutate &= room.alone;
             spec.title = crate::spec::display_title(name);
-            spec.model = selection.apply(Some(&room.inherited))?;
-            spec.work = selection.work;
+            selection.apply_to(&mut spec, &room.inherited)?;
             (spec, room.root)
         };
         if selection.explicit() {

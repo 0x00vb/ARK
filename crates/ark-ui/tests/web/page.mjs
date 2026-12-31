@@ -555,7 +555,7 @@ const scenarios = {
       many[3] = { ...many[3], answer: `${many[3].answer}\n\nMore.` };
       view.render([...many]);
       const again = pane.querySelectorAll(".turn")[3];
-      const anchored = again !== target && Math.abs(again.offsetTop - scroller.scrollTop - offset) <= 1;
+      const anchored = again === target && again.textContent.includes("More.") && Math.abs(again.offsetTop - scroller.scrollTop - offset) <= 1;
       return {
         stored, notices, refused, anchored,
         same: JSON.stringify(chatShape) === JSON.stringify(viewShape), chat: chatShape, view: viewShape, drift, kept,
@@ -577,7 +577,7 @@ const scenarios = {
     assert.equal(result.stored, true, "after reset, turns do not rise in");
     assert.deepEqual(result.notices, ["notice tone-error: Provider unavailable", "notice tone-muted: Stopped.", "notice tone-muted: Paused"]);
     assert.deepEqual(result.refused, { placeholder: "Writer is paused", disabled: true, send: "none" });
-    assert.equal(result.anchored, true, "a redrawn turn in view keeps its place");
+    assert.equal(result.anchored, true, "a turn in view that changed is the node it was, in its place");
     await shot(page, "chat-view");
   },
 

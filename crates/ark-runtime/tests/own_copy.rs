@@ -340,11 +340,16 @@ fn a_bring_cut_with_the_computer_is_put_back_and_what_the_person_wrote_since_sta
     write(&home.join("new/deep/file"), "deep\n");
     write(&home.join("d/new"), "the person's\n");
     own_copy::mend(&home.join("d")).unwrap();
-    assert_eq!(read(&home.join("a")), "one\n");
-    assert_eq!(read(&home.join("b")), "two\n");
+    // Half there may be the person's doing since: it stays and is named.
+    assert_eq!(read(&home.join("a")), "one, by");
     assert!(!home.join("new").exists());
     assert_eq!(read(&home.join("d/new")), "the person's\n");
+    let said = copy.look().unwrap().bring.refusal().unwrap();
+    assert!(said.contains("could not be put back: a"), "{said}");
+    git(&home, &["checkout", "-q", "HEAD", "--", "a", "b"]);
+    own_copy::mend(&home.join("d")).unwrap();
     assert_eq!(git(&home, &["status", "--porcelain"]), "?? d/new");
+    assert_eq!(git(&home, &["for-each-ref", "refs/worktree"]), "");
 }
 
 #[test]

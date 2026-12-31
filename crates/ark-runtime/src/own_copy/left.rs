@@ -34,7 +34,17 @@ pub fn holds_work(
         runs.iter()
             .any(|ran| ran.from / 1000 <= at && at <= ran.to / 1000)
     };
-    let commits = git::text(&top, &["log", "--format=%ct", &format!("{base}..HEAD")])?;
+    // Also on a branch the run left again. `ark/` ones are the work of copies.
+    let others = format!("^{base}");
+    let log = [
+        "log",
+        "--format=%ct",
+        "HEAD",
+        "--exclude=ark/*",
+        "--branches",
+        &others,
+    ];
+    let commits = git::text(&top, &log)?;
     if commits
         .lines()
         .filter_map(|at| at.parse().ok())
@@ -89,14 +99,20 @@ fn left_of(top: &Path, path: &Path) -> Option<std::fs::Metadata> {
         .find_map(|at| at.symlink_metadata().ok())
 }
 
-/// When `there` changed: its content, and its name or mode.
+/// When `there` was made (a later edit does not move that), and when it changed: its content,
+/// and its name or mode.
 fn changed(there: &std::fs::Metadata) -> impl Iterator<Item = u64> {
-    let written = there
-        .modified()
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|at| u64::try_from(at.as_millis()).ok());
-    written.into_iter().chain(touched(there))
+    let millis = |at: std::io::Result<std::time::SystemTime>| {
+        let since = at.ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        u64::try_from(since.as_millis()).ok()
+    };
+    [
+        millis(there.created()),
+        millis(there.modified()),
+        touched(there),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 #[cfg(unix)]

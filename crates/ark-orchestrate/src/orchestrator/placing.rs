@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use ark_core::ProjectId;
 use ark_runtime::engine::AtWork;
 use ark_runtime::own_copy::{self, Attached, Look, OwnCopy, Ran, Whose};
+use ark_runtime::session::Session;
 
 use super::{now_ms, threads, Inner, State};
 use crate::record::{Origin, TaskRecord};
@@ -52,10 +53,18 @@ impl Inner {
                 .filter(|task| task.conversation.is_none() && task.thread.is_none())
                 .filter_map(|task| st.agents.get(&task.owner))
                 .map(|agent| agent.record.clone())
-                .filter(|agent| agent.session.is_none() && !agent.on_program())
+                .filter(|agent| !agent.on_program())
                 .collect::<Vec<_>>()
         };
-        for agent in agents {
+        for mut agent in agents {
+            if let Some(chat) = &agent.session {
+                // A chat that was deleted: the next one is new work, with its own folder.
+                if !matches!(Session::open(&self.engine, chat), Ok(None)) {
+                    continue;
+                }
+                let _ = self.update_agent(&agent.name, |a| a.session = None);
+                agent.session = None;
+            }
             let chat = self.first_chat(&agent)?;
             self.state.lock().unwrap().unopened.insert(chat);
         }
@@ -97,14 +106,21 @@ impl Inner {
             return;
         };
         self.mend(&home).await;
+        // Work of this chat that is in the person's folder now keeps the rest of it there.
         let shared = || {
             let others = self.under_way(&home);
-            others.iter().any(|work| work.of != of)
+            others.iter().all(|work| work.of != of) && !others.is_empty()
         };
         let folder = match self.engine.chat_dir(&of) {
             Ok(own) if own != home => own,
-            // A run that goes on stays where its files are, and so does a chat.
-            _ if task.attempts > 0 || !shared() || self.left_work(&of, &home).await => home,
+            // A run that goes on stays where its files are, and so does a chat. One the person
+            // runs again (no start time) is placed anew.
+            _ if (task.attempts > 0 && task.started_ms.is_some())
+                || !shared()
+                || self.left_work(&of, &home).await =>
+            {
+                home
+            }
             _ => self.own_copy_for(&task, &of, home).await,
         };
         self.hold(id, &of, folder);
@@ -115,11 +131,12 @@ impl Inner {
         let runs = self.runs_of(of);
         let ran: Vec<Ran> = runs
             .iter()
-            .filter_map(|run| {
-                Some(Ran {
-                    from: run.started_ms?,
+            .map(|run| {
+                Ran {
+                    // One asked to run again has no start: what its tools wrote still counts.
+                    from: run.started_ms.unwrap_or_else(now_ms),
                     to: run.finished_ms.unwrap_or_else(now_ms),
-                })
+                }
             })
             .collect();
         let (me, home) = (self.arc(), home.to_path_buf());
@@ -146,7 +163,7 @@ impl Inner {
         st.tasks
             .values()
             .map(|task| &task.record)
-            .filter(|task| task.started_ms.is_some())
+            .filter(|task| task.started_ms.is_some() || !task.tool_calls.is_empty())
             .filter(|task| chat_of(&st, first_request(&st, task)).as_ref() == Some(of))
             .cloned()
             .collect()

@@ -34,15 +34,17 @@ repository used one checkout: the second one's branch was cut on top of the firs
   at a time in a repository, held by a file lock that git holds too.
 - `--ff-only` is not all or nothing: git writes file by file, and a full disk or a filter stops it
   halfway. So the ref `refs/worktree/ark-bringing` names the target before git starts. If the branch
-  did not move, ARK puts the files back: it removes new files that git wrote (whole or the start of
-  one) and restores the others from the commit the person is on. Only files that were checked as
-  clean are touched, and one the person wrote meanwhile stays. What cannot be put back is named. A
-  crash leaves the ref, and the files are put back before anyone works in the folder again.
+  did not move, ARK puts the files back: it removes new files that git wrote and restores the others from
+  the commit the person is on. Only files that were checked as clean are touched, and one the person
+  wrote meanwhile stays. What cannot be put back is named. A crash leaves the ref, and before anyone
+  works in the folder again only the files that are exactly the new version go back: a missing or
+  half file may be the person's doing since, so it stays and is named.
+- The copy's branch moves only after the person's did: a refused Bring moves no branch.
 - Bringing is refused, in one sentence, whenever the state is not plain. The table below has the
   cases. ARK does not try to handle them.
 - A copy goes by itself when nothing runs in it, nothing in it is unsaved or unfinished, and its
   commits are in the default branch, here or at the remote. The person's branch and HEAD do not
-  count: they can be the agent's own commit for a moment. When in doubt it stays. A copy that stays
+  count: they can be the agent's own commit for a moment. When in doubt it stays, also in a repository that keeps no reflog. A copy that stays
   costs disk, a lost commit costs trust.
 - The branch ARK made for it (`branch.<name>.arkcopy` in the repository's settings) goes too, only
   through `git branch -d`, which refuses one that is checked out anywhere or not merged.
@@ -89,7 +91,10 @@ repository used one checkout: the second one's branch was cut on top of the firs
 - When the person commits after a crash that cut a Bring, ARK leaves the files as they are.
 - A git killed with the computer leaves its own lock files (`index.lock`). ARK puts the files back
   but does not delete the lock: the refusal names it.
-- The copy of a deleted chat stays on the disk, with its work. Nothing in ARK lists it yet.
+- The copy of a deleted chat stays on the disk, with its work, and the next message gets a new
+  chat. Nothing in ARK lists the old copy yet.
+- A tracked file that only a command changed, and that the person edited afterwards, no longer
+  shows as the chat's work: the chat can then get a copy without it. The file stays where it is.
 - An agent moved to another folder leaves its copy of the old one on the disk; it is found again
   when the agent goes back.
 - The person's own turns with ARK, outside an agent's chat, are not counted as work in the folder.

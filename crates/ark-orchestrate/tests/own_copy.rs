@@ -49,6 +49,10 @@ impl Provider for Model {
         let called = messages.iter().any(|m| m.tool_call_id.is_some());
         if !called {
             self.briefs.lock().unwrap().push(brief.clone());
+            if brief.contains("slow") {
+                self.ran.add_permits(1);
+                self.go.acquire().await.unwrap().forget();
+            }
             if brief.contains("hand on") {
                 let (to, what) = match brief {
                     _ if brief.contains("hand on twice") => ("tester", "hand on to writer"),
@@ -88,6 +92,7 @@ impl Provider for Model {
 }
 
 struct Repo;
+static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 #[async_trait::async_trait]
 impl Adapter for Repo {
@@ -114,7 +119,12 @@ impl Adapter for Repo {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
-        assert!(out.status.success(), "{said}");
+        if !out.status.success() {
+            FAILED
+                .lock()
+                .unwrap()
+                .push(format!("{} :: {said}", input["script"]));
+        }
         Ok(ActionOutput::json(json!({ "said": said })))
     }
 }
@@ -221,6 +231,11 @@ impl World {
     async fn done(&self, agent: &str, text: &str) -> TaskRecord {
         let done = self.o.run(agent, said(text)).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+        assert_eq!(
+            *FAILED.lock().unwrap(),
+            Vec::<String>::new(),
+            "a script of a test failed"
+        );
         done
     }
 
@@ -230,6 +245,11 @@ impl World {
         spec.thread = Some(chat.into());
         let done = self.o.run(agent, spec).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+        assert_eq!(
+            *FAILED.lock().unwrap(),
+            Vec::<String>::new(),
+            "a script of a test failed"
+        );
         done
     }
 
@@ -241,6 +261,11 @@ impl World {
         self.m.go.add_permits(1);
         let done = self.o.wait(task).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+        assert_eq!(
+            *FAILED.lock().unwrap(),
+            Vec::<String>::new(),
+            "a script of a test failed"
+        );
     }
 }
 
@@ -682,20 +707,28 @@ async fn a_bring_cut_before_a_restart_is_put_back_before_anyone_works() {
     let (store, repo) = (tempfile::tempdir().unwrap(), repo());
     git(repo.path(), &["checkout", "-q", "-b", "next"]);
     std::fs::write(repo.path().join("cart.txt"), "half of it\n").unwrap();
-    git(repo.path(), &["commit", "-q", "-m", "work", "cart.txt"]);
+    std::fs::write(repo.path().join("extra.txt"), "whole\n").unwrap();
+    git(repo.path(), &["add", "extra.txt"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "work", "cart.txt", "extra.txt"],
+    );
     let target = git(repo.path(), &["rev-parse", "HEAD"]);
     git(repo.path(), &["checkout", "-q", "main"]);
     let marker = "refs/worktree/ark-bringing";
     git(repo.path(), &["update-ref", marker, &target]);
     std::fs::write(repo.path().join("cart.txt"), "half").unwrap();
+    std::fs::write(repo.path().join("extra.txt"), "whole\n").unwrap();
 
     let w = world(store.path(), repo.path()).await;
     w.done("coder", "[[cp cart.txt seen.txt]]").await;
     let seen = std::fs::read_to_string(repo.path().join("seen.txt")).unwrap();
-    assert_eq!(seen, "one\ntwo\nthree\n");
+    // What git wrote whole went back; a half file may be the person's since, so it stays.
+    assert_eq!(seen, "half");
+    assert!(!repo.path().join("extra.txt").exists());
     let notes = std::fs::read_to_string(repo.path().join("notes.txt")).unwrap();
     assert_eq!(notes, "the person is writing this\n");
-    assert_eq!(git(repo.path(), &["for-each-ref", "refs/worktree"]), "");
+    assert!(git(repo.path(), &["for-each-ref", "refs/worktree"]).contains("ark-bringing"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -802,6 +835,92 @@ async fn work_handed_on_twice_stays_in_the_copy_of_the_chat_that_asked() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn handed_work_stays_with_the_parent_in_the_persons_folder() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    w.done("writer", "[[echo w > w.txt]]").await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let coder =
+        w.o.submit("coder", said("slow hand on [[echo part > part.txt]]"))
+            .unwrap();
+    w.m.ran.acquire().await.unwrap().forget();
+    let writer =
+        w.o.submit("writer", said("wait [[test -f w.txt]]"))
+            .unwrap();
+    w.m.ran.acquire().await.unwrap().forget();
+    w.m.go.add_permits(1);
+    let done = w.o.wait(&coder).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let trees = git(repo.path(), &["worktree", "list"]);
+    let here = repo.path().join("part.txt").exists();
+    w.let_go(&writer).await;
+    assert!(
+        here,
+        "the parent works in the person's folder, its part went to:\n{trees}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_message_finds_the_file_left_in_the_persons_folder() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    w.done("writer", "[[echo w > w.txt]]").await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let coder =
+        w.o.submit("coder", said("slow wait hand on [[echo part > part.txt]]"))
+            .unwrap();
+    w.m.ran.acquire().await.unwrap().forget();
+    let writer =
+        w.o.submit("writer", said("wait [[test -f w.txt]]"))
+            .unwrap();
+    w.m.ran.acquire().await.unwrap().forget();
+    w.m.go.add_permits(1);
+    w.m.ran.acquire().await.unwrap().forget();
+    // The parent, still in the person's folder, writes a file of its own there.
+    assert_eq!(w.folder("writer"), w.persons());
+    std::fs::write(repo.path().join("mine.txt"), "parent\n").unwrap();
+    w.m.go.add_permits(2);
+    w.o.wait(&writer).await.unwrap();
+    w.o.wait(&coder).await.unwrap();
+    let next =
+        w.o.run("coder", said("[[test -f mine.txt]]"))
+            .await
+            .unwrap();
+    assert_eq!(next.state, TaskState::Done);
+    assert!(
+        w.folder("coder").join("mine.txt").exists(),
+        "the next message works in {} and lacks its own file",
+        w.folder("coder").display()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_again_does_not_move_into_the_busy_persons_folder() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    let coder = w.coder_at_work("true").await;
+    let tester = w.o.submit("tester", said("wait [[true]]")).unwrap();
+    w.m.ran.acquire().await.unwrap().forget();
+    assert_eq!(git(repo.path(), &["worktree", "list"]).lines().count(), 2);
+    w.o.cancel(&tester).unwrap();
+    w.o.wait(&tester).await.unwrap();
+    until("the clean copy goes", || {
+        git(repo.path(), &["worktree", "list"]).lines().count() == 1
+    })
+    .await;
+    w.o.retry(&tester).unwrap();
+    w.m.ran.acquire().await.unwrap().forget();
+    let trees = git(repo.path(), &["worktree", "list"]).lines().count();
+    w.m.go.add_permits(2);
+    w.o.wait(&tester).await.unwrap();
+    w.o.wait(&coder).await.unwrap();
+    assert_eq!(
+        trees, 2,
+        "run again works in the folder another agent works in"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_work_of_a_chat_that_was_deleted_is_kept() {
     let (store, repo) = (tempfile::tempdir().unwrap(), repo());
     let w = world(store.path(), repo.path()).await;
@@ -812,8 +931,11 @@ async fn the_work_of_a_chat_that_was_deleted_is_kept() {
     let db = rusqlite::Connection::open(store.path().join("meta.db")).unwrap();
     db.execute("DELETE FROM sessions WHERE id=?1", [&chat])
         .unwrap();
-    w.done("tester", "[[test ! -f loose.txt; echo new > new.txt]]")
-        .await;
+    w.done("tester", "[[echo new > new.txt]]").await;
+    assert!(
+        !own.join("new.txt").exists(),
+        "the new chat's first message wrote into the deleted chat's copy"
+    );
     w.let_go(&coder).await;
     assert_ne!(w.o.default_thread("tester").unwrap(), chat);
     assert_ne!(w.folder("tester"), own, "a new chat is new work");

@@ -116,26 +116,44 @@ function spoken(report) {
   return { key: key(one), words: words(w) };
 }
 
-/// The line above the composer, first in `dock`. `read` gives the report; `refresh` reads it
-/// again. A computer that cannot give one shows nothing.
-export function usageLine(dock, read, openUsage) {
+// One line above each composer, all saying the same.
+const lines = new Set();
+let source = null, said = null, asked = 0;
+
+function draw(line) {
+  line.hidden = !said;
+  clear(line);
+  if (!said) return;
+  const { key } = said;
+  // Hidden at once; the read may find another window to speak for.
+  const close = () => { localStorage.setItem(key, "1"); said = null; lines.forEach(draw); refresh(); };
+  line.append(
+    h("span.usage-words", said.words, " ", h("button.link.notice-action", { type: "button", onclick: source.openUsage }, "Usage")),
+    h("button.usage-close", { type: "button", "aria-label": "Close", onclick: close }, "×"));
+}
+
+async function refresh() {
+  const mine = ++asked;
+  let report = null;
+  try { report = await source.read(); } catch (error) { console.debug("plan usage", error); }
+  if (mine !== asked) return;
+  said = (report?.plans && spoken(report)) || null;
+  lines.forEach(draw);
+}
+
+/// The line above a composer, first in `dock`. Returns how to let it go.
+export function usageLine(dock) {
   const line = h("div.usage-line", { role: "status", hidden: true });
   dock.prepend(line);
-  let asked = 0;
-  const refresh = async () => {
-    const mine = ++asked;
-    let report = null;
-    try { report = await read(); } catch (error) { console.debug("plan usage", error); }
-    if (mine !== asked) return;
-    const say = report?.plans && spoken(report);
-    line.hidden = !say;
-    if (!say) return clear(line);
-    // Hidden at once; the read may find another window to speak for.
-    const close = () => { localStorage.setItem(say.key, "1"); line.hidden = true; refresh(); };
-    clear(line).append(
-      h("span.usage-words", say.words, " ", h("button.link.notice-action", { type: "button", onclick: openUsage }, "Usage")),
-      h("button.usage-close", { type: "button", "aria-label": "Close", onclick: close }, "×"));
-  };
+  lines.add(line);
+  draw(line);
+  return () => lines.delete(line);
+}
+
+/// What the lines say: `read` gives the report and `refresh` reads it again. A computer that
+/// cannot give one shows nothing.
+export function usageLines(read, openUsage) {
+  source = { read, openUsage };
   return { refresh };
 }
 

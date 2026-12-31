@@ -135,6 +135,27 @@ test("closing the line keeps it closed until that window resets", () => {
   });
 });
 
+// The start screen and an agent's chat draw their composer with `chatView`.
+test("the line is above the composer on the start screen and in agent chats", () => fixture({ plans: near() }, async (page) => {
+  await page.locator(".usage-line").waitFor();
+  await page.evaluate(async () => {
+    const { firstScreen } = await import("./js/first.js");
+    const box = (id) => document.body.appendChild(Object.assign(document.createElement("div"), { id }));
+    box("start").append(firstScreen(window.ark, { location: () => ({}), start: async () => true }).el);
+    window.agentChat = window.ark.chatView(box("agent"), { submit() {} });
+  });
+  for (const id of ["#start", "#agent"]) {
+    const line = page.locator(`${id} .usage-line`);
+    await line.waitFor({ state: "attached" });
+    assert.match(await line.textContent(), /^At today's pace, Claude runs out /, id);
+    assert.ok(await line.evaluate((el) => !el.hidden && !!(el.compareDocumentPosition(el.parentElement.querySelector("form.composer")) & Node.DOCUMENT_POSITION_FOLLOWING)), id);
+  }
+  // Closed in one, closed in all.
+  await page.locator("#agent .usage-close").evaluate((button) => button.click());
+  assert.deepEqual(await page.locator(".usage-line").evaluateAll((lines) => lines.map((el) => el.hidden)), [true, true, true]);
+  await page.evaluate(() => window.agentChat.dispose());
+}));
+
 test("nothing used", () => fixture({}, async (page) => {
   await openUsage(page);
   await page.getByText("Nothing used yet.", { exact: true }).waitFor();

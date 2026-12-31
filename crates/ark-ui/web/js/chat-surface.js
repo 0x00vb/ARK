@@ -1,4 +1,5 @@
 import { h, icon } from "./dom.js";
+import { usageLine } from "./usage.js";
 
 const NEAR_END = 80;
 
@@ -46,6 +47,7 @@ export function createChatSurface({ kind, capabilities = { files: true, model: t
   // The tray of questions docks on the composer, whatever its height (a long message, files, queued messages).
   const dockWatch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => surface.style.setProperty("--dock-h", `${Math.ceil(dock.getBoundingClientRect().height)}px`)) : null;
   dockWatch?.observe(dock);
-  const release = () => dockWatch?.disconnect();
+  const dropUsage = usageLine(dock);
+  const release = () => { dockWatch?.disconnect(); dropUsage(); };
   return { release, surface, scroller, threadEl, asks, uploads, queue, slash, input, attach, mic, dictationStatus, model, send, form, actions, dock };
 }

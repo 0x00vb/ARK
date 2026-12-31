@@ -20,7 +20,7 @@ import { Sidebar, ARK, agentKey, hiddenProjects, sidebarGrip } from "./sidebar.j
 import { openRecent } from "./recent.js";
 import { Topbar } from "./topbar.js";
 import { SETTINGS, settingsView, registerAppearance, registerUpdates } from "./settings.js";
-import { registerUsage, usageLine } from "./usage.js";
+import { registerUsage, usageLines } from "./usage.js";
 import { Pane, invocationView, artifactView } from "./pane.js";
 import { registry, installApi, dispatchExt, presenterFor, onExt, waitForExtension, loadedExtensions, viewForCommand } from "./ext.js";
 import { registerBuiltins, BUILTINS } from "./workbench.js";
@@ -2744,7 +2744,7 @@ async function start() {
     return at?.session ? { id: locationKey(at), runtime: at.runtime, project: at.project } : null;
   } });
   places = new Places(api);
-  planLine = usageLine(primaryElements.dock, planUsage, () => api.openSettings("usage"));
+  planLine = usageLines(planUsage, () => api.openSettings("usage"));
   // The pace moves with no turn here: other chats and agents use the plan too.
   setInterval(() => document.hidden || planLine.refresh(), 60_000);
   acceptDrops(api, captureDraft, $(".main"), {

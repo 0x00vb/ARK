@@ -761,10 +761,7 @@ impl Inner {
                     item.owner = Some(agent.name.clone());
                     item.apply(WorkEvent::Start, false, 0)?;
                     item.blocked = None;
-                    item.step(
-                        &agent.name,
-                        format!("started it: {}", clip(&spec.objective, 100)),
-                    );
+                    item.started(&agent.name, &spec.objective);
                     tx.insert_record(TASK, &task.id, &serde_json::to_value(&task)?)?;
                     Some(task)
                 } else {

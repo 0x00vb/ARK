@@ -54,7 +54,7 @@ crates/ark-orchestrate/src/conversation_tests.rs|work_contexts_isolate_state_and
 crates/ark-orchestrate/src/orchestrator.rs|load|273
 crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|222
 crates/ark-orchestrate/src/orchestrator.rs|attempt|797
-crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|447
+crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|444
 crates/ark-orchestrate/src/tools.rs|run|469
 crates/ark-runtime/src/harness.rs|ask_inner|1247
 crates/ark-runtime/src/harness.rs|handle_meta|237

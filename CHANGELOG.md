@@ -5,6 +5,7 @@
 ### Fixed
 
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
+- A ticket’s history no longer repeats its own title after "started it".
 
 ## [0.89.0] - 2026-12-30
 

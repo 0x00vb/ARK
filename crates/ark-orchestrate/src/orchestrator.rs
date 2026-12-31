@@ -3950,7 +3950,7 @@ impl Inner {
                         w.owner = Some(owner.to_string());
                         w.apply(WorkEvent::Start, false, 0)?;
                         w.blocked = None;
-                        w.step(owner, format!("started it: {}", clip(&spec.objective, 100)));
+                        w.started(owner, &spec.objective);
                         tx.put_record(WORK, &w.id, &serde_json::to_value(&w)?)?;
                         Some(w.clone())
                     } else if let Some((goal, by)) = &card {

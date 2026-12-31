@@ -35,7 +35,7 @@ impl ExecutionSelection {
                 .map(|work| serde_json::from_value(Value::String(work)))
                 .transpose()
                 .map_err(|_| {
-                    OrchError::NotAllowed("work is plan, build, simple or security".into())
+                    OrchError::NotAllowed("work is plan, build, simple or audit".into())
                 })?,
         };
         if selection.reasoning.is_some()

@@ -19,7 +19,8 @@ pub enum Work {
     Plan,
     Build,
     Simple,
-    Security,
+    /// Tests a system for weak points, which some models refuse to do.
+    Audit,
 }
 
 /// What the pick goes by.
@@ -69,7 +70,7 @@ pub fn pick(wanted: &Wanted, backends: &[Backend], also: &[String]) -> Vec<Strin
         Work::Plan => "claude:opus",
         Work::Build => "claude:sonnet",
         // Served by the Go plan, through the OpenCode program: the direct API is pay-per-use.
-        Work::Simple | Work::Security => "opencode-go/deepseek-v4.1-flash",
+        Work::Simple | Work::Audit => "opencode-go/deepseek-v4.1-flash",
     });
     let preferred = preferred.and_then(|p| {
         let ready = ready_chat_models(&usable).into_iter();

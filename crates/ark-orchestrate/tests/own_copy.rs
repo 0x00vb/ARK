@@ -703,7 +703,7 @@ async fn a_store_inside_the_repository_shares_the_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_bring_cut_before_a_restart_is_put_back_before_anyone_works() {
+async fn a_bring_cut_before_a_restart_leaves_the_files_as_they_are() {
     let (store, repo) = (tempfile::tempdir().unwrap(), repo());
     git(repo.path(), &["checkout", "-q", "-b", "next"]);
     std::fs::write(repo.path().join("cart.txt"), "half of it\n").unwrap();
@@ -725,9 +725,9 @@ async fn a_bring_cut_before_a_restart_is_put_back_before_anyone_works() {
     let w = world(store.path(), repo.path()).await;
     w.done("coder", "[[cp cart.txt seen.txt]]").await;
     let seen = std::fs::read_to_string(repo.path().join("seen.txt")).unwrap();
-    // What git wrote whole went back; a half file may be the person's since, so it stays.
+    // Any of it may be the person's doing since the restart.
     assert_eq!(seen, "half");
-    assert!(!repo.path().join("extra.txt").exists());
+    assert!(repo.path().join("extra.txt").exists());
     let notes = std::fs::read_to_string(repo.path().join("notes.txt")).unwrap();
     assert_eq!(notes, "the person is writing this\n");
     assert!(git(repo.path(), &["for-each-ref", "refs/worktree"]).contains("ark-bringing"));

@@ -34,11 +34,11 @@ repository used one checkout: the second one's branch was cut on top of the firs
   at a time in a repository, held by a file lock that git holds too.
 - `--ff-only` is not all or nothing: git writes file by file, and a full disk or a filter stops it
   halfway. So before git starts, `refs/worktree/ark-bringing` names the target and
-  `ark-bringing-from` the commit the person is on. If the person is still on that commit, ARK puts the files back: it removes new files that git wrote and restores the others from
-  the commit the person is on. Only files that were checked as clean are touched, and one the person
-  wrote meanwhile stays. What cannot be put back is named. A crash leaves the ref, and before anyone
-  works in the folder again only the files that are exactly the new version go back: a missing or
-  half file may be the person's doing since, so it stays and is named.
+  `ark-bringing-from` the commit the person is on. If the person is still on that commit, ARK puts the files back: and git stops while ARK is running,
+  ARK at once removes the new files git wrote and restores the others from that commit. Only files
+  that were checked as clean are touched. After a crash or a restart ARK writes nothing: who changed
+  a file since cannot be told. It names the files still as the Bring left them, and no new Bring
+  starts there until they are put back or the person moves their branch.
 - The copy's branch moves only after the person's did: a refused Bring moves no branch.
 - Bringing is refused, in one sentence, whenever the state is not plain. The table below has the
   cases. ARK does not try to handle them.

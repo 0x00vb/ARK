@@ -306,7 +306,7 @@ fn a_bring_that_fails_halfway_leaves_the_folder_as_it_was() {
 }
 
 #[test]
-fn what_cannot_be_put_back_is_named_and_put_back_later() {
+fn what_cannot_be_put_back_is_named_until_the_person_puts_it_back() {
     let world = World::new();
     let copy = world.copy();
     work(&copy);
@@ -319,13 +319,17 @@ fn what_cannot_be_put_back_is_named_and_put_back_later() {
     let look = copy.look().unwrap();
     assert!(look.bring.refusal().unwrap().contains("d/new"), "{look:?}");
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Later ARK writes nothing: the person removes what is named.
+    own_copy::mend(&world.home()).unwrap();
+    assert!(world.home().join("d/new").exists());
+    std::fs::remove_file(world.home().join("d/new")).unwrap();
     own_copy::mend(&world.home()).unwrap();
     assert_eq!(world.persons(), before);
     assert_eq!(copy.look().unwrap().bring.refusal(), None);
 }
 
 #[test]
-fn a_bring_cut_with_the_computer_is_put_back_and_what_the_person_wrote_since_stays() {
+fn after_a_restart_a_cut_bring_is_named_and_nothing_is_written() {
     let world = World::new();
     let copy = world.copy();
     work(&copy);
@@ -344,13 +348,15 @@ fn a_bring_cut_with_the_computer_is_put_back_and_what_the_person_wrote_since_sta
     write(&home.join("new/deep/file"), "deep\n");
     write(&home.join("d/new"), "the person's\n");
     own_copy::mend(&home.join("d")).unwrap();
-    // Half there may be the person's doing since: it stays and is named.
+    // Any of it may be the person's doing since: it all stays and is named.
     assert_eq!(read(&home.join("a")), "one, by");
-    assert!(!home.join("new").exists());
+    assert!(!home.join("b").exists());
+    assert!(home.join("new/deep/file").exists());
     assert_eq!(read(&home.join("d/new")), "the person's\n");
     let said = copy.look().unwrap().bring.refusal().unwrap();
     assert!(said.contains("could not be put back: a"), "{said}");
     git(&home, &["checkout", "-q", "HEAD", "--", "a", "b"]);
+    std::fs::remove_dir_all(home.join("new")).unwrap();
     own_copy::mend(&home.join("d")).unwrap();
     assert_eq!(git(&home, &["status", "--porcelain"]), "?? d/new");
     assert_eq!(git(&home, &["for-each-ref", "refs/worktree"]), "");

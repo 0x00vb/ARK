@@ -1,7 +1,7 @@
 //! Bringing an own copy's work into the person's folder: all of it, or the folder as it was.
 //! Git moves a branch forward file by file, so a full disk or a filter that fails can stop it
 //! halfway. A ref of the person's checkout says one is under way ([`BRINGING`]). What a stopped
-//! one left is put back at once, or, after a crash, before the folder is used again.
+//! one left is put back at once; after a crash it is only named, never written.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -24,10 +24,8 @@ const FROM: &str = "refs/worktree/ark-bringing-from";
 enum Has {
     /// The version the person had.
     Before,
-    /// The new one.
+    /// The new one or the start of it, or the file is gone.
     Brought,
-    /// Gone or the start of the new one: a write git did not end, or the person since.
-    Part,
     /// Something the person wrote meanwhile.
     Theirs,
 }
@@ -174,7 +172,7 @@ fn staged(top: &Path, commit: &str) -> Result<BTreeSet<String>, Failed> {
     git::run(top, &names).map(|out| git::entries(&out).into_iter().collect())
 }
 
-/// Put back what a Bring that was cut left in the checkout `folder` is in.
+/// Forget a Bring that was cut in the checkout `folder` is in, once nothing of it is left.
 pub fn mend(folder: &Path) -> Result<(), Failed> {
     let Some(top) = super::checkout(folder).filter(|top| commit(top, BRINGING).is_ok()) else {
         return Ok(());
@@ -219,9 +217,8 @@ fn move_forward(top: &Path, from: &str, target: &str, alone: &File) -> Result<()
 }
 
 /// End the Bring that is under way: nothing to do when the branch moved, else its files go back
-/// to the commit the person is on. Answers the files that could not be put back. Unless git
-/// stopped `just_now`, a file that is missing or half there may be the person's doing since,
-/// so it stays as it is and is named.
+/// to the commit the person is on, when git stopped `just_now`. Answers the files that are
+/// still as the Bring left them.
 fn put_back(top: &Path, just_now: bool) -> Result<Vec<String>, Failed> {
     let Ok(target) = commit(top, BRINGING) else {
         return Ok(Vec::new());
@@ -229,7 +226,10 @@ fn put_back(top: &Path, just_now: bool) -> Result<Vec<String>, Failed> {
     let home = commit(top, "HEAD")?;
     // Only where the Bring started: once the person moved, what is in the folder is theirs.
     if home != target && commit(top, FROM).is_ok_and(|from| from == home) {
-        undo(top, &home, &target, just_now)?;
+        // Later, who changed a file since cannot be told: nothing is written, only named.
+        if just_now {
+            undo(top, &home, &target)?;
+        }
         let left = left(top, &home, &target)?;
         if !left.is_empty() {
             return Ok(left);
@@ -240,10 +240,9 @@ fn put_back(top: &Path, just_now: bool) -> Result<Vec<String>, Failed> {
     Ok(Vec::new())
 }
 
-fn undo(top: &Path, home: &str, target: &str, just_now: bool) -> Result<(), Failed> {
+fn undo(top: &Path, home: &str, target: &str) -> Result<(), Failed> {
     let files = differs(top, home, target)?;
     let staged = brought_in_index(top, home, target)?;
-    let git_left = |has: Has| has == Has::Brought || (just_now && has == Has::Part);
     let (added, others): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.kind == Kind::Added);
     // What fails here is found again by `left`, which names it. The new files go first: they
     // may hold the space the others need.
@@ -257,7 +256,7 @@ fn undo(top: &Path, home: &str, target: &str, just_now: bool) -> Result<(), Fail
             let out = ["update-index", "--force-remove", "--", &file.path];
             tried(git::run(top, &out).map(drop), &file.path);
         }
-        if git_left(has(top, file, home, target)) {
+        if has(top, file, home, target) == Has::Brought {
             let at = top.join(&file.path);
             tried(std::fs::remove_file(&at).map_err(unread), &file.path);
             for folder in at.ancestors().skip(1).take_while(|at| *at != top) {
@@ -275,7 +274,7 @@ fn undo(top: &Path, home: &str, target: &str, just_now: bool) -> Result<(), Fail
         }
         let back = match has(top, file, home, target) {
             Has::Before => !file.has_mode_of(&top.join(&file.path)),
-            now @ (Has::Brought | Has::Part) => git_left(now),
+            Has::Brought => true,
             Has::Theirs => false,
         };
         if back {
@@ -299,10 +298,7 @@ fn left(top: &Path, home: &str, target: &str) -> Result<Vec<String>, Failed> {
     let staged = brought_in_index(top, home, target)?;
     Ok(differs(top, home, target)?
         .into_iter()
-        .filter(|file| {
-            staged.contains(&file.path)
-                || matches!(has(top, file, home, target), Has::Brought | Has::Part)
-        })
+        .filter(|file| staged.contains(&file.path) || has(top, file, home, target) == Has::Brought)
         .map(|file| file.path)
         .collect())
 }
@@ -313,7 +309,7 @@ fn has(top: &Path, file: &Differs, home: &str, target: &str) -> Has {
         // A folder in its place is of the new files, which are looked at on their own.
         return match file.kind {
             Kind::Added => Has::Theirs,
-            Kind::Changed | Kind::Removed => Has::Part,
+            Kind::Changed | Kind::Removed => Has::Brought,
         };
     };
     let is = |commit: &str, same: fn(&[u8], &[u8]) -> bool| {
@@ -322,12 +318,9 @@ fn has(top: &Path, file: &Differs, home: &str, target: &str) -> Has {
     if file.kind != Kind::Added && is(home, |known, now| known == now) {
         return Has::Before;
     }
-    if file.kind != Kind::Removed && is(target, |known, now| known == now) {
-        return Has::Brought;
-    }
     // A full disk leaves the start of a file.
     if file.kind != Kind::Removed && is(target, |known, now| known.starts_with(now)) {
-        return Has::Part;
+        return Has::Brought;
     }
     Has::Theirs
 }

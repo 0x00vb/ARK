@@ -491,23 +491,15 @@ impl OwnCopy {
         Ok(true)
     }
 
-    /// Whether the agent committed on no branch and then left: only the copy knows those.
+    /// Whether the copy was on a commit that no branch leads to now: only the copy knows those.
     fn left_behind(&self) -> Result<bool, Failed> {
         // Without a reflog nothing tells what was left, so the copy stays.
         let logs = ["config", "--type=bool", "--get", "core.logAllRefUpdates"];
         if git::text(&self.top, &logs).is_ok_and(|on| on == "false") {
             return Ok(true);
         }
-        let moves = git::text(&self.top, &["reflog", "--format=%gs", "HEAD"])?;
-        let left: BTreeSet<&str> = moves
-            .lines()
-            .filter_map(|line| {
-                line.strip_prefix("checkout: moving from ")?
-                    .split(' ')
-                    .next()
-            })
-            .filter(|from| from.len() >= 40 && from.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .collect();
+        let was = git::text(&self.top, &["reflog", "--format=%H", "HEAD"])?;
+        let left: BTreeSet<&str> = was.lines().collect();
         let lost = left.into_iter().any(|at| {
             let kept = ["for-each-ref", "--count=1", "--contains", at];
             git::run(&self.top, &kept).is_ok_and(|refs| refs.is_empty())

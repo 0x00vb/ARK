@@ -342,10 +342,12 @@ fn ledger(
                     kept.add(Rank::Said, format!("- {call}: {}", m.content));
                     continue;
                 }
-                if m.keep == Keep::Change {
-                    kept.add(Rank::Change, format!("- {call}"));
-                }
                 let (inv, result) = card_line(&m.content);
+                if m.keep == Keep::Change {
+                    // With its outcome: a failed change must not read as a done one.
+                    let outcome = clip(&result, LEDGER_RESULT);
+                    kept.add(Rank::Change, format!("- {call} → {outcome}"));
+                }
                 let mut line = format!("- {call}");
                 if !result.is_empty() {
                     let _ = write!(line, " → {}", clip(&result, LEDGER_RESULT));
@@ -813,7 +815,25 @@ mod tests {
             ledger.contains("the first try may have happened"),
             "{ledger}"
         );
-        assert!(ledger.contains("files.write path=a.rs ×"), "{ledger}");
+        assert!(ledger.contains("files.write path=a.rs → saved"), "{ledger}");
+        assert!(ledger.contains(" ×"), "repeats are counted: {ledger}");
+    }
+
+    #[test]
+    fn a_failed_change_never_reads_as_a_done_one() {
+        let mut ws = WorkingSet::new(6_000);
+        let to = serde_json::json!({"to": "ann@x.test"});
+        let failed = "[inv:s1] mail.send: failed: SMTP refused the sender";
+        ws.push_round(marked(0, "mail.send", to, failed, Keep::Change));
+        for i in 1..100 {
+            let path = serde_json::json!({"path": "a.rs"});
+            let result = format!("[inv:{i}] files.read: {}", "line ".repeat(100));
+            ws.push_round(marked(i, "files.read", path, &result, Keep::Nothing));
+        }
+        let (msgs, _) = ws.assemble("sys");
+        let ledger = &msgs[0].content;
+        let wanted = "mail.send to=ann@x.test → failed: SMTP refused the sender";
+        assert!(ledger.contains(wanted), "{ledger}");
     }
 
     #[test]

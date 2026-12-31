@@ -309,6 +309,7 @@ function sectionView(el, ark, store, kept, id, params, count, listName = (sectio
       done(key, [added || !changed ? t("{n} added", { n: count.format(added) }) : "", changed ? t("{n} changed", { n: count.format(changed) }) : ""].filter(Boolean).join(", "));
     } catch (error) {
       if (error instanceof Refused && error.refused.code === "stale") return preview({ file, key, columns: picks, by });
+      barred = null;
       failed(error); drawBar();
     }
   }
@@ -367,7 +368,11 @@ function sectionView(el, ark, store, kept, id, params, count, listName = (sectio
     }).filter(Boolean);
   }
 
+  /// What the bar of an import was drawn from: rows read again leave its buttons, so a press on one holds.
+  let barred = null;
   function drawBar() {
+    if (bring && barred?.bring === bring && barred.away === !!at.away) return;
+    barred = { bring, away: !!at.away };
     clear(bar);
     const button = (words, run, kind = "ghost") => h(`button.btn.${kind}.small`, { type: "button", onclick: run }, words);
     if (bring) {

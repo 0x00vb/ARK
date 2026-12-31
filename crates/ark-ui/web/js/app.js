@@ -747,11 +747,13 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
     el.classList.add("above");
     el.style.transformOrigin = end ? "bottom right" : "bottom left";
   } else el.style.top = `${Math.max(12, Math.min(r.bottom + 6, window.innerHeight - height - 12))}px`;
-  requestAnimationFrame(() => el.classList.add("open"));
+  let closed = false;
+  requestAnimationFrame(() => closed || el.classList.add("open"));
   const ofItsRows = (e) => el.dataset.holdsMenus === "" && !!e.target.closest?.(".context-menu");
   const onDown = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target) && !ofItsRows(e)) close(); };
   const onKey = (e) => { if (e.key === "Escape" && !ofItsRows(e)) { e.stopPropagation(); close(); } };
   function close() {
+    closed = true;
     document.removeEventListener("mousedown", onDown, true);
     document.removeEventListener("keydown", onKey, true);
     el.classList.remove("open");
@@ -761,6 +763,7 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
   }
   el.close = close;
   setTimeout(() => {
+    if (closed) return;
     document.addEventListener("mousedown", onDown, true);
     document.addEventListener("keydown", onKey, true);
   });

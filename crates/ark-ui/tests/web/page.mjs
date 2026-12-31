@@ -1333,6 +1333,11 @@ async function board(page) {
   await page.waitForFunction(async () => (await window.ark.call("board")).items.some((w) => w.note === "Under 2,000 words."));
 
   // Given to an agent, the card moves to Done on its own, and the panel shows the answer.
+  // A menu closed before its first frame stays closed.
+  assert.equal(await page.evaluate(() => new Promise((done) => {
+    window.ark.popover(document.body, []).close();
+    requestAnimationFrame(() => done(document.querySelectorAll(".popover.open").length));
+  })), 0);
   await assignee.click();
   await page.locator(".popover.open").getByRole("menuitemradio", { name: /^writer/ }).click();
   await panel.getByRole("textbox", { name: "Message", exact: true }).fill("Draft chapter 3");
@@ -4242,7 +4247,15 @@ scenarios["section-excel"] = async (page) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await shot(page, "section-excel-dark");
   await page.emulateMedia({ colorScheme: "light" });
-  await bar.getByRole("button", { name: "Bring in 2" }).click();
+  // One that comes while the button is held down does not take the press away.
+  await bar.getByRole("button", { name: "Bring in 2" }).hover();
+  await page.mouse.down();
+  const again = page.waitForResponse((r) => r.request().postData()?.includes('"op":"rows"'));
+  await op("write", { key: "held", ops: [{ op: "add", section: products.id, row: "held-0", values: { name: { text: "Termo" } } }] });
+  await (await again).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.mouse.up();
+  await toast.getByText("2 added").waitFor();
   await row("Lámpara").waitFor();
 
   // The other sheet has the same codes, so it changes those rows, and one Undo takes that back.

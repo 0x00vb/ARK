@@ -1,35 +1,79 @@
 //! Adapter from ARK's shared interaction meanings to external client protocol v1.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 use std::cmp::Reverse;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat, ClientAgent};
+use crate::host::agent_conversations::{
+    chat_tasks, task_display, task_sender, thread_of_chat, ClientAgent,
+};
 use crate::host::{ClientBoard, Host};
 use crate::resource::{ResourceOperation, ResourceOperationKind};
 use ark_interact::ark_orchestrate::{
-    agent_threads, stored_turn_chat, AgentState, AgentThread, Origin, TaskRecord, TaskState,
+    agent_threads, agent_threads_with, persons_own, project_tasks, stored_turn_chat, AgentState,
+    AgentThread, OrchError, Origin, TaskRecord, TaskState,
 };
 use ark_sdk::prelude::ark_core::ProjectId;
+
+/// What one request has read of the tasks: each project's once, for all its agents. It ends with
+/// the request, so it is never stale.
+#[derive(Default)]
+struct Read {
+    projects: Projects,
+    /// Each agent's chats, by the agent's id.
+    chats: HashMap<String, Vec<AgentThread>>,
+}
+
+type Projects = HashMap<String, ProjectTasks>;
+
+struct ProjectTasks {
+    all: Vec<TaskRecord>,
+    /// [`persons_own`] of them: what an agent's chats are listed from.
+    persons: Vec<TaskRecord>,
+}
+
+fn tasks_of<'a>(
+    host: &Host,
+    projects: &'a mut Projects,
+    project: &str,
+) -> Result<&'a ProjectTasks, OrchError> {
+    Ok(match projects.entry(project.to_string()) {
+        Entry::Occupied(read) => read.into_mut(),
+        Entry::Vacant(unread) => {
+            let all = project_tasks(host.engine_for_client(), project)?;
+            let persons = persons_own(project, all.clone());
+            unread.insert(ProjectTasks { all, persons })
+        }
+    })
+}
+
+fn threads_of(
+    host: &Host,
+    projects: &mut Projects,
+    entry: &ClientAgent,
+) -> Result<Vec<AgentThread>, OrchError> {
+    let tasks = tasks_of(host, projects, entry.project.id.as_str())?;
+    agent_threads_with(host.engine_for_client(), &entry.agent, &tasks.persons)
+}
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     let hello = host.call("hello", json!({})).await?;
     let attention = host.call("attention_all", json!({})).await?;
-    let sessions = all_chats(host).await?;
+    let agents = host.client_agents()?;
+    let mut read = Read::default();
+    let sessions = all_chats(host, &agents, &mut read.projects).await?;
     let working = host.call("working", json!({})).await?;
 
-    let agents = host.client_agents()?;
-    let mut threads = HashMap::new();
     let mut needs = Vec::new();
     let mut recent = Vec::new();
     for item in attention["items"].as_array().into_iter().flatten() {
         match item["kind"].as_str().unwrap_or("") {
             "question" => {
                 let mut row = attention_item(item);
-                if let Some(chat) = question_chat(host, &agents, &mut threads, item)? {
+                if let Some(chat) = question_chat(host, &agents, &mut read, item)? {
                     row["chatId"] = json!(chat);
                 }
                 needs.push(row);
@@ -46,9 +90,9 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
         .map(working_item)
         .collect::<Vec<_>>();
     for entry in agents.iter().filter(|entry| entry.agent.is_colleague()) {
-        for task in host
-            .client_agent_tasks(entry, None)?
-            .iter()
+        let tasks = tasks_of(host, &mut read.projects, entry.project.id.as_str())?;
+        for task in chat_tasks(entry, None, &tasks.all)?
+            .into_iter()
             .filter(|task| !task.state.is_final() && task.state != TaskState::Suspended)
         {
             // The phone has no field to tick from, so its step says the minutes so far.
@@ -250,22 +294,17 @@ pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
         .filter(|item| item["done"].is_object())
         .collect::<Vec<_>>();
     items.sort_by_key(|item| Reverse(item["at_ms"].as_u64()));
-    let mut threads = HashMap::new();
+    let mut read = Read::default();
     let items = items
         .into_iter()
         .take(DONE)
-        .map(|item| done_item(item, done_chat(host, &agents, &mut threads, item)))
+        .map(|item| done_item(item, done_chat(host, &agents, &mut read, item)))
         .collect::<Vec<_>>();
     Ok(json!({ "items": items }))
 }
 
 /// The chat of a finished item. None for one on a linked computer.
-fn done_chat(
-    host: &Host,
-    agents: &[ClientAgent],
-    threads: &mut HashMap<String, Vec<AgentThread>>,
-    item: &Value,
-) -> Option<String> {
+fn done_chat(host: &Host, agents: &[ClientAgent], read: &mut Read, item: &Value) -> Option<String> {
     if !item["runtime"].is_null() {
         return None;
     }
@@ -273,7 +312,7 @@ fn done_chat(
     agent_chat(
         host,
         agents,
-        threads,
+        read,
         project,
         agent,
         item["done"]["chat"].as_str(),
@@ -284,7 +323,7 @@ fn done_chat(
 fn question_chat(
     host: &Host,
     agents: &[ClientAgent],
-    threads: &mut HashMap<String, Vec<AgentThread>>,
+    read: &mut Read,
     item: &Value,
 ) -> anyhow::Result<Option<String>> {
     if !item["runtime"].is_null() {
@@ -302,7 +341,7 @@ fn question_chat(
     Ok(agent_chat(
         host,
         agents,
-        threads,
+        read,
         &task.project,
         &task.owner,
         chat.as_deref(),
@@ -310,11 +349,11 @@ fn question_chat(
 }
 
 /// An agent's chat as the phone opens it: the agent's own id for its default one, else the
-/// thread's. None for one that is gone. `threads`: each agent's chats, read once for a whole list.
+/// thread's. None for one that is gone.
 fn agent_chat(
     host: &Host,
     agents: &[ClientAgent],
-    threads: &mut HashMap<String, Vec<AgentThread>>,
+    read: &mut Read,
     project: &str,
     agent: &str,
     chat: Option<&str>,
@@ -328,12 +367,9 @@ fn agent_chat(
     let Some(thread) = chat.and_then(|chat| thread_of_chat(entry, chat)) else {
         return Some(entry.id());
     };
-    threads
+    read.chats
         .entry(entry.id())
-        .or_insert_with(|| {
-            let (project, name) = (entry.project.id.as_str(), &entry.agent.name);
-            agent_threads(host.engine_for_client(), project, name).unwrap_or_default()
-        })
+        .or_insert_with(|| threads_of(host, &mut read.projects, entry).unwrap_or_default())
         .iter()
         .any(|t| t.id == thread && !t.default)
         .then(|| thread.to_string())
@@ -361,13 +397,16 @@ fn done_item(item: &Value, chat: Option<String>) -> Value {
 
 pub(crate) async fn chats(host: &Arc<Host>) -> anyhow::Result<Value> {
     let hello = host.call("hello", json!({})).await?;
-    Ok(
-        json!({ "sequence": decimal(hello["seq"].as_u64().unwrap_or(0)), "chats": all_chats(host).await? }),
-    )
+    let agents = host.client_agents()?;
+    let chats = all_chats(host, &agents, &mut Projects::new()).await?;
+    Ok(json!({ "sequence": decimal(hello["seq"].as_u64().unwrap_or(0)), "chats": chats }))
 }
 
-async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
-    let agents = host.client_agents()?;
+async fn all_chats(
+    host: &Arc<Host>,
+    agents: &[ClientAgent],
+    projects: &mut Projects,
+) -> anyhow::Result<Vec<Value>> {
     let scopes: std::collections::HashSet<&str> = agents
         .iter()
         .map(|entry| entry.agent.scope.as_str())
@@ -398,11 +437,7 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
     };
     rows.extend(agents.iter().filter(listed).map(agent_item));
     for entry in agents.iter().filter(listed) {
-        let threads = match agent_threads(
-            host.engine_for_client(),
-            entry.project.id.as_str(),
-            &entry.agent.name,
-        ) {
+        let threads = match threads_of(host, projects, entry) {
             Ok(threads) => threads,
             Err(error) => {
                 tracing::warn!(project = %entry.project.id, agent = %entry.agent.name, %error, "skipping the chats of an agent");

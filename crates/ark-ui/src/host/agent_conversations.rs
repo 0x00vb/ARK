@@ -6,6 +6,7 @@ use ark_interact::ark_orchestrate::{
 };
 use ark_interact::state_view;
 use ark_sdk::prelude::ark_runtime::session::SessionRecord;
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) struct ClientAgent {
@@ -41,6 +42,37 @@ pub(crate) fn valid_segment(text: &str, max: usize) -> bool {
 /// The conversation `id` names within `entry`: `None` for the default one.
 pub(crate) fn thread_of_chat<'a>(entry: &ClientAgent, id: &'a str) -> Option<&'a str> {
     (!id.starts_with("agent:") && entry.agent.session.as_deref() != Some(id)).then_some(id)
+}
+
+/// Of a project's `tasks`, those of `entry`'s default chat, or of its `thread`, oldest first.
+pub(crate) fn chat_tasks<T: Borrow<TaskRecord>>(
+    entry: &ClientAgent,
+    thread: Option<&str>,
+    tasks: impl IntoIterator<Item = T>,
+) -> anyhow::Result<Vec<T>> {
+    let mut chat = Vec::new();
+    for item in tasks {
+        let task: &TaskRecord = item.borrow();
+        anyhow::ensure!(
+            task.project == entry.project.id.as_str(),
+            "task belongs to another project"
+        );
+        let in_conversation = match thread {
+            Some(thread) => task.thread.as_deref() == Some(thread),
+            None => task
+                .thread
+                .as_ref()
+                .is_none_or(|t| entry.agent.session.as_ref() == Some(t)),
+        };
+        if task.owner == entry.agent.name && task.conversation.is_none() && in_conversation {
+            chat.push(item);
+        }
+    }
+    chat.sort_by(|a, b| {
+        let (a, b): (&TaskRecord, &TaskRecord) = (a.borrow(), b.borrow());
+        (a.created_ms, &a.id).cmp(&(b.created_ms, &b.id))
+    });
+    Ok(chat)
 }
 
 fn address(id: &str) -> anyhow::Result<Option<(&str, &str)>> {
@@ -252,25 +284,8 @@ impl Host {
         entry: &ClientAgent,
         thread: Option<&str>,
     ) -> anyhow::Result<Vec<TaskRecord>> {
-        let mut tasks = Vec::new();
-        for task in project_tasks(&self.engine, entry.project.id.as_str())? {
-            anyhow::ensure!(
-                task.project == entry.project.id.as_str(),
-                "task belongs to another project"
-            );
-            let in_conversation = match thread {
-                Some(thread) => task.thread.as_deref() == Some(thread),
-                None => task
-                    .thread
-                    .as_ref()
-                    .is_none_or(|t| entry.agent.session.as_ref() == Some(t)),
-            };
-            if task.owner == entry.agent.name && task.conversation.is_none() && in_conversation {
-                tasks.push(task);
-            }
-        }
-        tasks.sort_by(|a, b| (a.created_ms, &a.id).cmp(&(b.created_ms, &b.id)));
-        Ok(tasks)
+        let tasks = project_tasks(&self.engine, entry.project.id.as_str())?;
+        chat_tasks(entry, thread, tasks)
     }
 
     pub(crate) async fn apply_client_conversation_start(

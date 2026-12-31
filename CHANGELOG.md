@@ -91,6 +91,7 @@
 
 - A press on **Bring in** holds when a row of the list changes at that moment. It was lost, and nothing came in.
 - A menu closed as soon as it opens stays closed, and the next Escape does what it should.
+- A phone's home, chat list and Done open faster with many tasks: each request reads them once, not once for every agent.
 - Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
 - A message that was confirmed as sent no longer reads as "could not confirm", and lists no longer come out of order, when two times fall within the same second. The store reads time order in its indexes, which it replaces the first time it opens; stored rows do not change.
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).

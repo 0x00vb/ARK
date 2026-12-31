@@ -147,7 +147,9 @@ impl Host {
         params: Value,
     ) -> anyhow::Result<Value> {
         let asked = (method == "chat_resource").then(|| params.clone());
-        let answer = Box::pin(super::learn::as_peer(self.call(method, params))).await?;
+        let call = super::learn::as_peer(self.call(method, params));
+        // The person is at the other computer, not at this one.
+        let answer = Box::pin(super::install::from_away(true, call)).await?;
         if let Some(asked) = asked {
             self.note_hub_open(&asked, &answer);
         }

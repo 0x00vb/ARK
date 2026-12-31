@@ -2262,40 +2262,9 @@ impl Host {
                 self.apply_client_op(request).await?
             }
             "attention.answer" => {
-                let id = request
-                    .target
-                    .parse::<u64>()
-                    .map(Value::from)
-                    .unwrap_or_else(|_| Value::String(request.target.clone()));
-                let answer = json!({ "id": id, "decision": request.input["choiceId"] });
-                // A client of the protocol is a phone or another computer.
-                match from_away(true, self.call("approve", answer)).await {
-                    Ok(reply) => {
-                        said = reply["installing"].as_str().map(Into::into);
-                        ("completed", "Recorded")
-                    }
-                    Err(error)
-                        if error.chain().any(|cause| {
-                            cause.is::<ark_store::StoreError>()
-                                || cause.is::<serde_json::Error>()
-                                || cause
-                                    .downcast_ref::<ark_interact::ark_orchestrate::OrchError>()
-                                    .is_some_and(|error| {
-                                        matches!(
-                                            error,
-                                            ark_interact::ark_orchestrate::OrchError::Store(_)
-                                                | ark_interact::ark_orchestrate::OrchError::Json(_)
-                                        )
-                                    })
-                        }) =>
-                    {
-                        return Err(ClientMutationError::Store(error))
-                    }
-                    Err(error) => {
-                        tracing::info!(%error, "approval answer was no longer applicable");
-                        ("no_longer_applicable", "Nothing changed")
-                    }
-                }
+                let (status, display, why) = self.client_attention_answer(request).await?;
+                said = why;
+                (status, display)
             }
             "chat.model" => {
                 let input: ark_protocol::ChatModelInput =

@@ -156,7 +156,7 @@ export class Waiting {
       }, async (_id, decision) => {
         try {
           const reply = await this.transport.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
-          followInstall((m, p) => this.transport.call(m, p), (said) => this.api.toast(said), reply, q.runtime).catch(() => {});
+          followInstall((m, p) => this.transport.call(m, p), (said) => this.api.toast(said), reply, q.runtime);
         } catch (e) {
           // Not answered (the other computer stopped answering): the card stays.
           card.restore();

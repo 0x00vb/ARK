@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ark_interact::ark_orchestrate::OrchError;
 use ark_interact::ark_sdk::prelude::ark_proc::install::install_ends;
 use ark_interact::ark_sdk::prelude::{ApprovalDecision, ApprovalRequest};
 use ark_interact::attention::Item;
@@ -44,11 +45,13 @@ pub(super) fn sign_in_is_here(request: &Value, decision: ApprovalDecision) -> an
     let preview = request["preview"].as_str().unwrap_or_default();
     let connect = preview.strip_prefix("Connect ");
     if let Some(label) = connect.filter(|_| request["action"] == "acquire_capability") {
-        anyhow::ensure!(
-            !decision.allows() || !AWAY.try_with(|a| *a).unwrap_or(false),
-            "To connect {label}, press Connect in ARK on {} and sign in there.",
-            ark_os::process::computer_name()
-        );
+        if decision.allows() && AWAY.try_with(|a| *a).unwrap_or(false) {
+            return Err(OrchError::NotAllowed(format!(
+                "To connect {label}, press Connect in ARK on {} and sign in there.",
+                ark_os::process::computer_name()
+            ))
+            .into());
+        }
     }
     Ok(())
 }

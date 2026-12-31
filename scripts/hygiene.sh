@@ -60,7 +60,7 @@ crates/ark-runtime/src/harness.rs|ask_inner|1169
 crates/ark-runtime/src/harness.rs|handle_meta|237
 crates/ark-store/src/lib.rs|compare_put_records_impl|393
 crates/ark-ui/src/desktop.rs|run|211
-crates/ark-ui/src/host.rs|apply_client_mutation|352
+crates/ark-ui/src/host.rs|apply_client_mutation|321
 crates/ark-ui/src/host.rs|resource_basics|590
 crates/ark-ui/src/host.rs|resource_work|385
 crates/ark-ui/src/host.rs|resource_more|515
@@ -70,7 +70,7 @@ crates/ark-ui/src/host/copying.rs|copy_call|275
 crates/ark-ui/src/host/copying.rs|place_bring|267
 crates/ark-ui/src/host/held.rs|held_route|549
 crates/ark-ui/src/native_push.rs|http_registration_surface|250
-crates/ark-ui/src/serve.rs|handle|2267
+crates/ark-ui/src/serve.rs|handle|2265
 '
 
 # Rule 9: classes of web/app.css that no file names whole, "class|reason". "x-*" allows a prefix.

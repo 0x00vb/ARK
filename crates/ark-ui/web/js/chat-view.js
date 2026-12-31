@@ -198,7 +198,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     decided.add(String(id));
     keys.delete(String(id));
     Promise.resolve(base.call("approve", { id, decision })).then((reply) => {
-      followInstall((m, p) => base.call(m, p), (said) => base.toast(said), reply).catch(() => {});
+      followInstall((m, p) => base.call(m, p), (said) => base.toast(said), reply);
     }, (e) => {
       // Not answered: the card takes an answer again.
       decided.delete(String(id));

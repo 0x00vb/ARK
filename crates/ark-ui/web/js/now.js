@@ -101,7 +101,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
       msg: { id: q.id, title: null, line: q.title, choices: q.choices, request: { agent: q.agent || q.runtime } },
       answer: async (decision) => {
         const reply = await ark.call("attention_answer", { runtime: q.runtime, id: q.id, decision });
-        followInstall((m, p) => ark.call(m, p), (said) => ark.toast(said), reply, q.runtime).catch(() => {});
+        followInstall((m, p) => ark.call(m, p), (said) => ark.toast(said), reply, q.runtime);
       },
     })),
   ];

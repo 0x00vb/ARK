@@ -1239,8 +1239,13 @@ export async function followInstall(call, toast, reply, runtime) {
   if (!reply?.installing) return;
   toast(reply.installing);
   let end;
-  do end = await call("install_outcome", { watch: reply.watch, runtime });
-  while (end.running);
+  try {
+    do end = await call("install_outcome", { watch: reply.watch, runtime });
+    while (end.running);
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
   toast(end.said);
 }
 

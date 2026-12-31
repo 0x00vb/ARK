@@ -21,6 +21,25 @@ pub fn install_ends() -> tokio::sync::broadcast::Receiver<Ended> {
     ENDS.subscribe()
 }
 
+/// Says an allowed install ended also when it is dropped halfway (Stop).
+struct Ending(Option<String>);
+
+impl Ending {
+    fn end(&mut self, how: Result<(), String>) {
+        if let Some(need) = self.0.take() {
+            let _ = ENDS.send((need, how));
+        }
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.end(Err(
+            "The install was stopped before it finished. Look in Processes.".into(),
+        ));
+    }
+}
+
 /// The longest an install may take.
 const INSTALL_TIME: Duration = Duration::from_secs(20 * 60);
 
@@ -174,15 +193,15 @@ impl AcquisitionProvider for Installs {
     }
 
     async fn acquire(&self, need: &str, approved: bool) -> AcquisitionResult {
+        let mut ending = Ending(approved.then(|| need.to_string()));
         let result = self.install(need, approved).await;
         if approved {
             let ok = self.plan(need).await.is_some_and(|p| p.installed);
-            let why = if ok {
+            ending.end(if ok {
                 Ok(())
             } else {
                 Err(result.summary.clone())
-            };
-            let _ = ENDS.send((need.to_string(), why));
+            });
         }
         result
     }

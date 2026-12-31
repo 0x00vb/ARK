@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
+use ark_sdk::prelude::ark_connect::{Catalog, Connections, MemorySecrets};
 use ark_sdk::prelude::ark_model::{Completion, MockProvider, Provider, ToolCall, Usage};
 use ark_sdk::prelude::ark_proc::{Processes, Shell};
 use ark_sdk::prelude::*;
@@ -23,6 +24,17 @@ static ONE_COMPUTER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// A computer with a `brew` and no `bun`, served to a phone with its own credential.
 async fn computer(dir: &Path, brew: &str) -> (Arc<Host>, Client, u16) {
+    let start = json!({ "command": "bun run dev" });
+    computer_asking(dir, brew, "process.start", start).await
+}
+
+/// The same computer, with an agent that calls `tool` with `input`.
+async fn computer_asking(
+    dir: &Path,
+    brew: &str,
+    tool: &'static str,
+    input: Value,
+) -> (Arc<Host>, Client, u16) {
     let bin = dir.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let script = format!("#!/bin/sh\nB='{}'\n{brew}\n", bin.display());
@@ -31,22 +43,30 @@ async fn computer(dir: &Path, brew: &str) -> (Arc<Host>, Client, u16) {
     std::fs::set_permissions(bin.join("brew"), run).unwrap();
     let shell = Shell::fixed("/bin/sh", vec![("PATH".into(), bin.into())]);
     let processes = Processes::with_shell(dir.join("processes"), shell).unwrap();
-    let model: Arc<dyn Provider> = Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
-        let ran = req.messages.iter().any(|m| m.tool_call_id.is_some());
-        let call = ToolCall {
-            id: "c0".into(),
-            name: "process.start".into(),
-            arguments: json!({ "command": "bun run dev" }),
-        };
-        Completion {
-            content: if ran { "done".into() } else { String::new() },
-            tool_calls: if ran { vec![] } else { vec![call] },
-            usage: Usage::default(),
-        }
-    }));
+    let mut catalog = Catalog::builtin();
+    for p in &mut catalog.providers {
+        p.oauth.client_id = "test".into();
+        p.oauth.client_id_env = None;
+    }
+    let conns = Connections::open(dir, catalog, Arc::new(MemorySecrets::default()));
+    let model: Arc<dyn Provider> =
+        Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
+            let ran = req.messages.iter().any(|m| m.tool_call_id.is_some());
+            let call = ToolCall {
+                id: "c0".into(),
+                name: tool.into(),
+                arguments: input.clone(),
+            };
+            Completion {
+                content: if ran { "done".into() } else { String::new() },
+                tool_calls: if ran { vec![] } else { vec![call] },
+                usage: Usage::default(),
+            }
+        }));
     let ark = Ark::builder()
         .store_root(dir)
         .processes_with(processes)
+        .connections_with(conns.clone())
         .profile(
             AgentProfile::builder()
                 .core_actions(["process.start"])
@@ -87,7 +107,8 @@ async fn project_call(host: &Arc<Host>, operation: &str, input: Value) -> Value 
 
 /// A chat of a new agent that asks before every change.
 async fn chat(host: &Arc<Host>) -> String {
-    let spec = json!({ "spec": { "name": "dev", "tools": ["process.*"] } });
+    let tools = ["process.*", "acquire_capability"];
+    let spec = json!({ "spec": { "name": "dev", "tools": tools } });
     project_call(host, "spawn_agent", spec).await;
     let input = json!({ "agent": "dev" });
     let started = project_call(host, "agent_conversation_start", input).await;
@@ -215,6 +236,25 @@ async fn app_asks(port: u16, token: &str, method: &str, path: &str, body: &str) 
     serde_json::from_str(body).unwrap()
 }
 
+/// The paired app says yes to the first thing that waits: the receipt it gets.
+async fn app_says_yes(dir: &Path, port: u16) -> Value {
+    let paired = Tokens::in_store(dir)
+        .issue_external_client("phone", "iPhone", "iphone", Duration::from_secs(3600))
+        .unwrap();
+    let token = paired.token.as_str();
+    let hello = app_asks(port, token, "GET", "/client/v1/hello", "").await;
+    let home = app_asks(port, token, "GET", "/client/v1/home", "").await;
+    let input = json!({ "choiceId": "allow_once" });
+    let mutation = json!({
+        "epoch": hello["mutationEpoch"], "counter": hello["nextMutationCounter"],
+        "operation": "attention.answer", "target": home["attention"][0]["id"],
+        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+        "input": input,
+    });
+    let path = "/client/v1/mutations";
+    app_asks(port, token, "POST", path, &mutation.to_string()).await
+}
+
 #[tokio::test]
 async fn the_iphone_app_says_yes_and_reads_that_it_installs() {
     let _turn = ONE_COMPUTER.lock().await;
@@ -222,30 +262,86 @@ async fn the_iphone_app_says_yes_and_reads_that_it_installs() {
     let brew = "printf '#!/bin/sh\\n' > \"$B/bun\"\n/bin/chmod +x \"$B/bun\"";
     let (host, phone, port) = computer(dir.path(), brew).await;
     task_waiting_on_install(&host, &phone).await;
-    let paired = Tokens::in_store(dir.path())
-        .issue_external_client("phone", "iPhone", "iphone", Duration::from_secs(3600))
-        .unwrap();
-    let token = paired.token.as_str();
-
-    let hello = app_asks(port, token, "GET", "/client/v1/hello", "").await;
-    let home = app_asks(port, token, "GET", "/client/v1/home", "").await;
-    let card = &home["attention"][0];
-    let input = json!({ "choiceId": "allow_once" });
-    let mutation = json!({
-        "epoch": hello["mutationEpoch"], "counter": hello["nextMutationCounter"],
-        "operation": "attention.answer", "target": card["id"],
-        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
-        "input": input,
-    });
-    let receipt = app_asks(
-        port,
-        token,
-        "POST",
-        "/client/v1/mutations",
-        &mutation.to_string(),
-    )
-    .await;
-    assert_eq!(receipt["status"], "completed", "{card} {receipt}");
+    let receipt = app_says_yes(dir.path(), port).await;
+    assert_eq!(receipt["status"], "completed", "{receipt}");
     let shown = receipt["display"].as_str().unwrap();
-    assert!(shown.starts_with("Installing Bun on "), "{card} {receipt}");
+    assert!(shown.starts_with("Installing Bun on "), "{receipt}");
+}
+
+#[tokio::test]
+async fn the_iphone_app_is_told_where_to_press_connect() {
+    let _turn = ONE_COMPUTER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let need = json!({ "need": "mail" });
+    let (host, phone, port) =
+        computer_asking(dir.path(), "exit 1", "acquire_capability", need).await;
+    let chat = chat(&host).await;
+    let task = json!({ "agent": "dev", "task": { "objective": "mail it", "thread": chat } });
+    project_call(&host, "submit_task", task).await;
+    seen(&phone, "attention_all", "items", question).await;
+
+    let receipt = app_says_yes(dir.path(), port).await;
+    assert_eq!(receipt["status"], "refused", "{receipt}");
+    let shown = receipt["display"].as_str().unwrap();
+    assert!(shown.contains("press Connect in ARK on "), "{receipt}");
+}
+
+#[tokio::test]
+async fn stop_during_an_install_says_it_ended_and_hides_nothing_after() {
+    let _turn = ONE_COMPUTER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (host, phone, _) = computer(dir.path(), "/bin/sleep 30").await;
+    let install = task_waiting_on_install(&host, &phone).await;
+
+    let started = yes(&phone, &install["id"]).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    project_call(&host, "cancel_task", json!({ "task": install["task"] })).await;
+
+    let ended = tokio::time::timeout(Duration::from_secs(10), outcome(&phone, &started))
+        .await
+        .expect("the end was never sent");
+    assert_eq!(ended["ok"], false, "{ended}");
+    assert!(
+        ended["said"].as_str().unwrap().contains("stopped"),
+        "{ended}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_install_waits_on_the_phone_to_be_tried_again() {
+    let _turn = ONE_COMPUTER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let brew = "if [ -f \"$B/tried\" ]; then printf '#!/bin/sh\\n' > \"$B/bun\"; /bin/chmod +x \"$B/bun\"; else echo x > \"$B/tried\"; echo no space left; exit 1; fi";
+    let (host, phone, _) = computer(dir.path(), brew).await;
+    let install = task_waiting_on_install(&host, &phone).await;
+
+    let started = yes(&phone, &install["id"]).await.unwrap();
+    assert_eq!(outcome(&phone, &started).await["ok"], false);
+    let again = seen(&phone, "attention_all", "items", |i| {
+        question(i)
+            && i["title"]
+                .as_str()
+                .is_some_and(|t| t.contains("no space left"))
+    })
+    .await;
+    assert!(
+        again["id"].as_str().unwrap().ends_with(":install"),
+        "{again}"
+    );
+    assert_eq!(again["choices"][0]["label"], "Try again", "{again}");
+
+    let started = yes(&phone, &again["id"]).await.unwrap();
+    assert_eq!(outcome(&phone, &started).await["ok"], true);
+}
+
+#[tokio::test]
+async fn the_computer_this_one_joined_can_ask_how_an_install_ended() {
+    let _turn = ONE_COMPUTER.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (_host, _, port) = computer(dir.path(), "exit 1").await;
+    let token = Tokens::in_store(dir.path()).create_hub("hub").unwrap();
+    let hub = Client::new(&format!("http://127.0.0.1:{port}"), &token);
+    let said = hub.call("install_outcome", json!({ "watch": 0 })).await;
+    let said = said.unwrap_err().to_string();
+    assert!(said.contains("nothing is installing"), "{said}");
 }

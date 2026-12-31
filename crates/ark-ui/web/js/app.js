@@ -1756,7 +1756,7 @@ function placeAsks() {
 async function decide(id, decision) {
   try {
     const reply = await transport.call("approve", { id, decision });
-    followInstall((m, p) => transport.call(m, p), toast, reply).catch(() => {});
+    followInstall((m, p) => transport.call(m, p), toast, reply);
   } catch (e) {
     for (const card of document.querySelectorAll(`.approval[data-id="${id}"]`)) card.restore?.();
     toast(e.message);

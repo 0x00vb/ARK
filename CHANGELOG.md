@@ -44,6 +44,7 @@
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
 - A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.
 - A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.
+- Continue after you stopped an agent's work stays on the same ticket, and the phone offers it too.
 - A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
 - Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).
 - What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).

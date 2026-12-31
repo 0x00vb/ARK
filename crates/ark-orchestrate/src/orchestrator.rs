@@ -4058,6 +4058,7 @@ impl Inner {
         }
         // Held until the task is saved, so two tasks sent at once do not take the same free chat.
         let _choosing = self.choosing.lock().unwrap();
+        let spec = self.on_the_stopped_ticket(&agent, spec, &origin);
         let mut spec = self.mark_outside(&agent, spec, &origin)?;
         // A colleague's work does not wait behind the agent's first chat: it takes a free one.
         // Work that waits for other work, and an agent with one conversation, stay as they are.
@@ -6884,6 +6885,38 @@ impl Inner {
         st.tasks
             .get(task)
             .is_some_and(|t| !t.record.outside.is_empty())
+    }
+
+    /// The person's "Continue" after a run of theirs that stopped goes on with that run's
+    /// ticket, as Continue on the ticket does.
+    fn on_the_stopped_ticket(
+        &self,
+        agent: &AgentRecord,
+        mut spec: TaskSpec,
+        origin: &Origin,
+    ) -> TaskSpec {
+        let asked = matches!(origin, Origin::External) && spec.objective == "Continue";
+        if !asked || spec.item.is_some() || spec.later || !spec.outside.is_empty() {
+            return spec;
+        }
+        let st = self.state.lock().unwrap();
+        let own =
+            |thread: &Option<String>| thread.clone().filter(|t| Some(t) != agent.session.as_ref());
+        let chat = own(&spec.thread);
+        spec.item = st
+            .tasks
+            .values()
+            .map(|t| &t.record)
+            .filter(|t| t.owner == agent.name && t.conversation.is_none() && own(&t.thread) == chat)
+            .max_by_key(|t| t.created_ms)
+            .filter(|t| t.goes_on())
+            .and_then(|t| t.item.clone())
+            .filter(|id| {
+                st.work.get(id).is_some_and(|w| {
+                    w.state() != WorkState::Done && w.owner.as_ref() == Some(&agent.name)
+                })
+            });
+        spec
     }
 
     /// `spec` marked as the board item it is for: a program's item is work from outside whoever

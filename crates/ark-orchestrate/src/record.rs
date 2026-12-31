@@ -992,6 +992,12 @@ impl TaskRecord {
         })
     }
 
+    /// Stopped before its work was done, by the person or by ARK: the person can continue it.
+    pub fn goes_on(&self) -> bool {
+        (self.state == TaskState::Cancelled && self.started_ms.is_some())
+            || self.stopped_early().is_some()
+    }
+
     /// Why a run stopped before its work was done, for the person: a limit ended it, or it went
     /// in circles. Not a failure: what it did is kept, and the next message in its chat goes on
     /// from there (ADR 0172). `None` for every other run.

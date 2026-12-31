@@ -489,6 +489,10 @@ wire!(
         project: String,
         computer: String,
         choices: Vec<ApprovalChoice>,
+        /// On Home, the chat the question waits in, to open as any chat. Absent for one on a
+        /// linked computer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat_id: Option<String>,
     }
 );
 wire!(
@@ -985,6 +989,23 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/conversation.json")).unwrap();
         let decoded: ConversationSnapshot = serde_json::from_value(chat.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), chat);
+    }
+
+    #[test]
+    fn a_question_reads_with_and_without_its_chat() {
+        // What an older phone decodes, and what an older computer sends.
+        #[derive(Deserialize)]
+        struct Before {
+            id: String,
+        }
+        let old = serde_json::json!({ "id": "q-1", "kind": "approval", "title": "t",
+            "detail": "d", "teammate": "ARK", "project": "p", "computer": "c", "choices": [] });
+        let item: AttentionItem = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(item.chat_id, None);
+        assert_eq!(serde_json::to_value(&item).unwrap(), old);
+        let mut new = old;
+        new["chatId"] = "c-1".into();
+        assert_eq!(serde_json::from_value::<Before>(new).unwrap().id, "q-1");
     }
 
     #[test]

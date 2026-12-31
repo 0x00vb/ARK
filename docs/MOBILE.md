@@ -480,3 +480,7 @@ A linked computer that does not answer in the page's time (3 seconds) is left ou
 `status` is `todo`, `doing`, `ask` (it waits for the person), `stopped` (its run ended without
 finishing it) or `done`, decided by the runtime. `blocked` says why a task cannot go on. Grouping by
 date is the client's. A board that cannot be read is left out. Like `done`, a hub token is refused.
+
+Protocol 1.18 adds `chatId` to a question of Home: the chat it waits in, read with
+`GET /client/v1/chats/{id}`. Absent for a question of a linked computer, whose chats this phone
+cannot open.

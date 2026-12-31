@@ -5101,6 +5101,44 @@ async fn the_phone_runs_a_command_in_an_agents_chat() {
     assert_eq!(runtime.phone.send(&compact).await, busy);
 }
 
+#[tokio::test]
+async fn the_phone_opens_the_chat_of_a_question() {
+    let _environment = PROVIDER_ENVIRONMENT.lock().await;
+    let _openai = EnvironmentVariable::set("OPENAI_API_KEY", "test-openai-key");
+    let runtime = PhoneRuntime::open_with(&[("researcher", false)], true).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let thread = runtime.start_thread(&project, "researcher").await;
+    runtime
+        ._host
+        .call(
+            "chat_execution_mode",
+            json!({ "session": thread, "mode": "manual", "revision": 0 }),
+        )
+        .await
+        .unwrap();
+    runtime.chat_send(&thread, "Hello.").await;
+    let mut home = Value::Null;
+    for _ in 0..300 {
+        home = runtime.phone.get("/client/v1/home").await.1;
+        if home["attention"][0]["id"].is_string() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let typed: ark_protocol::HomeSnapshot = serde_json::from_value(home.clone()).unwrap();
+    assert_eq!(json!(typed.attention), home["attention"]);
+    assert_eq!(home["attention"][0]["chatId"], thread.as_str(), "{home}");
+    let (status, chat) = runtime
+        .phone
+        .get(&format!("/client/v1/chats/{thread}"))
+        .await;
+    assert!(status.contains("200"), "{status} {chat}");
+    assert_eq!(
+        chat["approvals"][0]["id"], home["attention"][0]["id"],
+        "{chat}"
+    );
+}
+
 /// The phone's list of what was done, once it has something in it.
 async fn done_items(runtime: &PhoneRuntime) -> Vec<Value> {
     for _ in 0..200 {

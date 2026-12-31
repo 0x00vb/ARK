@@ -10,7 +10,7 @@ use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat
 use crate::host::Host;
 use crate::resource::{ResourceOperation, ResourceOperationKind};
 use ark_interact::ark_orchestrate::{
-    agent_threads, AgentState, AgentThread, TaskRecord, TaskState,
+    agent_threads, stored_turn_chat, AgentState, AgentThread, TaskRecord, TaskState,
 };
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
@@ -19,11 +19,19 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     let sessions = all_chats(host).await?;
     let working = host.call("working", json!({})).await?;
 
+    let agents = host.client_agents()?;
+    let mut threads = HashMap::new();
     let mut needs = Vec::new();
     let mut recent = Vec::new();
     for item in attention["items"].as_array().into_iter().flatten() {
         match item["kind"].as_str().unwrap_or("") {
-            "question" => needs.push(attention_item(item)),
+            "question" => {
+                let mut row = attention_item(item);
+                if let Some(chat) = question_chat(host, &agents, &mut threads, item)? {
+                    row["chatId"] = json!(chat);
+                }
+                needs.push(row);
+            }
             "finished" | "failed" => recent.push(result_item(item)),
             _ => {}
         }
@@ -35,13 +43,9 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
         .flatten()
         .map(working_item)
         .collect::<Vec<_>>();
-    for entry in host
-        .client_agents()?
-        .into_iter()
-        .filter(|entry| entry.agent.is_colleague())
-    {
+    for entry in agents.iter().filter(|entry| entry.agent.is_colleague()) {
         for task in host
-            .client_agent_tasks(&entry, None)?
+            .client_agent_tasks(entry, None)?
             .iter()
             .filter(|task| !task.state.is_final() && task.state != TaskState::Suspended)
         {
@@ -123,9 +127,7 @@ pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
     Ok(json!({ "items": items }))
 }
 
-/// The chat as the phone opens it: the agent's own id for its default one, else the thread's.
-/// None for a chat on a linked computer, or one that is gone. `threads`: each agent's chats, read
-/// once for the whole list.
+/// The chat of a finished item. None for one on a linked computer.
 fn done_chat(
     host: &Host,
     agents: &[ClientAgent],
@@ -135,16 +137,63 @@ fn done_chat(
     if !item["runtime"].is_null() {
         return None;
     }
-    let entry = agents.iter().find(|entry| {
-        entry.project.id.as_str() == item["project"] && entry.agent.name == item["agent"]
-    })?;
+    let (project, agent) = (item["project"].as_str()?, item["agent"].as_str()?);
+    agent_chat(
+        host,
+        agents,
+        threads,
+        project,
+        agent,
+        item["done"]["chat"].as_str(),
+    )
+}
+
+/// The chat a question waits in: its task's. None for one on a linked computer, or of no task.
+fn question_chat(
+    host: &Host,
+    agents: &[ClientAgent],
+    threads: &mut HashMap<String, Vec<AgentThread>>,
+    item: &Value,
+) -> anyhow::Result<Option<String>> {
+    if !item["runtime"].is_null() {
+        return Ok(None);
+    }
+    let store = &host.engine_for_client().store;
+    let Some(id) = item["task"].as_str() else {
+        return Ok(None);
+    };
+    let Some(record) = store.get_record("orch_task", id)? else {
+        return Ok(None);
+    };
+    let task: TaskRecord = serde_json::from_value(record)?;
+    let chat = stored_turn_chat(store, &task);
+    Ok(agent_chat(
+        host,
+        agents,
+        threads,
+        &task.project,
+        &task.owner,
+        chat.as_deref(),
+    ))
+}
+
+/// An agent's chat as the phone opens it: the agent's own id for its default one, else the
+/// thread's. None for one that is gone. `threads`: each agent's chats, read once for a whole list.
+fn agent_chat(
+    host: &Host,
+    agents: &[ClientAgent],
+    threads: &mut HashMap<String, Vec<AgentThread>>,
+    project: &str,
+    agent: &str,
+    chat: Option<&str>,
+) -> Option<String> {
+    let entry = agents
+        .iter()
+        .find(|entry| entry.project.id.as_str() == project && entry.agent.name == agent)?;
     if entry.agent.state == AgentState::Terminated || !entry.agent.is_colleague() {
         return None;
     }
-    let Some(thread) = item["done"]["chat"]
-        .as_str()
-        .and_then(|chat| thread_of_chat(entry, chat))
-    else {
+    let Some(thread) = chat.and_then(|chat| thread_of_chat(entry, chat)) else {
         return Some(entry.id());
     };
     threads

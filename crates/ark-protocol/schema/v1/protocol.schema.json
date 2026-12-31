@@ -380,6 +380,13 @@
     },
     "AttentionItem": {
       "properties": {
+        "chatId": {
+          "description": "On Home, the chat the question waits in, to open as any chat. Absent for one on a\nlinked computer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "choices": {
           "items": {
             "$ref": "#/$defs/ApprovalChoice"

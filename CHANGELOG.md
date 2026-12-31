@@ -17,6 +17,7 @@
 - On a computer in Spanish, lists, their add sheet, their empty states, the add-plugin sheet and a plugin's More and Changes read in Spanish, and inside a plugin a list is called what its tab says.
 - A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
 - `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
+- A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
 
 ### Changed
 

@@ -296,6 +296,7 @@ public struct ApprovalChoice: Codable, Equatable, Sendable {
 }
 
 public struct AttentionItem: Codable, Equatable, Sendable {
+    public let chatId: String?
     public let choices: [ApprovalChoice]
     public let computer: String
     public let detail: String
@@ -306,6 +307,7 @@ public struct AttentionItem: Codable, Equatable, Sendable {
     public let title: String
 
     public init(
+        chatId: String? = nil,
         choices: [ApprovalChoice],
         computer: String,
         detail: String,
@@ -315,6 +317,7 @@ public struct AttentionItem: Codable, Equatable, Sendable {
         teammate: String,
         title: String
     ) {
+        self.chatId = chatId
         self.choices = choices
         self.computer = computer
         self.detail = detail

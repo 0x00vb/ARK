@@ -5,7 +5,7 @@ import { emptyState } from "./empty.js";
 // The first screen of a window that has only agents and none yet: a question, the chat's message
 // box and three examples. The app's `start` makes the agent and takes the message.
 
-const EXAMPLES = ["Make a price list for my bakery", "Write a polite payment reminder", "List what I need to tile a bathroom"];
+const EXAMPLES = ["Make a price list for my bakery", "Write a polite payment reminder", "Every Monday, write my shop’s post"];
 
 /// `start({ location, text, images })` resolves true when the message is taken and false when the
 /// person turned back; `location()` is where files go and where the agent is made.
@@ -81,6 +81,12 @@ export function firstScreen(api, { location, start }) {
     el,
     focus: () => view.focus(),
     captureOrigin,
+    /// Words another screen wrote for the person; what is in the box stays.
+    write(text, images) {
+      view.addImages(images);
+      if (view.input.value.trim()) view.addLine(text); else view.set(text);
+      view.focus();
+    },
     /// A message on its way, or words and pictures not sent yet: the screen keeps them.
     holds: () => busy || uploading > 0 || host.querySelector("form").dataset.empty === "false",
   };

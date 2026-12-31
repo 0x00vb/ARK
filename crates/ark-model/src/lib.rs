@@ -109,6 +109,15 @@ pub enum ProviderError {
     /// help until the person adds credit or picks another model.
     #[error("{detail}")]
     OutOfCredit { provider: String, detail: String },
+    /// A subscription's usage limit is reached. It passes when its window resets, in hours:
+    /// sending again now does not help, so the work waits. `words` is what the person reads.
+    #[error("{words}")]
+    UsageLimit {
+        provider: String,
+        words: String,
+        /// When the window resets (Unix milliseconds), when the provider said.
+        resets_at_ms: Option<u64>,
+    },
     /// The provider removed the model (HTTP 410). Sending again fails the same way.
     #[error("{model} was retired by {provider}. Pick another model.")]
     Retired { provider: String, model: String },
@@ -157,6 +166,7 @@ impl ProviderError {
             | ProviderError::Refused { .. } => true,
             ProviderError::Api { .. }
             | ProviderError::OutOfCredit { .. }
+            | ProviderError::UsageLimit { .. }
             | ProviderError::Retired { .. }
             | ProviderError::Away { .. }
             | ProviderError::MissingCredential(_)

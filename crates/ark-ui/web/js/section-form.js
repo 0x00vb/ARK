@@ -16,7 +16,7 @@ const typedOf = (field, value, by) => (field.kind === "file" ? filesOf(value?.fi
 /// `at` is the section as the store lists it. `row` is null for a new one, which starts with
 /// `start`. `saved(key, row, undo)` after a save; `leave()` closes; `open(section, row, start)`
 /// goes to another row; `remove(row)` takes it away.
-export function rowForm({ store, ark, at, row = null, names = {}, start = {}, saved, leave, open, remove }) {
+export function rowForm({ store, ark, at, row = null, names = {}, start = {}, saved, leave, open, remove, listName = (section) => section.title }) {
   const { section, decimals } = at;
   const by = { names: { ...names }, decimals };
   const fields = shownFields(section);
@@ -29,7 +29,7 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   let base = row, saving = false, gone = false, sent = kept.sent || null, sending = 0;
   const uploads = [];
 
-  const box = h("div.sched-form.sect-form", { role: "group", "aria-label": row ? show(fields[0], row.values[fields[0].id]) : t("New in {title}", { title: section.title }) });
+  const box = h("div.sched-form.sect-form", { role: "group", "aria-label": row ? show(fields[0], row.values[fields[0].id]) : t("New in {title}", { title: listName(section) }) });
   const why = h("p.sched-why", { role: "alert" });
   const save = h("button.btn.primary.small", { type: "button", onclick: () => void submit() }, t("Save"));
   const links = h("div.sect-links");
@@ -57,7 +57,7 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
       const target = store.find(f.section);
       if (!target) return;
       const naming = shownFields(target.section)[0];
-      const find = h("input.menu-input", { type: "search", placeholder: t("Search"), "aria-label": t("Search {title}", { title: target.section.title }) });
+      const find = h("input.menu-input", { type: "search", placeholder: t("Search"), "aria-label": t("Search {title}", { title: listName(target.section) }) });
       const list = h("div.sect-found");
       const pop = ark.popover(button, [find, list]);
       let asked = 0;
@@ -191,15 +191,15 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
       if (!from) continue;
       const [naming, ...rest] = shownFields(from.section), extra = rest.find(isAmount) || rest.find((f) => f.kind === "date");
       const total = extra && l.totals[extra.id] ? showNamed(extra, l.totals[extra.id], from) : "";
-      links.append(h("section.sect-link", { "aria-label": from.section.title },
-        h("header", h("span", from.section.title), h("span.sect-count", l.count), h("span.sect-total", total),
-          h("button.icon-btn", { type: "button", "aria-label": t("New in {title}", { title: from.section.title }), disabled: !!from.away, onclick: () => open(from, null, { [l.field]: { link: base.id } }, { [base.id]: show(fields[0], base.values[fields[0].id]) }) }, icon("plus"))),
+      links.append(h("section.sect-link", { "aria-label": listName(from.section) },
+        h("header", h("span", listName(from.section)), h("span.sect-count", l.count), h("span.sect-total", total),
+          h("button.icon-btn", { type: "button", "aria-label": t("New in {title}", { title: listName(from.section) }), disabled: !!from.away, onclick: () => open(from, null, { [l.field]: { link: base.id } }, { [base.id]: show(fields[0], base.values[fields[0].id]) }) }, icon("plus"))),
         l.rows.map((r) => h("button.sect-link-row", { type: "button", onclick: () => open(from, r.id) }, h("span.sect-found-name", show(naming, r.values[naming.id])), extra ? h("span.sect-total", showNamed(extra, r.values[extra.id], from)) : null))));
     }
     const used = got.linking.filter((l) => l.count && l.section);
     if (!drop) return;
     drop.disabled = used.length > 0 || away();
-    drop.title = used.length ? t("Used in {titles}", { titles: used.map((l) => store.find(l.section)?.section.title).filter(Boolean).join(", ") }) : "";
+    drop.title = used.length ? t("Used in {titles}", { titles: used.map((l) => store.find(l.section)?.section).filter(Boolean).map(listName).join(", ") }) : "";
   }
 
   box.onkeydown = (e) => {

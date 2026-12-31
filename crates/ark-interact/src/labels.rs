@@ -941,7 +941,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         ),
         PROCESS_START => format!(
             "{}{}",
-            command_said(s("command")).0,
+            purpose(input).map_or_else(|| command_said(s("command")).0.into(), |p| clip(&p, 80)),
             match folder(input) {
                 "" => String::new(),
                 f => format!(" in {f}"),
@@ -1179,6 +1179,16 @@ fn humanize(action: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_command_row_says_what_the_command_is_for() {
+        let input =
+            json!({ "command": "make x", "folder": "web", "purpose": "build the sign-in page" });
+        assert_eq!(
+            runtime_label(PROCESS_START, &input).as_deref(),
+            Some("Build the sign-in page in web")
+        );
+    }
 
     fn agents_request(rows: &[(&str, &str, &str)]) -> ApprovalRequest {
         use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};

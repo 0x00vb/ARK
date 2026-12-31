@@ -8,7 +8,7 @@ use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
 use async_trait::async_trait;
 use serde_json::{json, Value as Json};
 
-use crate::{Info, Processes, Start, State};
+use crate::{By, Info, Processes, Start, State};
 
 pub const START: &str = "process.start";
 pub const LIST: &str = "process.list";
@@ -17,6 +17,9 @@ pub const STOP: &str = "process.stop";
 /// How long a start waits for ready unless the agent asks for less or more, and the most.
 const WAIT: u64 = 30;
 const MAX_WAIT: u64 = 300;
+/// The most a `process.list` waits for one to end: as long as any other wait, so none is better
+/// at waiting for a command.
+const MAX_WAIT_END: u64 = 900;
 /// Output the agent gets of a command that has ended, and of one that still runs: with its
 /// start, only enough to show that it lives, and with `process.list {id}`.
 const RESULT: usize = 8_000;
@@ -72,6 +75,11 @@ impl ProcessTool {
                 .and_then(|p| u16::try_from(p).ok()),
             open: input.get("open").and_then(Json::as_str).map(str::to_string),
             owner: ctx.owner.clone(),
+            by: match (&ctx.task, &ctx.work) {
+                (Some(task), _) => By::Task(task.clone()),
+                (None, Some(turn)) => By::Turn(turn.clone()),
+                (None, None) => By::NoTask,
+            },
         };
         let wait = input
             .get("wait")
@@ -108,7 +116,7 @@ impl ProcessTool {
         {
             let info = match input.get("wait").and_then(Json::as_u64) {
                 Some(secs) => {
-                    let wait = Duration::from_secs(secs.min(MAX_WAIT));
+                    let wait = Duration::from_secs(secs.min(MAX_WAIT_END));
                     self.0.wait_end(id, wait).await
                 }
                 None => self.0.get(id),
@@ -194,6 +202,43 @@ impl Adapter for ProcessTool {
         "process"
     }
 
+    /// A cut result of a command that is still kept: all that is kept of its output. Once it is
+    /// not, the line that marks the cut says how to get the lines.
+    fn whole_output(&self, action: &str, output: &Json) -> Option<Json> {
+        if action != START && action != LIST {
+            return None;
+        }
+        let shown = output.get("output")?.as_str()?;
+        let mark = shown.find(" not shown")?;
+        let text = |k: &str| output.get(k).and_then(Json::as_str);
+        // An id is used again after a restart: the start and the pid tell the command apart.
+        let kept = text("id")
+            .and_then(|id| self.0.get(id))
+            .filter(|i| {
+                Some(i.started.as_str()) == text("started")
+                    && Some(u64::from(i.pid)) == output["pid"].as_u64()
+                    && Some(i.project.as_str()) == text("project")
+            })
+            .and_then(|i| self.0.marked_output(&i.id, usize::MAX));
+        let whole = kept.unwrap_or_else(|| {
+            let mut shown = shown.to_string();
+            if let Some(end) = shown[mark..].find(']') {
+                shown.insert_str(
+                    mark + end,
+                    "; no longer kept: run the command again so that it prints only them",
+                );
+            }
+            shown
+        });
+        let mut out = output.clone();
+        out["output"] = json!(whole);
+        Some(out)
+    }
+
+    fn task_ended(&self, task: &str, stopped: bool) {
+        self.0.task_ended(task, stopped);
+    }
+
     fn summary(&self) -> Option<&str> {
         Some("run the project's own commands with the person's shell: tests, builds, dev servers")
     }
@@ -214,6 +259,7 @@ impl Adapter for ProcessTool {
                 "type": "object", "required": ["command"],
                 "properties": {
                     "command": { "type": "string", "description": "the command line, as typed in a terminal (\"npm run dev\")" },
+                    "purpose": { "type": "string", "description": "give it on every call: what it is for, in a few words the person understands (no code words), e.g. \"run the sign-in tests\"" },
                     "folder": { "type": "string", "description": "where to run it, inside the project (\"web\"); default the project folder" },
                     "port": { "type": "integer", "description": "a port that answers when it is ready, when its output prints no address" },
                     "open": { "type": "string", "description": "a path to open in the person's browser view once ready (\"/home\")" },
@@ -231,7 +277,7 @@ impl Adapter for ProcessTool {
                 "type": "object",
                 "properties": {
                     "id": { "type": "string" },
-                    "wait": { "type": "integer", "description": format!("with `id`: seconds to wait for it to end, at most {MAX_WAIT}") }
+                    "wait": { "type": "integer", "description": format!("with `id`: seconds to wait for it to end, at most {MAX_WAIT_END}") }
                 }
             })),
             ActionDescriptor::new(
@@ -373,6 +419,19 @@ mod wait_tests {
             "running"
         );
         assert!(at.elapsed() >= Duration::from_secs(1));
+        tool.0.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_wait_for_the_end_may_last_15_minutes() {
+        let (_dir, tool, id) = run("sleep 60").await;
+        // Paused, the clock jumps to the next timer: the limit itself, with no real wait.
+        tokio::time::pause();
+        let at = tokio::time::Instant::now();
+        let out = tool.list(&json!({ "id": id, "wait": 3600 })).await;
+        assert_eq!(out.unwrap().output["state"], "running");
+        assert_eq!(at.elapsed().as_secs(), MAX_WAIT_END);
+        tokio::time::resume();
         tool.0.stop_all().await;
     }
 

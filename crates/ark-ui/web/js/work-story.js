@@ -9,6 +9,9 @@ import { PERSON } from "./plan-store.js";
 // This close to the end, the person is reading the newest.
 const END = 32;
 
+/// A step of a ticket's history as the person reads it. It is stored as agents read it too.
+export const stepWords = ({ text, kind }) => kind !== "comment" && text === "gave it to the person" ? "gave it to you" : text;
+
 export function workStory() {
   const doing = h("p.work-now", { hidden: true });
   const list = h("ol.work-log", { "aria-label": "Activity", "aria-live": "polite", "aria-relevant": "additions", hidden: true });
@@ -16,7 +19,9 @@ export function workStory() {
   const drawn = new Map();
   let line = "";
 
-  function entry({ at_ms, by, text, kind }, find) {
+  function entry(step, find) {
+    const { at_ms, by, kind } = step;
+    const text = stepWords(step);
     const agent = by !== PERSON && by !== "chat" ? find(by) : null;
     const name = by === PERSON ? "You" : by === "chat" ? "ARK" : agent?.title || by;
     const when = h("time", { datetime: new Date(at_ms).toISOString() });

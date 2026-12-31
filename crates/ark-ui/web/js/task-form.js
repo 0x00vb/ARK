@@ -336,9 +336,11 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   function drawNeed(agent) {
     const asks = now?.status === "ask";
     const line = asks ? now.question?.title || now.question?.request?.line || now.blocked || "Needs you" : now?.stopped ? now.blocked : "";
-    const go = !agent || !line ? null
-      : now.stopped ? (!takes(agent) ? null : ["Continue", async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); }])
-      : ["Open chat", () => void openChat(ark, agent, now)];
+    // A ticket of the person's is asked by the agent that made it.
+    const asker = agent || (now?.owner === PERSON ? store.agent(now.project, now.by) : null);
+    const go = !line ? null
+      : now.stopped ? (!agent || !takes(agent) ? null : ["Continue", async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); }])
+      : asker ? ["Open chat", () => void openChat(ark, asker, now)] : null;
     need.hidden = !line;
     need.replaceChildren(...(line ? [h("p", line), go ? h("button.btn.primary.small", { type: "button", onclick: go[1] }, go[0]) : ""] : []));
   }

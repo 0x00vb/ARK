@@ -17,6 +17,7 @@
 //! filtering. That keeps the schema stable while `ark-core` evolves, and keeps the store
 //! completely agnostic to any domain.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -1328,6 +1329,30 @@ impl Store {
             [project.as_str(), id],
             |r| r.get::<_, String>(0),
         ))
+    }
+
+    /// What the agent said when it made each of these calls ([`Invocation::narration`]), by id.
+    /// Calls with no words are left out.
+    pub fn invocation_narrations(
+        &self,
+        project: &ProjectId,
+        ids: &[&str],
+    ) -> Result<HashMap<String, String>> {
+        use rusqlite::OptionalExtension;
+        let db = self.db.lock().unwrap();
+        let mut stmt = db.prepare(
+            "SELECT json_extract(json, '$.narration') FROM invocations WHERE project_id=?1 AND id=?2",
+        )?;
+        let mut out = HashMap::new();
+        for id in ids {
+            let words: Option<Option<String>> = stmt
+                .query_row([project.as_str(), id], |r| r.get(0))
+                .optional()?;
+            if let Some(words) = words.flatten() {
+                out.insert(id.to_string(), words);
+            }
+        }
+        Ok(out)
     }
 
     /// Resolve an invocation by full or short id prefix (as shown in `[inv:1a2b3c]`).

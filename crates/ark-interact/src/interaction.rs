@@ -51,6 +51,7 @@ pub struct App {
     orchestrator: Option<ark_orchestrate::Orchestrator>,
     orchestrate: Option<OrchestrateFn>,
     sign_in: Option<crate::capabilities::Opener>,
+    unsaid: bool,
 }
 
 /// How to open an [`App`]: the generic choices a person makes at launch.
@@ -83,7 +84,14 @@ impl App {
             orchestrator: None,
             orchestrate: None,
             sign_in: None,
+            unsaid: false,
         }
+    }
+    /// Where no session is named or found, stand on one that is stored only once something is
+    /// said in it: a window opens on places. Default: a stored one.
+    pub fn unsaid(mut self) -> Self {
+        self.unsaid = true;
+        self
     }
     /// How a sign-in page is shown when an agent asks to connect a capability. Default: the
     /// person's browser on this machine.
@@ -228,6 +236,13 @@ impl App {
                 None => ark.find_or_create_project(&self.name.to_lowercase(), "")?,
             },
         };
+        let fresh = |ark: &Ark, project: &ProjectId| {
+            if self.unsaid {
+                ark.unsaid_session(project)
+            } else {
+                ark.start_session(project)
+            }
+        };
         let mut resumed = false;
         let session = if let Some(id) = &start.session {
             resumed = true;
@@ -239,10 +254,10 @@ impl App {
                     resumed = true;
                     s
                 }
-                None => ark.start_session(&project.id)?,
+                None => fresh(&ark, &project.id)?,
             }
         } else {
-            ark.start_session(&project.id)?
+            fresh(&ark, &project.id)?
         };
         // A resumed session may live in another project.
         let project = if session.project() != &project.id {
@@ -314,6 +329,7 @@ impl App {
             orchestrator: self.orchestrator,
             orchs,
             sign_in: self.sign_in,
+            unsaid: self.unsaid,
             links: Arc::new(crate::links::Links::default()),
             zone: Arc::new(std::sync::Mutex::new(None)),
             waiting: Vec::new(),
@@ -551,7 +567,7 @@ fn transcript_page(
                     }
                     _ => None,
                 });
-            turn.resume = t.incomplete() && Some(t.index) == last;
+            turn.resume = (t.incomplete() || t.cancelled()) && Some(t.index) == last;
             // Each post goes after the turn that was last when it came.
             turn.posts = posts
                 .iter()
@@ -745,6 +761,7 @@ pub struct Siblings {
     orchestrator: Option<ark_orchestrate::Orchestrator>,
     orchs: Option<Arc<Orchestrators>>,
     sign_in: Option<crate::capabilities::Opener>,
+    unsaid: bool,
     links: Arc<crate::links::Links>,
     zone: Zone,
 }
@@ -906,6 +923,7 @@ impl Siblings {
             orchestrator: self.orchestrator.clone(),
             orchs: self.orchs.clone(),
             sign_in: self.sign_in.clone(),
+            unsaid: self.unsaid,
             links: self.links.clone(),
             zone: self.zone.clone(),
             waiting: Vec::new(),
@@ -1120,6 +1138,8 @@ pub struct Interaction {
     /// With [`App::orchestrate`]: every project's orchestrator, shared with sibling conversations.
     orchs: Option<Arc<Orchestrators>>,
     sign_in: Option<crate::capabilities::Opener>,
+    /// [`App::unsaid`], shared with siblings.
+    unsaid: bool,
     /// Other runtimes whose items this one shows too (ADR 0043 step 4), shared with siblings.
     links: Arc<crate::links::Links>,
     /// The person's time zone, when their client said it (shared with siblings).
@@ -1200,6 +1220,7 @@ impl Interaction {
             orchestrator: self.orchestrator.clone().filter(|_| self.orchs.is_none()),
             orchs: self.orchs.clone(),
             sign_in: self.sign_in.clone(),
+            unsaid: self.unsaid,
             links: self.links.clone(),
             zone: self.zone.clone(),
         }
@@ -1581,6 +1602,10 @@ impl Interaction {
                 self.session = s;
                 self.reset_turn_state();
                 self.mark_seen();
+            }
+            None if self.unsaid => {
+                self.session = self.ark.unsaid_session(&self.project.id)?;
+                self.reset_turn_state();
             }
             None => self.new_session()?,
         }

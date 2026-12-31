@@ -12,6 +12,13 @@ const DRAG = "application/x-ark-agent";
 const agentId = (project, name) => `${project}\n${name}`;
 const place = (location) => `${location.runtime}\n${location.project}`;
 
+const keptAt = (runtime) => `ark-beside:${runtime}`;
+const readKept = (runtime) => {
+  try { return JSON.parse(localStorage.getItem(keptAt(runtime)) || "null"); } catch { return null; }
+};
+/// The agent whose chat was in view last: `{ name, project, conversation? }`, or null.
+export const lastShown = (runtime) => { const kept = readKept(runtime); return kept?.columns?.[kept.focused] || null; };
+
 /// `deps`: `locate()` (the window's location), `scoped(location)`, `runtime()`, `rows()` (every
 /// agent, or null before they are read), `located(location)` (a saved location checked, or null),
 /// `open(row)` (as a sidebar click), `arrive(column)` (the window goes to the column's project), `arriving()` (it has not landed),
@@ -31,10 +38,6 @@ export function besideViews(view, el, params, deps) {
   const split = h("button.icon-btn.round.beside-split", { type: "button", title: "Open another chat beside", "aria-label": "Open another chat beside", "aria-haspopup": "menu", hidden: true, onclick: () => menu() }, icon("split"));
   document.querySelector(".top-actions").prepend(split);
 
-  const key = () => `ark-beside:${deps.runtime()}`;
-  const read = () => {
-    try { return JSON.parse(localStorage.getItem(key()) || "null"); } catch { return null; }
-  };
   function save() {
     if (restoring) return;
     const agents = columns.filter((c) => c.name);
@@ -44,7 +47,7 @@ export function besideViews(view, el, params, deps) {
     })) });
     if (next === saved) return;
     saved = next;
-    try { localStorage.setItem(key(), next); } catch (error) { console.error(error); }
+    try { localStorage.setItem(keptAt(deps.runtime()), next); } catch (error) { console.error(error); }
   }
 
   function take(location, next, into) {
@@ -230,7 +233,7 @@ export function besideViews(view, el, params, deps) {
 
   focused = column(params || {}, deps.locate());
   paint();
-  const set = read();
+  const set = readKept(deps.runtime());
   if (focused.name && set?.columns?.length > 1) void restore(set, focused);
   else save();
   const sizes = new ResizeObserver(() => paint());

@@ -484,6 +484,11 @@ impl Ark {
         Ok(Session::start(&self.engine, project)?)
     }
 
+    /// A session of `project` to stand on, stored only once something is said in it.
+    pub fn unsaid_session(&self, project: &ProjectId) -> Result<Session, ArkError> {
+        Ok(Session::unsaid(&self.engine, project)?)
+    }
+
     /// Reopen a session by id or unique prefix.
     pub fn open_session(&self, id: &str) -> Result<Option<Session>, ArkError> {
         Ok(Session::open(&self.engine, id)?)
@@ -551,10 +556,10 @@ impl Ark {
         let carry = unfinished
             .as_ref()
             .map(|u| u.carry(&engine.continued(&u.works), harness.request_budget()));
-        let digest = match (carry, session.conversation_digest()) {
-            (Some(c), Some(d)) => Some(format!("{d}\n{c}")),
-            (c, d) => c.or(d),
-        };
+        // Its commands that stopped when ARK did are told with them, once.
+        let lost = self.processes().and_then(|p| p.take_lost(&owner));
+        let told = [session.conversation_digest(), carry, lost];
+        let digest = Some(told.into_iter().flatten().collect::<Vec<_>>().join("\n"));
         let (done_before, cut_short, works) = unfinished
             .map(|u| (u.calls.clone(), u.cut_short(), u.works))
             .unwrap_or_default();
@@ -2032,6 +2037,34 @@ mod tests {
         restore(&before, &Expect::Anything);
         assert_eq!(text().trim(), "first");
 
+        // A restore and its undo keep the file's permissions, and a link stays a link.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let real = file.with_file_name("real.md");
+            std::fs::rename(&file, &real).unwrap();
+            std::os::unix::fs::symlink("real.md", &file).unwrap();
+            for mode in [0o755, 0o600] {
+                std::fs::write(&file, "mine").unwrap();
+                std::fs::set_permissions(&real, std::fs::Permissions::from_mode(mode)).unwrap();
+                let kept = |want: &str| {
+                    assert_eq!(text().trim(), want);
+                    let now = std::fs::metadata(&real).unwrap().permissions().mode();
+                    assert_eq!(now & 0o777, mode);
+                    assert!(std::fs::symlink_metadata(&file).unwrap().is_symlink());
+                };
+                let Restored::Done {
+                    undo: Some(undo), ..
+                } = restore(&before, &Expect::Anything)
+                else {
+                    panic!("a changed file is restored over");
+                };
+                kept("first");
+                restore(&undo, &Expect::Version(before.clone()));
+                kept("mine");
+            }
+        }
+
         // A version that names no file of the project is refused, and so is a path that leads
         // out of the folder.
         let note = engine
@@ -2053,6 +2086,86 @@ mod tests {
             .restore_file(&project.id, &out.id, &Expect::Anything)
             .is_err());
         assert!(!dir.path().join("workspaces/outside.md").exists());
+    }
+
+    /// ADR 0034: a deleted file comes back runnable if it was, and never readable by more
+    /// people than before. A version an older ARK kept restores as it did.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_deleted_script_comes_back_runnable() {
+        use ark_core::{Artifact, Invocation, RiskTier};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ark = Ark::builder()
+            .store_root(dir.path())
+            .provider(Arc::new(MockProvider::new("mock", Vec::new())))
+            .build()
+            .unwrap();
+        let project = ark.create_project("t", "").unwrap();
+        let engine = ark.engine();
+        let root = engine.workspace_dir(&project.id).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let put = |name: &str, text: &str, mode: u32| {
+            std::fs::write(root.join(name), text).unwrap();
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(root.join(name), mode).unwrap();
+        };
+        let mode = |name: &str| {
+            let meta = std::fs::metadata(root.join(name)).unwrap();
+            meta.permissions().mode() & 0o777
+        };
+        let delete = |name: &str| std::fs::remove_file(root.join(name)).unwrap();
+        let restore = |id: &ArtifactId| {
+            let done = engine
+                .restore_file(&project.id, id, &Expect::Anything)
+                .unwrap();
+            let Restored::Done { undo, .. } = done else {
+                panic!("restored");
+            };
+            undo
+        };
+
+        // Deleted by a program: the listing around it keeps the version.
+        put("run.sh", "echo one", 0o755);
+        put("key", "private", 0o600);
+        let copies = tempfile::tempdir().unwrap();
+        let listing = ark_runtime::folder::Before::take(&root, copies.path());
+        delete("run.sh");
+        delete("key");
+        let mut inv = Invocation::new("code.run", RiskTier::Mutate, serde_json::json!({}));
+        let versions = listing.changed(&root).versions;
+        engine
+            .keep_produced(&project.id, &mut inv, versions)
+            .unwrap();
+        assert_eq!(inv.produced.len(), 2);
+        for id in &inv.produced {
+            assert!(restore(id).is_none(), "there was no file to go back to");
+        }
+        assert_eq!(mode("run.sh"), 0o700);
+        assert_eq!(mode("key"), 0o600);
+
+        // Restored over and undone, also after another delete, it stays runnable.
+        put("run.sh", "echo two", 0o755);
+        let two = engine.keep_before(&project.id, "run.sh").unwrap().unwrap();
+        put("run.sh", "echo three", 0o755);
+        let undo = restore(&two).unwrap();
+        assert_eq!(mode("run.sh"), 0o755);
+        delete("run.sh");
+        restore(&undo);
+        assert_eq!(mode("run.sh"), 0o700);
+        let now = std::fs::read_to_string(root.join("run.sh")).unwrap();
+        assert_eq!(now, "echo three");
+
+        // A record as an older ARK wrote it, with no word on running.
+        put("plan.md", "first\n", 0o755);
+        let kept = engine.keep_before(&project.id, "plan.md").unwrap().unwrap();
+        let old = r#"{"id":"ID","kind":{"other":"markdown"},"name":"plan.md","size":6,"created_at":"2026-12-31T10:11:11.37475Z","provenance":{"source":"ingested","path":"plan.md"},"meta":{"path":"plan.md","before":true}}"#;
+        let old: Artifact = serde_json::from_str(&old.replace("ID", &kept.0)).unwrap();
+        engine.store.put_artifact(&project.id, &old).unwrap();
+        delete("plan.md");
+        restore(&kept);
+        std::fs::write(root.join("plain"), "x").unwrap();
+        assert_eq!(mode("plan.md"), mode("plain"));
     }
 
     struct OneHit;

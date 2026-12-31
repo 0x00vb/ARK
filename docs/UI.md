@@ -273,8 +273,8 @@ front-end uses the same.
 | `summary` | Session, model, project or context changed |
 | `files_changed` | Files of a project changed without a tool call: a restore or files added (`project`, `paths`) |
 | `ext` | An app handler's `emitter.emit` |
-| `orch` | An orchestration event: `event` (an `OrchEvent`), `line` and `tone` (its timeline line, from `ark_interact::orchestration::event_line`), `activity` (for an agent's runtime event, what the conversation would show; none for steps and context reports) |
-| `orch_text` | Text an agent is writing: `project`, `task`, `agent`, `text`. Live only: not numbered, not replayed after a reconnect, not sent to native clients; the result is in the graph |
+| `orch` | An orchestration event: `event` (an `OrchEvent`; `said` is what the agent said before this action, live and in `task`'s `feed` and `orch_events` alike), `line` and `tone` (its timeline line, from `ark_interact::orchestration::event_line`), `activity` (for an agent's runtime event, what the conversation would show; none for steps and context reports) |
+| `orch_text` | Text an agent is writing: `project`, `task`, `agent`, `text`, `from` (how much of the same words came before, in UTF-16 units). Live only: not numbered, not replayed after a reconnect, not sent to native clients; the graph has the words so far (a task's `writing`) and the result |
 
 App scripts following these with `ark.on("ark:…")` see every chat's turn events, the ones in
 the background too: compare `msg.session` with `ark.summary().session.id` to keep to the open chat.
@@ -358,6 +358,8 @@ ADR 0103, ADR 0110, ADR 0112. One sidebar: Search and + (a new agent, from the a
 | `/history [words]` | This agent's chats in the search overlay, filtered as you type; Enter opens one, switching folder when needed. ARK's list spans every folder. The terminal shows the same list as a report (ADR 0110) |
 | Folders | Palette: Open folder…, Upload a folder…, Show {name} again (a folder hidden before ADR 0110). An empty ARK chat's Folder row: Choose folder… |
 | Agent exchanges | When an agent's turn reached other agents, its chat shows one quiet line under that turn ("2 messages with CMO", "Messaged CSO and CMO"), in the muted colour with the pets at 16 px. It is one button: it opens what they said over the chat surface (no modal), read only, with Back and Esc returning to the same scroll. Apps pass `exchanges` to `ark.chatView` (ADR 0119) |
+| Long message | A message to an agent over 8 lines shows its first 8 and a round arrow that opens and closes it |
+| Drawing | A turn that goes on is added to where it is (`TurnView.goOn`); one read again takes the place of the old one and keeps every node that says the same (`replace`). `tests/web/steady.mjs` watches a page for what is drawn again, goes away, moves or loses focus |
 | Empty chat | Nothing, then a typing mark for one second, then one line from `greeting.js`, with the first word of `ark.profile()` when there is one. Not sent to the model, not stored. A chat already greeted in this window shows its line at once |
 
 A consumer can mark its agent chat view with `agentConversation: true`. The shared

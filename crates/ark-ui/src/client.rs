@@ -47,13 +47,15 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
         {
             // The phone has no field to tick from, so its step says the minutes so far.
             let step = host.waiting_of(&task.id).map(|w| {
-                let now = OffsetDateTime::now_utc().unix_timestamp();
-                let min = (now - w["since_ms"].as_i64().unwrap_or(0) / 1000) / 60;
                 let words = w["words"].as_str().unwrap_or_default();
+                let Some(since) = w["since_ms"].as_i64() else {
+                    return words.to_string();
+                };
+                let min = (OffsetDateTime::now_utc().unix_timestamp() - since / 1000) / 60;
                 format!("{words}, {} min", min.max(0))
             });
             active.push(
-                json!({ "id": task.id, "title": task.objective, "step": step.as_deref().unwrap_or(task_display(task)),
+                json!({ "id": task.id, "title": task.objective, "step": step.or_else(|| host.waits_of(task)).as_deref().unwrap_or(task_display(task)),
                 "teammate": entry.agent.name, "computer": "This computer", "elapsedSeconds": 0,
                 "phase": "working", "chatId": entry.id() }),
             );
@@ -202,6 +204,9 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
                 .as_str()
                 .is_some_and(|project| scopes.contains(project))
                 && !row["id"].as_str().is_some_and(|id| internal.contains(id))
+                // With agents, a chat of none where nobody said anything is a leftover: an older
+                // version stored one at every start.
+                && (agents.is_empty() || row["turns"].as_u64() != Some(0) || row["working"] == true)
         })
         .map(chat_item)
         .collect::<Vec<_>>();
@@ -325,6 +330,23 @@ async fn agent_conversation(
     )
 }
 
+/// No chat or agent here has the id that was asked for.
+#[derive(Debug)]
+pub(crate) struct ChatMissing;
+
+impl std::fmt::Display for ChatMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("that chat no longer exists")
+    }
+}
+
+impl std::error::Error for ChatMissing {}
+
+/// Whether `error` says the id names nothing, rather than that reading it failed.
+pub(crate) fn is_missing(error: &anyhow::Error) -> bool {
+    error.is::<ChatMissing>() || error.is::<crate::host::agent_conversations::AgentUnavailable>()
+}
+
 pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<Value> {
     if let Some(entry) = host.client_agent(id)? {
         let thread = thread_of_chat(&entry, id).map(str::to_string);
@@ -340,7 +362,7 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         .flatten()
         .find(|row| row["id"] == id)
         .map(chat_item)
-        .ok_or_else(|| anyhow::anyhow!("that chat no longer exists"))?;
+        .ok_or(ChatMissing)?;
     let read = host
         .call("chat_read", json!({ "session": id, "limit": 50 }))
         .await?;

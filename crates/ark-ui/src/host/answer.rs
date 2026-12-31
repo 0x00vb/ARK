@@ -3,7 +3,7 @@
 use ark_interact::ark_orchestrate::{OrchError, Orchestrator, TaskRecord};
 use ark_interact::ark_sdk::prelude::ark_runtime::learn::Signal;
 use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving_peer, SIGN_IN_GRANT};
-use ark_interact::ark_sdk::prelude::ApprovalDecision;
+use ark_interact::ark_sdk::prelude::{ApprovalDecision, ApprovalRequest};
 use serde_json::json;
 
 use super::Host;
@@ -105,6 +105,11 @@ impl Host {
                         ),
                     }
                     answered_here(shown["request"]["class"].as_str())?;
+                    if decision == ApprovalDecision::AllowAlways {
+                        let request: ApprovalRequest =
+                            serde_json::from_value(shown["request"].clone())?;
+                        request.check_answer(decision).map_err(anyhow::Error::msg)?;
+                    }
                     approvals.remove(&id).ok_or_else(gone)?
                 };
                 let request = &shown["request"];
@@ -151,6 +156,40 @@ mod tests {
             }),
         )
         .await
+    }
+
+    /// An old client can still send "always" where only two answers were offered.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn always_for_a_one_off_command_is_refused_and_the_question_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = Arc::new(MockProvider::new("test", vec![]));
+        let ark = Ark::builder()
+            .store_root(dir.path())
+            .provider(provider)
+            .planner(false)
+            .critic(false)
+            .build()
+            .unwrap();
+        let project = ark.create_project("work", "test").unwrap();
+        let app = App::new("one-off")
+            .ark(ark)
+            .project(move |_| Ok(project.clone()));
+        let host = ArkUi::new(app).open().await.unwrap().0;
+        let (reply, mut answer) = tokio::sync::oneshot::channel();
+        let shown = json!({ "request": {
+            "action": "process.start", "summary": "run", "risk": "mutate",
+            "input": { "command": "npm install && npm run dev" },
+            "class": "process.start:npm install && npm run dev@", "preview": "",
+        } });
+        host.approvals.lock().unwrap().insert(7, (shown, reply));
+        let approve = |decision| host.call("approve", json!({ "id": 7, "decision": decision }));
+
+        let refused = approve("allow_always").await.unwrap_err().to_string();
+        assert!(refused.contains("cannot be always allowed"), "{refused}");
+        assert!(answer.try_recv().is_err());
+
+        approve("allow_once").await.unwrap();
+        assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::AllowOnce);
     }
 
     #[tokio::test(flavor = "multi_thread")]

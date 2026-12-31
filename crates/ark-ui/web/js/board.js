@@ -12,6 +12,7 @@
 // waits for the person on it) and a live dot while its agent works. Everything else is in the
 // panel. A drag moves a card; an agent's move glides so the person sees what changed.
 
+import { stepWords } from "./work-story.js";
 import { h, icon, clear, clip, agentFace } from "./dom.js";
 import { bindContextMenu } from "./context-menu.js";
 import { markdown } from "./md.js";
@@ -858,7 +859,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     meta.append(due);
     if (busy) {
       const [tid, t] = busy;
-      meta.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued"),
+      meta.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.waits || (t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued")),
         h("button.btn.ghost.small", { type: "button", onclick: () => ark.call("cancel_task", { task: tid }).catch((e) => ark.toast(e.message)) }, "Stop"));
     }
 
@@ -941,7 +942,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     clear(history);
     const steps = [...(w.log || [])].reverse();
     history.append(h("summary", `History · ${steps.length}`),
-      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", s.text), h("span.bd-p-ago", ago(s.at_ms)))));
+      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", stepWords(s)), h("span.bd-p-ago", ago(s.at_ms)))));
   }
 
   const sync = () => {

@@ -402,6 +402,7 @@ const work = () => ({
   items: [
     ticket("w-pay", "Fix the pay button", "mia", "t-pay", { log: [
       step(30, "user", "gave it to mia"),
+      step(25, "mia", "gave it to the person"),
       step(20, "mia", "The button posts twice. I am reading https://example.com/forms before changing it.", "comment"),
       step(8, "mia", "moved it to Working"),
     ] }),
@@ -445,7 +446,8 @@ test("comments and activity read oldest first, and new ones arrive on their own"
   await workRow(page, "Fix the pay button").click();
   await panel(page).locator(".work-comment").waitFor();
   const kinds = () => panel(page).locator(".work-log > li").evaluateAll((all) => all.map((li) => li.className));
-  assert.deepEqual(await kinds(), ["work-step", "work-comment", "work-step"]);
+  assert.deepEqual(await kinds(), ["work-step", "work-step", "work-comment", "work-step"]);
+  assert.match(await panel(page).locator(".work-step").nth(1).textContent(), /^Mia gave it to you/);
   assert.equal(await panel(page).locator(".work-comment .work-by").textContent(), "Mia");
   assert.equal(await panel(page).locator(".work-comment a").getAttribute("href"), "https://example.com/forms");
   assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to mia30m$/);
@@ -495,6 +497,24 @@ test("a task due today is not in Now; one that waits opens its ticket beside Now
   assert.equal(await page.locator(".now-col").isVisible(), true, "Now stays where it is");
 }));
 
+// As an older computer sends it, with no `status`: the page reads it by the runtime's rule.
+const asked = { id: "w-q", board: "b1", title: "Decide: open on January 1?", note: "\nThe shop was closed last year.\nSay yes or no.", state: "todo", owner: "user", by: "mia", tasks: [], created_ms: at(10), log: [] };
+test("a question an agent left in To do is under Needs you with its note, and opens the ticket and the asker's chat", () => working(async (page, { data, changed, opened }) => {
+  data.items.push(asked, { ...asked, id: "w-own", title: "Buy stamps", by: "user" });
+  changed();
+  const needs = page.getByRole("region", { name: "Needs you" });
+  const waits = needs.locator(".now-row", { hasText: "January 1" });
+  await waits.waitFor();
+  assert.equal(await waits.locator(".now-sub").textContent(), "The shop was closed last year.");
+  assert.equal(await waits.locator(".agent-face").count(), 1, "the face of who asked");
+  assert.equal(await needs.getByText("Buy stamps").count(), 0);
+  await waits.click();
+  await panel(page).waitFor();
+  assert.equal(await titleOf(page), "Decide: open on January 1?");
+  await panel(page).locator(".task-need").getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual((await opened()).map((o) => o.slice(0, 2)), [["agent", "mia"]]);
+}));
+
 test("Escape on the row closes the panel, and a ticket deleted meanwhile takes it away", () => working(async (page, { data, changed }) => {
   await workRow(page, "Fix the pay button").click();
   await panel(page).waitFor();
@@ -541,3 +561,25 @@ for (const width of [1180, 390]) {
     await page.waitForFunction(() => !document.querySelector("[data-wait-since]"));
   }, { team, width, coarse: width === 390 }));
 }
+
+const LIMIT = "Waiting for Claude, until 03:20";
+const waitingTeam = [agent("mia", "Mia", { state: "running", running: ["t-1"], waiting: { words: LIMIT } }), ...agents.slice(1)];
+// Only its own project answers with it, as the runtime does.
+const waitingBoard = ({ project }) => project !== "a" ? { boards: [], items: [], tasks: {}, agents: [] } : ({
+  boards: [{ id: "b", goal: "This week", updated_at: at(0) }],
+  items: [{ id: "w-1", board: "b", title: "Sort this week's orders by town", owner: "mia", state: "doing", status: "doing", tasks: ["t-1"], log: [], note: "", updated_ms: at(1), created_ms: at(2) }],
+  tasks: { "t-1": { owner: "mia", state: "queued", waits: LIMIT, objective: "Sort this week's orders by town", view: { word: "Queued", ended: false, working: false, needs_you: false }, outputs: [] } },
+  agents: [{ name: "mia", title: "Mia", state: "running" }],
+});
+
+test("work at a usage limit says until when it waits, on Now and on its ticket", () => fixture(async (page) => {
+  const work = page.locator(".now-row", { hasText: "Sort this week's orders" });
+  await work.filter({ hasText: LIMIT }).waitFor();
+  assert.doesNotMatch(await work.textContent(), /\d+ min/, "it says when it ends, not how long it has been");
+  await shoot(page, "now");
+  await work.click();
+  const doing = page.locator(".task-form .work-doing");
+  await doing.waitFor();
+  assert.equal(await doing.textContent(), LIMIT);
+  await shoot(page, "ticket");
+}, { team: waitingTeam, board: waitingBoard }));

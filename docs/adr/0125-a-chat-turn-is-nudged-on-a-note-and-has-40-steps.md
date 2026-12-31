@@ -30,3 +30,12 @@ The forced-answer test proves the wording is sent, not that a model stops asking
 ## Risks
 
 Group chat turns follow the same rules as the person's own. A person's steering message is read before any nudge. The verify nudge (0108) and this one are independent, once each per turn. An automation step whose call is refused by its guard keeps its note as the result.
+
+## Amendment, 2026-12-31: no small fixed number
+
+The owner asked for work that progresses to go on. `DEFAULT_STEPS` is 1,000, a guard against a loop the
+stall guard misses, and `UNATTENDED_STEPS` is gone. The 40-step and 200-step numbers above and in
+0154 and 0172 no longer apply. Repetition, the stall guard and a budget the person set still end a run;
+an unattended run is still bounded by 90 quiet minutes, 4,000,000 tokens, 250 model calls and the
+daily tokens of its agent. A turn the person starts has no token limit of its own: on a pay-per-use
+account a long turn that progresses now costs more than it could before, and Stop ends it.

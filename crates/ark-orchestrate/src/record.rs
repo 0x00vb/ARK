@@ -686,6 +686,12 @@ pub struct TaskRecord {
     /// When it tries again after a failure (Unix ms), while it waits; a restart waits too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_at_ms: Option<u64>,
+    /// The account whose usage limit it waits for, until `retry_at_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_by: Option<String>,
+    /// Its runs a usage limit ended. They are waits, not attempts.
+    #[serde(default, skip_serializing_if = "no_waits")]
+    pub limit_waits: u32,
     /// The board item it works on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -985,6 +991,8 @@ impl TaskRecord {
             slot: None,
             retry_delay_ms: spec.retry_delay_ms,
             retry_at_ms: None,
+            limited_by: None,
+            limit_waits: 0,
             item: spec.item.clone(),
             report_to: spec.report_to.clone(),
             reply: spec.reply,
@@ -1071,6 +1079,10 @@ impl TaskRecord {
             _ => 0,
         }
     }
+}
+
+fn no_waits(n: &u32) -> bool {
+    *n == 0
 }
 
 #[cfg(test)]

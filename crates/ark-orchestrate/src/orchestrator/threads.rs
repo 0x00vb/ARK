@@ -87,7 +87,7 @@ fn answered_turn<'a>(st: &'a State, turn: &TaskRecord) -> Option<&'a TaskRecord>
 
 /// The person's own chat turn, work handed on from another computer, or the continuation of one
 /// in the same chat (ADR 0126): the turns that follow their chat's mode.
-fn persons_turn(st: &State, task: &TaskRecord) -> bool {
+pub(super) fn persons_turn(st: &State, task: &TaskRecord) -> bool {
     task.own_chat_turn()
         || task.handed_turn()
         || (task.origin == Origin::External
@@ -363,7 +363,7 @@ fn parts_of(
 
 /// The conversation of its own `task` runs in, when that is not the agent's default one
 /// (`session`). Work tasks always run on the default lane.
-pub(super) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
+pub(crate) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
     if task.conversation.is_some() || task.run.is_some() || task.submission.is_some() {
         return None;
     }
@@ -1420,6 +1420,32 @@ impl Inner {
         }
     }
 
+    /// Whether `id` came back from a restart and has not taken its place yet.
+    pub(super) fn came_back(&self, id: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(id)
+            .is_some_and(|t| t.record.waiting_on.as_deref() == Some(super::RESTARTED))
+    }
+
+    /// Whether an older task of `id`'s chat has yet to take its place there after a restart.
+    pub(super) fn older_coming_back(&self, id: &str) -> bool {
+        let older: Vec<String> = {
+            let st = self.state.lock().unwrap();
+            let Some(mine) = st.tasks.get(id).map(|t| &t.record) else {
+                return false;
+            };
+            (st.tasks.values().map(|t| &t.record))
+                .filter(|t| t.owner == mine.owner && !t.state.is_final())
+                .filter(|t| (t.created_ms, &t.id) < (mine.created_ms, &mine.id))
+                .filter(|t| t.waiting_on.as_deref() == Some(super::RESTARTED))
+                .map(|t| t.id.clone())
+                .collect()
+        };
+        let lane = self.task_lane(id);
+        older.iter().any(|t| self.task_lane(t) == lane)
+    }
+
     /// The execution lane of task `id`: its own conversation, or [`DEFAULT_LANE`].
     pub(super) fn task_lane(&self, id: &str) -> String {
         let st = self.state.lock().unwrap();
@@ -1636,28 +1662,7 @@ mod tests {
     fn state(tasks: Vec<TaskRecord>) -> State {
         let mut st = State::default();
         for record in tasks {
-            let (done, _) = watch::channel(false);
-            st.tasks.insert(
-                record.id.clone(),
-                TaskRt {
-                    handed_before: Vec::new(),
-                    execution_lease: None,
-                    execution_model: None,
-                    acts_alone: false,
-                    record,
-                    cancel: CancelToken::new(),
-                    stop: None,
-                    done,
-                    slots: Default::default(),
-                    waiting_for: Vec::new(),
-                    delegations: 0,
-                    answer: None,
-                    answered: Default::default(),
-                    recovering: false,
-                    steering: None,
-                    active: tokio::time::Instant::now(),
-                },
-            );
+            st.tasks.insert(record.id.clone(), TaskRt::new(record));
         }
         st
     }

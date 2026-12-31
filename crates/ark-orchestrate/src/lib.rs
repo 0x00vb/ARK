@@ -56,6 +56,7 @@ pub mod schedule;
 mod section_tools;
 mod spec;
 mod tools;
+mod waits;
 
 pub use board::{
     names_the_person, BoardChange, Due, StepKind, WorkChange, WorkItem, WorkState, WorkStep,
@@ -74,6 +75,7 @@ pub use orchestrator::{
     WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED,
     UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON, WAITING_TURN,
 };
+pub use orchestrator::{limit_retry_at, limit_wait};
 pub use participants::chat_participants;
 pub use record::{
     keep_written, stopped_words, AgentKind, AgentRecord, AgentState, ArtifactRef, End, Mail,

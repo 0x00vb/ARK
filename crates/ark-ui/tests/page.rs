@@ -1330,11 +1330,6 @@ async fn the_title_bar_names_one_chat_and_the_composer_shares_one_visual_model()
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_detached_chat_window_keeps_its_own_foreground() {
-    drive("detached-chat-window", vec![], Duration::ZERO).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn skills_are_listed_in_settings_and_added_from_the_terminal() {
     drive("skills", vec![], Duration::ZERO).await;
 }

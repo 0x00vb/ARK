@@ -440,6 +440,7 @@ async fn an_agents_task_reads_as_a_chat() {
     assert_eq!(text["task"], task.as_str());
     assert_eq!(text["agent"], "scribe");
     assert!(text.get("seq").is_none(), "live only: {text}");
+    assert_eq!(text["from"], 0);
     let ask = wait_for(&mut rx, "agent approval", |v| v["kind"] == "approval").await;
     host.call(
         "approve",
@@ -466,6 +467,15 @@ async fn an_agents_task_reads_as_a_chat() {
         .find(|m| m["activity"]["kind"] == "tool")
         .unwrap_or_else(|| panic!("no tool row in {feed:?}"));
     assert_eq!(tool["activity"]["call"], "c");
+    assert_eq!(tool["event"]["said"], "Saving the notes now.");
+    let said = feed.iter().filter(|m| !m["event"]["said"].is_null());
+    assert_eq!(said.count(), 1, "once, and the answer is the result");
+    let past = host
+        .call("orch_events", json!({ "after": 0, "limit": 600 }))
+        .await
+        .unwrap();
+    let past = past.as_array().unwrap();
+    assert!(past.iter().any(|m| m["event"] == tool["event"]));
     assert!(
         feed.iter()
             .all(|m| m["event"]["event"]["type"] != "text_delta"),
@@ -1789,12 +1799,13 @@ async fn an_agent_has_conversations_of_its_own_and_the_window_lists_every_agent_
         "a latest turn that does not read shows the chat's title: {all}"
     );
 
+    let plain = host.call("new_session", json!({})).await.unwrap()["session"]["id"].clone();
     let general = host
         .call("sessions", json!({"general":true}))
         .await
         .unwrap();
     let general = general.as_array().unwrap();
-    assert!(general.iter().any(|r| r["id"] == location["session"]));
+    assert!(general.iter().any(|r| r["id"] == plain));
     assert!(general
         .iter()
         .all(|r| r["project"] == project.as_str() && r["project_name"].is_string()));

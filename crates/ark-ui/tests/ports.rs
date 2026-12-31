@@ -273,6 +273,7 @@ async fn only_a_server_ark_started_is_offered() {
         port: Some(free),
         open: None,
         owner: None,
+        by: Default::default(),
     };
     let info = p
         .far

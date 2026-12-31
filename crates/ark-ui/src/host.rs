@@ -53,7 +53,7 @@ use crate::resource::{
     ResourceAuthority, ResourceKind, ResourceLocation, ResourceOperation, ResourceOperationKind,
     ResourceRef, ResourceSubscribers,
 };
-use agent_conversations::MessageInput;
+use agent_conversations::{AgentUnavailable, MessageInput};
 use answer::{Asked, Within};
 use ark_interact::activity::describe;
 use ark_interact::ark_orchestrate::{AgentSpec, Orchestrator, TaskSpec};
@@ -73,7 +73,7 @@ use ark_sdk::prelude::ark_runtime::per_agent::{
     owners_call, serving, serving_peer, started_by_owner, SignInHeld,
 };
 use ark_sdk::prelude::ark_runtime::{
-    instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
+    instructions, learn::Signal, unsaid_project, Expect, Restored, STATE_DIGEST_ITEMS,
 };
 use ark_sdk::prelude::*;
 use base64::Engine as _;
@@ -93,6 +93,7 @@ mod groups;
 mod held;
 mod hub;
 mod lend;
+mod limit;
 mod lower;
 mod moving;
 mod persons;
@@ -227,16 +228,17 @@ fn write_dictation_chunk(
     Ok(upload.next)
 }
 
-fn orch_text(project: &str, task: &str, agent: &str, text: &str) -> Value {
-    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text })
+fn orch_text(project: &str, task: &str, agent: &str, text: &str, from: Option<usize>) -> Value {
+    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text, "from": from })
 }
 
 /// Pass the orchestrator's events to every window as `{kind: "orch", event, line, tone,
 /// activity}`: the line a task's timeline shows for it (none for events a timeline leaves
 /// out), and for an agent's runtime event the activity the conversation would show for it
 /// (none for bookkeeping such as steps and context reports). An agent's streamed text goes as
-/// `{kind: "orch_text", project, task, agent, text}`, live only: it is not numbered or kept,
-/// and a window that misses it reads the result from the graph.
+/// `{kind: "orch_text", project, task, agent, text, from}`, live only: it is not numbered or kept,
+/// and a window that misses some (`from` is past what it has) reads the graph's `writing`. What
+/// it said before an action is on that action's event (`event.said`), stored ones included.
 async fn forward_orchestration(
     feed: Arc<Feed>,
     labels: Labels,
@@ -253,7 +255,7 @@ async fn forward_orchestration(
                     event: HarnessEvent::TextDelta { text },
                 } = &ev.kind
                 {
-                    feed.send_live(orch_text(&ev.project, task, agent, text));
+                    feed.send_live(orch_text(&ev.project, task, agent, text, ev.text_from));
                     continue;
                 }
                 // A result posted into a chat: shown there live, like its turns.
@@ -308,7 +310,7 @@ async fn forward_attention(
                     .is_empty()
             {
                 host.feed
-                    .send_live(orch_text(&ev.project, task, agent, text));
+                    .send_live(orch_text(&ev.project, task, agent, text, ev.text_from));
             }
             continue;
         }
@@ -555,7 +557,17 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
         .flat_map(|work| work.tasks.iter())
         .filter_map(|id| o.task(id).map(|task| (id.clone(), task)))
         .collect();
-    board_json(o.boards(), items, tasks, o.colleagues())
+    let mut shown = board_json(o.boards(), items, tasks, o.colleagues());
+    if let Some(tasks) = shown["tasks"].as_object_mut() {
+        for (id, task) in tasks {
+            if let Some(words) = o.waits(id) {
+                task["view"]["word"] = json!(words);
+                task["view"]["tone"] = json!(ark_interact::report::Tone::Muted);
+                task["waits"] = json!(words);
+            }
+        }
+    }
+    shown
 }
 
 /// A board item as it is kept, and its `status`.
@@ -984,6 +996,9 @@ pub struct Host {
     read_places: Mutex<std::collections::HashSet<String>>,
     /// One listing at a time decides which computers to read; none waits for them under it.
     planning: tokio::sync::Mutex<()>,
+    /// Counts what the person did to placed agents (kept or forgotten): a computer asked
+    /// before the latest of them answers with something older.
+    placed_changes: std::sync::atomic::AtomicU64,
     /// One at a time per agent for its moves.
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A move was left waiting: it is tried again soon.
@@ -1157,18 +1172,6 @@ impl From<anyhow::Error> for ClientResultError {
 impl From<anyhow::Error> for ClientChatCreateError {
     fn from(error: anyhow::Error) -> Self {
         Self::Store(error)
-    }
-}
-
-impl ClientChatCreateError {
-    fn into_anyhow(self) -> anyhow::Error {
-        match self {
-            Self::RequestConflict => {
-                anyhow::anyhow!("that creation request belongs to another project")
-            }
-            Self::ModelUnavailable => anyhow::anyhow!("that model is unavailable"),
-            Self::Store(error) => error,
-        }
     }
 }
 
@@ -1654,6 +1657,7 @@ impl Host {
             reading: Mutex::new(Default::default()),
             read_places: Mutex::new(Default::default()),
             planning: tokio::sync::Mutex::new(()),
+            placed_changes: Default::default(),
             moving: Mutex::new(Default::default()),
             move_waits: Arc::default(),
             home_waits: Arc::default(),
@@ -2118,7 +2122,7 @@ impl Host {
                         .get_session(&request.target)
                         .map_err(|error| ClientMutationError::Store(error.into()))?
                         .is_some(),
-                    Err(error) if error.is::<agent_conversations::AgentUnavailable>() => false,
+                    Err(error) if error.is::<AgentUnavailable>() => false,
                     Err(error) => return Err(ClientMutationError::Store(error)),
                 };
                 if regular_session
@@ -2436,7 +2440,7 @@ impl Host {
                     .await
             }
             Ok(None) => {}
-            Err(error) if error.is::<agent_conversations::AgentUnavailable>() => {
+            Err(error) if error.is::<AgentUnavailable>() => {
                 return Ok(("no_longer_applicable", "Nothing changed"))
             }
             Err(error) => return Err(ClientMutationError::Store(error)),
@@ -2533,7 +2537,7 @@ impl Host {
         };
         match self.send_message(conv.clone(), message).await {
             Ok(send::Sent::Started) => {}
-            Ok(send::Sent::Queued) => {
+            Ok(send::Sent::Queued | send::Sent::Held(_)) => {
                 return self
                     .client_queue_send(record_id, device, conv, &body, record)
                     .await
@@ -2727,6 +2731,14 @@ impl Host {
 
     /// What `task` waits for now: the words every client shows, and since when.
     pub(crate) fn waiting_of(&self, task: &str) -> Option<Value> {
+        // A usage limit says when it ends, so its line counts no minutes.
+        let limited = self.orchs.list().iter().find_map(|o| {
+            let limited = o.task(task)?.limited_by.is_some();
+            limited.then(|| o.waits(task)).flatten()
+        });
+        if let Some(words) = limited {
+            return Some(json!({ "words": words }));
+        }
         let step = self.orchs.list().iter().find_map(|o| o.step(task))?;
         let words = self.labels.waiting(&step.action, &step.input)?;
         Some(json!({ "words": words, "since_ms": step.since_ms }))
@@ -3486,11 +3498,7 @@ impl Host {
         let project = if let Some(conv) = self.conv_of(&r.location.session) {
             conv.about.lock().unwrap().project.clone()
         } else {
-            self.engine
-                .store
-                .get_session(&r.location.session)?
-                .and_then(|v| v["project"].as_str().map(str::to_string))
-                .ok_or_else(|| anyhow::anyhow!("there is no chat `{}` here", r.location.session))?
+            self.chat_project(&r.location.session)?.0
         };
         anyhow::ensure!(
             project == r.location.project
@@ -4792,7 +4800,7 @@ impl Host {
                         }
                     }
                 }
-                let page = ark_interact::work::project(page, &self.labels, &questions);
+                let page = self.work_page(&o, page, &questions);
                 if kind == O::WorkGet {
                     let mut item = page
                         .items
@@ -5565,15 +5573,11 @@ impl Host {
             .map_err(anyhow::Error::msg)?;
         let size =
             |key: &str, default: u64| params[key].as_u64().unwrap_or(default).clamp(2, 1000) as u16;
-        let record = self
-            .engine
-            .store
-            .get_session(session)?
-            .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
+        let project = self.chat_project(session)?;
         let reference = ResourceRef {
             location: ResourceLocation {
                 runtime: ark_interact::held::runtime_id(&self.engine),
-                project: record["project"].as_str().unwrap_or_default().to_string(),
+                project: project.as_str().to_string(),
                 session: session.to_string(),
             },
             kind: ResourceKind::Terminal,
@@ -6139,7 +6143,7 @@ impl Host {
                 }
             }
             "cancel" => {
-                stop_turn(&self.conv_for(params)).await?;
+                self.stop_turn_or_wait(&self.conv_for(params)).await?;
                 Ok(json!({}))
             }
             // What waits for the person in any project (ADR 0043): the same list as `/waiting`.
@@ -6305,13 +6309,7 @@ impl Host {
             // now says `working: true`.
             "agent_contacts" => {
                 let project = s("project");
-                anyhow::ensure!(
-                    self.engine
-                        .store
-                        .get_project(&ProjectId(project.clone()))?
-                        .is_some(),
-                    "there is no project `{project}` here"
-                );
+                self.known_project(&project)?;
                 Ok(serde_json::to_value(
                     ark_interact::ark_orchestrate::agent_contacts(&self.engine.store, &project)?,
                 )?)
@@ -6327,13 +6325,7 @@ impl Host {
             // a chat's lines, and the messages between two agents.
             "exchange_lines" | "exchange_talk" => {
                 let project = s("project");
-                anyhow::ensure!(
-                    self.engine
-                        .store
-                        .get_project(&ProjectId(project.clone()))?
-                        .is_some(),
-                    "there is no project `{project}` here"
-                );
+                self.known_project(&project)?;
                 if method == "exchange_lines" {
                     let chat = Some(s("session")).filter(|c| !c.is_empty());
                     Ok(serde_json::to_value(ark_interact::exchanges::lines(
@@ -6528,6 +6520,7 @@ impl Host {
                 let o = self.siblings.project_orchestrator(&top.id)?;
                 self.agent_folder_of(&o, &agent, Some(path))
             }
+            "session_agent" => self.session_agent(&s("session")),
             "sessions" if params["general"].as_bool() == Some(true) => {
                 Ok(serde_json::to_value(self.general_sessions()?)?)
             }
@@ -6660,24 +6653,6 @@ impl Host {
             )?),
             // Moving to another chat never waits for a turn: a running one goes on in the
             // background (see `switch`).
-            // A detached native window creates an addressed chat without changing any window's
-            // runtime-wide foreground. It immediately opens that chat through `chat_read`.
-            "window_new_session" => {
-                let project = s("project");
-                let project = if project.is_empty() {
-                    self.project()?.id.as_str().to_string()
-                } else {
-                    project
-                };
-                self.create_client_chat(
-                    "desktop-window",
-                    &project,
-                    &uuid::Uuid::new_v4().to_string(),
-                    None,
-                )
-                .await
-                .map_err(ClientChatCreateError::into_anyhow)
-            }
             "new_session" => {
                 let project = s("project");
                 self.switch(Target::Change, move |ix| {
@@ -7179,6 +7154,38 @@ impl Host {
         ix.context_view().await
     }
 
+    fn known_project(&self, project: &str) -> anyhow::Result<()> {
+        let found = self.engine.store.get_project(&ProjectId(project.into()))?;
+        anyhow::ensure!(found.is_some(), "there is no project `{project}` here");
+        Ok(())
+    }
+
+    /// The agent a stored chat belongs to; null for a chat of before every chat had one.
+    fn session_agent(&self, id: &str) -> anyhow::Result<Value> {
+        let entry = match self.client_agent(id) {
+            Err(error) if error.is::<AgentUnavailable>() => None,
+            entry => entry?,
+        };
+        Ok(entry.map_or(Value::Null, |entry| {
+            json!({
+                "agent": entry.agent.name,
+                "project": entry.project.id,
+                "default": entry.agent.session.as_deref() == Some(id),
+            })
+        }))
+    }
+
+    /// The project of a chat of this runtime, one nobody has said anything in included.
+    fn chat_project(&self, session: &str) -> anyhow::Result<ProjectId> {
+        let project = match self.engine.store.get_session(session)? {
+            Some(record) => record["project"].as_str().unwrap_or_default().to_string(),
+            None => unsaid_project(session)
+                .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?
+                .to_string(),
+        };
+        Ok(ProjectId(project))
+    }
+
     /// The live conversation of a chat another runtime reaches by name (`chat_*`): the one open
     /// here already, else opened beside the windows' without moving them.
     /// `model`: the chat's model as the other runtime keeps it, put back on a conversation
@@ -7195,13 +7202,7 @@ impl Host {
         if let Some(c) = self.conv_of(session) {
             return Ok(c);
         }
-        let rec = self
-            .engine
-            .store
-            .get_session(session)?
-            .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
-        let project = ProjectId(rec["project"].as_str().unwrap_or_default().to_string());
-        let conv = self.open_sibling(Some(session), &project)?;
+        let conv = self.open_sibling(Some(session), &self.chat_project(session)?)?;
         if !model.is_empty() {
             let mut ix = conv.ix.lock().await;
             // A chat only read still opens when its model is gone here (on this computer's
@@ -7225,6 +7226,7 @@ impl Host {
     fn summary_of(&self, conv: &Arc<Conv>) -> Value {
         let mut v = conv.about.lock().unwrap().summary.clone();
         v["running"] = json!(conv.is_running());
+        v["waiting"] = json!(self.limit_line(&conv.session()));
         v["location"] = json!(self.location_of(conv));
         if let (Some(project), Some(session)) =
             (v["project"]["id"].as_str(), v["session"]["id"].as_str())
@@ -7742,7 +7744,7 @@ impl Host {
                     r.ctl.steer.push(s("text"));
                     Ok(json!({ "queued": true }))
                 } else {
-                    anyhow::ensure!(stop_turn(&conv).await?, "no turn is running");
+                    anyhow::ensure!(self.stop_turn_or_wait(&conv).await?, "no turn is running");
                     Ok(json!({}))
                 }
             }
@@ -7751,13 +7753,7 @@ impl Host {
                 let conv = self.chat_conv(&session, &s("model"), false).await?;
                 let before = params["before"].as_u64().map(|b| b as u32);
                 let limit = params["limit"].as_u64().unwrap_or(30) as usize;
-                let transcript = ark_interact::interaction::transcript(
-                    &self.engine,
-                    &self.labels,
-                    &session,
-                    before,
-                    limit,
-                )?;
+                let transcript = self.chat_transcript(&session, before, limit)?;
                 let running = conv
                     .running
                     .lock()
@@ -7851,15 +7847,11 @@ impl Host {
                 })?;
                 let home = ark_os::dirs::home().unwrap_or_else(std::env::temp_dir);
                 let size = |k: &str, d: u64| params[k].as_u64().unwrap_or(d).clamp(2, 1000) as u16;
-                let record = self
-                    .engine
-                    .store
-                    .get_session(&session)?
-                    .ok_or_else(|| anyhow::anyhow!("there is no chat `{session}` here"))?;
+                let project = self.chat_project(&session)?;
                 let reference = ResourceRef {
                     location: ResourceLocation {
                         runtime: ark_interact::held::runtime_id(&self.engine),
-                        project: record["project"].as_str().unwrap_or_default().to_string(),
+                        project: project.as_str().to_string(),
                         session: session.clone(),
                     },
                     kind: ResourceKind::Terminal,
@@ -8264,6 +8256,11 @@ impl Host {
             let ix = conv.ix.lock().await;
             self.refresh_with(&ix).await;
         }
+        let limit = (!cancelled)
+            .then(|| end.result.as_ref().err().and_then(limit::limited))
+            .flatten();
+        let waiting = self.limit_turn_ended(&conv, &input, ctl.ask, end.index.is_some(), limit);
+        let error = error.filter(|_| waiting.is_none());
         let released = turn::end(
             &state,
             turn::TurnEvent::Release,
@@ -8277,7 +8274,7 @@ impl Host {
             refused.report(&session);
         }
         self.close_turn_approvals(&session);
-        if !cancelled {
+        if !cancelled && waiting.is_none() {
             if self
                 .notifier
                 .native
@@ -8297,14 +8294,15 @@ impl Host {
             "ok": ok,
             "cancelled": cancelled,
             "error": error,
+            "waiting": waiting,
             "out_of_credit": end.out_of_credit(),
             "model_away": end.model_away(),
             "answer": answer,
             "steps": steps,
             "footer": end.footer,
             "index": end.index,
-            // It failed and is stored: the person can continue it (ADR 0048).
-            "resume": error.is_some() && end.index.is_some(),
+            // It failed or was stopped, and is stored: the person can continue it (ADR 0048).
+            "resume": (error.is_some() || cancelled) && end.index.is_some(),
             "elapsed_ms": end.elapsed_ms,
             "undelivered": end.undelivered,
             "summary": current.then(|| self.summary()),

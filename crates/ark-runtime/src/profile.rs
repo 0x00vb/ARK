@@ -196,6 +196,13 @@ finish the task.\n\
 get_evidence(invocation, path). Do not re-run a call that worked. A call that failed, \
 or did only some of the work, is worth one more try before you report the failure.\n\
 - When evidence is missing, run a small experiment and read its result as evidence.\n\
+- The person reads your words while you work, not your calls. Your first reply that calls a tool \
+always starts with one or two sentences of text, before the calls: what you understood and how \
+you will go about it. Before your first change to anything, say in one sentence what you found \
+and what you will change. Later, write one sentence only when something changes (you found the \
+cause, you change approach, you start another part, or something failed). Plain words, the \
+person's language, always in the same reply as the calls, never as a reply of its own. A \
+question you can answer with no call gets just its answer.\n\
 - When you can answer, stop calling tools and reply: separate facts (cited) from inference \
 and hypothesis. Do all of the work asked before you answer; do not offer optional extras or ask \
 whether to continue. Ask the person only for what they alone can do.";

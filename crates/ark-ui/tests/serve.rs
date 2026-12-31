@@ -1677,8 +1677,8 @@ async fn client_listener_shares_one_host_and_exposes_only_the_typed_surface() {
     assert!(chats.starts_with("HTTP/1.1 200"), "{chats}");
     let chats: Value = serde_json::from_str(chats.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let chats = chats["chats"].as_array().unwrap();
-    assert_eq!(chats.len(), 2);
-    assert!(chats.iter().any(|chat| chat["id"] == created_id));
+    assert_eq!(chats.len(), 1, "the one made; opening the app is no chat");
+    assert_eq!(chats[0]["id"], created_id);
 
     let owner_auth = format!("Authorization: Bearer {owner}\r\n");
     let owner_on_client_surface = raw(
@@ -4985,7 +4985,7 @@ impl PhoneRuntime {
 
     /// A plain chat of this runtime that has had one finished turn.
     async fn plain_chat(&self) -> String {
-        let session = self._host.call("summary", json!({})).await.unwrap()["session"]["id"]
+        let session = self._host.call("new_session", json!({})).await.unwrap()["session"]["id"]
             .as_str()
             .unwrap()
             .to_string();
@@ -5866,6 +5866,49 @@ async fn a_phone_is_told_a_turn_stopped_halfway_can_go_on() {
             .await;
         assert_eq!(stopped["status"], "completed", "{stopped}");
         let stopped = settled(phone, &chat, "Hold this turn.").await;
-        assert_eq!(stopped["canContinue"], false, "{stopped}");
+        assert_eq!(stopped["canContinue"], true, "{stopped}");
+    }
+}
+
+#[tokio::test]
+async fn an_id_nobody_knows_is_answered_and_never_drops_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = Tokens::in_store(dir.path());
+    let phone = tokens
+        .issue_external_client("Owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap();
+    let (_runtime, served) = ArkUi::new(app(dir.path()))
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let mut answers = Vec::new();
+    for (method, path) in [
+        ("GET", "chats/nope"),
+        ("GET", "chats/unsaid-nope"),
+        ("GET", "chats/agent:nope:nope"),
+        ("GET", "chats/agent:broken"),
+        ("GET", "chats/nope/results/nope"),
+        ("GET", "agents/nope/nope/conversations"),
+        ("GET", "authorizations/nope"),
+        ("DELETE", "authorizations/nope"),
+        ("POST", "authorizations/nope/code"),
+        ("POST", "connections/nope/authorizations"),
+        ("DELETE", "connections/nope"),
+        ("GET", "push/resolve/nope"),
+    ] {
+        let request = format!(
+            "{method} /client/v1/{path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\n\r\n",
+            served.port, phone.token
+        );
+        let response = raw(served.port, request).await;
+        let status = response.split(' ').nth(1).unwrap_or("dropped").to_string();
+        answers.push(format!("{method} {path} {status}"));
+    }
+    // 503: this runtime has no account connections at all, whatever the id.
+    let answered = |answer: &String| !answer.ends_with("dropped") && !answer.ends_with(" 500");
+    assert!(answers.iter().all(answered), "{answers:#?}");
+    for answer in &answers[..4] {
+        assert!(answer.ends_with(" 404"), "{answers:#?}");
     }
 }

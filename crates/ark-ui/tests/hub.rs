@@ -1371,7 +1371,7 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         .call("hub_agents", json!({ "origin": "elsewhere" }))
         .await
         .unwrap();
-    let location = laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    let location = laptop.call("new_session", json!({})).await.unwrap()["location"].clone();
     let session = location["session"].as_str().unwrap().to_string();
     as_hub
         .call("chat_read", json!({ "session": session }))
@@ -4211,5 +4211,53 @@ async fn with_one_computer_off_the_phone_reads_the_other() {
             .iter()
             .all(|c| c["updatedAt"] != "1970-01-01T00:00:00Z"),
         "{chats}"
+    );
+}
+
+/// The chats written in a runtime's store, empty ones included.
+fn stored_chats(store: &Path) -> Vec<Value> {
+    let ark = Ark::builder()
+        .store_root(store)
+        .provider(Arc::new(MockProvider::new("m", vec![])))
+        .build()
+        .unwrap();
+    ark.engine().store.list_sessions(None).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn joining_a_computer_and_opening_its_documents_store_no_chat() {
+    let a = anchored().await;
+    let store = a._dirs[1].path();
+    let rows = a
+        .hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .cloned()
+        .unwrap_or_else(|| panic!("the computer's agent is listed: {rows}"));
+    let folder = json!({ "project": row["project"], "place": row["place"], "search": "" });
+    let found = a.hub.owner.call("folder_documents", folder).await.unwrap();
+    assert_eq!(found["documents"], json!([]), "{found}");
+    let here = json!({ "project": a.location["project"], "search": "" });
+    a.laptop.call("folder_documents", here).await.unwrap();
+    assert_eq!(stored_chats(store), Vec::<Value>::new());
+    // The anchor is still the runtime's own: the same one when asked again.
+    let again = a
+        .as_hub
+        .call("hub_agents", json!({ "origin": "elsewhere" }))
+        .await
+        .unwrap();
+    assert_eq!(again[0]["session"], a.session.as_str());
+    let window = a.laptop.call("summary", json!({})).await.unwrap();
+    assert_ne!(
+        window["location"]["session"],
+        a.session.as_str(),
+        "never the chat the person's window stands on"
     );
 }

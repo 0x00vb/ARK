@@ -332,7 +332,7 @@ async function fixture(run, { viewport = { width: 1100, height: 760 }, scheme = 
       window.started = [];
       window.answers = [];
       window.ark.view({ id: "agent-chat", agentConversation: true, title: "Agent", render() { return {}; } });
-      window.ark.newAgent({ assistant: false, open() {}, start(message) {
+      window.ark.newAgent({ assistant: false, open({ location }) { window.asked = { ...location }; }, start(message) {
         window.started.push(message);
         return new Promise((ok, no) => window.answers.push({ ok, no }));
       } });
@@ -373,6 +373,20 @@ const dropFile = (page) => page.evaluate(async () => {
   const main = document.querySelector(".main");
   for (const kind of ["dragenter", "dragover", "drop"]) main.dispatchEvent(new DragEvent(kind, { dataTransfer: data, bubbles: true, cancelable: true }));
 });
+
+for (const width of [1180, 390]) test(`one example repeats every week, fills the box and sends nothing, and fits at ${width}px`, () => fixture(async (page) => {
+  await first(page).waitFor();
+  const weekly = examples(page).nth(2);
+  assert.equal(await weekly.innerText(), "Every Monday, write my shop’s post");
+  await weekly.click();
+  assert.equal(await box(page).inputValue(), "Every Monday, write my shop’s post");
+  assert.equal((await started(page)).length, 0, "the person sends it");
+  // As long as it would be in Spanish.
+  await weekly.evaluate((el) => { el.textContent = "Todos los lunes, escribí la publicación de mi negocio"; });
+  const at = await weekly.boundingBox();
+  assert.ok(at.x >= 0 && at.x + at.width <= width, JSON.stringify(at));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}, { viewport: { width, height: 844 } }));
 
 test("with no agent: one question, the message box focused, three examples and nothing else", () => fixture(async (page) => {
   await first(page).waitFor();
@@ -544,17 +558,23 @@ test("a failed send holds the screen only while its words are there", () => fixt
   await first(page).waitFor({ state: "hidden" });
 }));
 
-for (const [name, write] of [["compose", (page) => page.evaluate(() => window.ark.compose("Hello"))], ["New chat", (page) => page.evaluate(() => { void window.ark.newSession("a"); })]]) {
-  for (const from of ["the first screen", "a view"]) {
-    test(`${name} from ${from} shows the chat's box, not the first screen over it`, () => fixture(async (page) => {
-      await first(page).waitFor();
-      if (from === "a view") await openOther(page);
-      await write(page);
-      await page.locator("#input").waitFor({ state: "visible" });
-      assert.equal(await first(page).isVisible(), false);
-      if (name === "compose") assert.equal(await page.locator("#input").inputValue(), "Hello");
-    }));
-  }
+for (const from of ["the first screen", "a view"]) {
+  test(`compose from ${from} puts the words in the first screen's box`, () => fixture(async (page) => {
+    await first(page).waitFor();
+    if (from === "a view") await openOther(page);
+    await page.evaluate(() => window.ark.compose("Hello"));
+    assert.equal(await box(page).isVisible(), true);
+    assert.equal(await box(page).inputValue(), "Hello");
+    assert.equal(await page.locator("#input").isVisible(), false);
+  }));
+  test(`New chat in a folder from ${from} makes an agent there`, () => fixture(async (page) => {
+    await first(page).waitFor();
+    if (from === "a view") await openOther(page);
+    await page.evaluate(() => { void window.ark.newSession("a"); });
+    await page.waitForFunction(() => window.asked);
+    assert.equal(await page.evaluate(() => window.asked.project), "a");
+    assert.equal(await page.locator("#input").isVisible(), false);
+  }));
 }
 
 test("the rail's Chats button leads back to the first screen", () => fixture(async (page) => {

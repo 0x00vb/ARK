@@ -25,6 +25,13 @@ use crate::plugins::{PluginSpec, PluginStatus, Plugins};
 /// have happened.
 pub const INTERRUPTED_CALL: &str = "interrupted: the process stopped before this call finished";
 
+/// A change that was under way when its run stopped: whether it happened is unknown.
+pub fn may_have_happened(call: &ark_core::Invocation) -> bool {
+    call.risk == ark_core::RiskTier::Mutate
+        && (call.status == ark_core::InvocationStatus::Running
+            || call.error.as_deref() == Some(INTERRUPTED_CALL))
+}
+
 enum ActionAuthorization<'a> {
     Direct(bool),
     Reviewed {
@@ -62,6 +69,8 @@ pub struct Engine {
     work: Option<String>,
     /// Who makes this engine's calls ([`owned_by`](Engine::owned_by)).
     owner: Option<String>,
+    /// The task this engine's calls are made in ([`for_task`](Engine::for_task)).
+    task: Option<String>,
     /// Earlier runs of that work this one continues ([`continuing`](Engine::continuing)).
     continues: Vec<String>,
     /// What the agent said when it made the calls this engine runs ([`narrating`](Engine::narrating)).
@@ -186,6 +195,7 @@ impl Engine {
             shown: Arc::default(),
             work: None,
             owner: None,
+            task: None,
             continues: Vec::new(),
             narration: None,
             work_root: Arc::default(),
@@ -211,6 +221,7 @@ impl Engine {
             shown: self.shown.clone(),
             work: self.work.clone(),
             owner: self.owner.clone(),
+            task: self.task.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             work_root: self.work_root.clone(),
@@ -244,6 +255,7 @@ impl Engine {
             shown: self.shown.clone(),
             work: Some(work.into()),
             owner: self.owner.clone(),
+            task: self.task.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             work_root: self.work_root.clone(),
@@ -272,6 +284,20 @@ impl Engine {
     pub fn owned_by(mut self, owner: impl Into<String>) -> Engine {
         self.owner = Some(owner.into());
         self
+    }
+
+    /// This engine, making `owner`'s calls ([`owned_by`](Engine::owned_by)) in the task
+    /// `task`, which the tools are told.
+    pub fn for_task(mut self, owner: impl Into<String>, task: impl Into<String>) -> Engine {
+        self.task = Some(task.into());
+        self.owned_by(owner)
+    }
+
+    /// Tell the tools that a task is over ([`Adapter::task_ended`](ark_tools::Adapter::task_ended)).
+    pub fn task_ended(&self, task: &str, stopped: bool) {
+        for adapter in self.tools().adapters() {
+            adapter.task_ended(task, stopped);
+        }
     }
 
     /// This engine, telling the tools its work continues `works`, runs of it that stopped
@@ -927,6 +953,28 @@ impl Engine {
         Ok(art)
     }
 
+    /// Keep `bytes` as the version before of the project file `rel` (ADR 0034). `runnable`:
+    /// whether that file could be run, where known.
+    #[allow(clippy::too_many_arguments)]
+    fn keep_version(
+        &self,
+        project: &ProjectId,
+        rel: &str,
+        name: &str,
+        kind: ArtifactKind,
+        bytes: &[u8],
+        provenance: Provenance,
+        runnable: Option<bool>,
+    ) -> Result<ArtifactId, AgentError> {
+        let mut a = self.keep_bytes(project, name, kind, bytes, provenance)?;
+        a.meta = serde_json::json!({ "path": rel, "before": true });
+        if let Some(runnable) = runnable {
+            a.meta["executable"] = runnable.into();
+        }
+        self.store.put_artifact(project, &a)?;
+        Ok(a.id)
+    }
+
     /// Keep file `rel` of the project folder, as it is now, as a version before (ADR 0034): an
     /// artifact with meta `{path, before: true}` that [`Engine::restore_file`] puts back. For a
     /// change about to be made outside a call, such as a project copy brought back (ADR 0052).
@@ -944,24 +992,19 @@ impl Engine {
         };
         let name = rel.rsplit('/').next().unwrap_or(rel);
         let kind = self.detect_kind(name, &now);
-        let mut a = self.keep_bytes(
-            project,
-            name,
-            kind,
-            &now,
-            Provenance::Ingested {
-                path: rel.to_string(),
-            },
-        )?;
-        a.meta = serde_json::json!({ "path": rel, "before": true });
-        self.store.put_artifact(project, &a)?;
-        Ok(Some(a.id))
+        let runnable = ark_os::fs::runnable(&std::fs::metadata(&file)?);
+        let provenance = Provenance::Ingested {
+            path: rel.to_string(),
+        };
+        self.keep_version(project, rel, name, kind, &now, provenance, runnable)
+            .map(Some)
     }
 
     /// Put a file of the project folder back as artifact `id` holds it: a version kept before a
     /// call changed or removed the file (ADR 0034). Only when the file is still as `expect` says,
     /// else [`Restored::Changed`] and nothing is written. The file as it is now is kept first,
     /// the same way, so `undo` puts it back in turn. `undo` is `None` when there was no file.
+    /// A file that is gone comes back for its owner alone, runnable if it was.
     pub fn restore_file(
         &self,
         project: &ProjectId,
@@ -990,16 +1033,10 @@ impl Engine {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        // Whole or not at all: a program reading the file never sees half of it.
-        let tmp = file.with_file_name(format!(
-            ".ark-restore-{}-{}",
-            art.id.short(),
-            std::process::id()
-        ));
-        std::fs::write(&tmp, &bytes)?;
-        if let Err(e) = std::fs::rename(&tmp, &file) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e.into());
+        match art.meta["executable"].as_bool() {
+            Some(run) => ark_os::fs::write_back(&file, &bytes, run)?,
+            // A version an older ARK kept does not say.
+            None => ark_os::fs::write_atomic(&file, &bytes)?,
         }
         let record = serde_json::json!({ "to": art.id, "undo": undo });
         let key = format!("{}:{rel}", project.as_str());
@@ -1303,6 +1340,7 @@ impl Engine {
             .with_workspace(self.workspace_dir(project)?)
             .with_work(self.work.clone(), self.continues.clone())
             .with_owner(self.owner.clone())
+            .with_task(self.task.clone())
             .with_invocation(inv.id.as_str())
             .with_project(project.as_str())
             .with_commit_fence(fence)
@@ -1401,21 +1439,26 @@ impl Engine {
                 prod.kind
             };
             // A file's version before the call is kept, not indexed: it is not what
-            // the file says now.
-            let mut art = if prod.before {
-                self.keep_bytes(project, &prod.name, kind, &prod.bytes, provenance)?
-            } else {
-                self.ingest_bytes(project, &prod.name, kind, &prod.bytes, provenance)?
-            };
+            // the file says now. It names the file, so a front-end can put it back
+            // (ADR 0034).
+            if let (true, Some(path)) = (prod.before, &prod.path) {
+                let id = self.keep_version(
+                    project,
+                    path,
+                    &prod.name,
+                    kind,
+                    &prod.bytes,
+                    provenance,
+                    prod.runnable,
+                )?;
+                inv.produced.push(id);
+                continue;
+            }
+            let mut art = self.ingest_bytes(project, &prod.name, kind, &prod.bytes, provenance)?;
             // A snapshot of a project file names the file, so a front-end opens the
-            // file itself, as it is now. The file's version before the call names it
-            // too, so a front-end can put it back (ADR 0034).
+            // file itself, as it is now.
             if let Some(path) = prod.path {
-                art.meta = if prod.before {
-                    serde_json::json!({ "path": path, "before": true })
-                } else {
-                    serde_json::json!({ "path": path })
-                };
+                art.meta = serde_json::json!({ "path": path });
                 self.store.put_artifact(project, &art)?;
             }
             inv.produced.push(art.id);

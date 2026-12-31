@@ -116,6 +116,9 @@ pub struct RunCtx<'a> {
     /// Who makes the call: the chat, or an agent's chat (`per_agent::Owner::name`). Stable from
     /// one turn to the next, so an adapter can tell one's things from another's.
     pub owner: Option<String>,
+    /// The task this call is made in, when it is one: the adapter hears its end
+    /// ([`Adapter::task_ended`]).
+    pub task: Option<String>,
     /// Earlier work this call's work continues: runs of it that stopped before they finished.
     /// An adapter can take up a record they left open instead of making another.
     pub continues: Vec<String>,
@@ -137,6 +140,7 @@ impl<'a> RunCtx<'a> {
             workspace: None,
             work: None,
             owner: None,
+            task: None,
             continues: Vec::new(),
             invocation: None,
             project: None,
@@ -156,6 +160,11 @@ impl<'a> RunCtx<'a> {
     /// Name who makes this call.
     pub fn with_owner(mut self, owner: Option<String>) -> Self {
         self.owner = owner;
+        self
+    }
+    /// Name the task this call is made in.
+    pub fn with_task(mut self, task: Option<String>) -> Self {
+        self.task = task;
         self
     }
     /// Name the durable invocation which owns this call.
@@ -202,6 +211,8 @@ pub struct ProducedArtifact {
     /// The bytes are the file at `path` as it was before this call changed or removed it, kept
     /// so the person can put it back (ADR 0034). Not a file the call wrote.
     pub before: bool,
+    /// For a version before: whether the file could be run. `None` where not known.
+    pub runnable: Option<bool>,
 }
 
 impl ProducedArtifact {
@@ -213,6 +224,7 @@ impl ProducedArtifact {
             provenance: None,
             path: None,
             before: false,
+            runnable: None,
         }
     }
 
@@ -224,12 +236,19 @@ impl ProducedArtifact {
             provenance: None,
             path: None,
             before: false,
+            runnable: None,
         }
     }
 
     /// The bytes are the file at `path` in the project folder (relative, with `/`).
     pub fn at(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());
+        self
+    }
+
+    /// Whether the file of a version before could be run ([`ProducedArtifact::before`]).
+    pub fn runnable(mut self, runnable: Option<bool>) -> Self {
+        self.runnable = runnable;
         self
     }
 
@@ -342,6 +361,20 @@ pub trait Adapter: Send + Sync {
     /// should know about (work handed off and still under way). Default: none.
     fn continued(&self, _works: &[String]) -> Vec<String> {
         Vec::new()
+    }
+
+    /// The task `task` ([`RunCtx::task`]) is over, `stopped` when it was stopped before its
+    /// end: what was kept for it may go, and what a stopped one left running ends.
+    fn task_ended(&self, _task: &str, _stopped: bool) {}
+
+    /// `output`, a stored result of one of these actions, with what was cut out of it, for
+    /// `get_evidence`. Default: the stored result is all there is.
+    fn whole_output(
+        &self,
+        _action: &str,
+        _output: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        None
     }
 
     /// A few words on what its actions are for, shown beside their names in the tool index a
@@ -472,6 +505,15 @@ impl Registry {
         out
     }
 
+    /// A stored result as it was before it was cut ([`Adapter::whole_output`]).
+    pub fn whole_output(
+        &self,
+        action: &str,
+        output: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        self.adapter_for(action)?.whole_output(action, output)
+    }
+
     /// What the person is asked about before an action runs (see [`Adapter::prepare`]).
     pub async fn prepare(
         &self,
@@ -552,6 +594,18 @@ impl Adapter for Filtered {
         }
         self.inner.run(action, input, ctx).await
     }
+    fn whole_output(&self, action: &str, output: &serde_json::Value) -> Option<serde_json::Value> {
+        self.inner.whole_output(action, output)
+    }
+    fn continued(&self, works: &[String]) -> Vec<String> {
+        self.inner.continued(works)
+    }
+    fn task_ended(&self, task: &str, stopped: bool) {
+        self.inner.task_ended(task, stopped);
+    }
+    fn summary(&self) -> Option<&str> {
+        self.inner.summary()
+    }
 }
 
 /// Whether `action` matches a pattern: an exact name (`fs.read`), a namespace (`fs.*`) or
@@ -627,6 +681,30 @@ mod tests {
         fn read(&self, id: &ArtifactId) -> Result<Vec<u8>> {
             Err(AdapterError::ArtifactNotFound(id.to_string()))
         }
+    }
+
+    /// A method added to [`Adapter`] and forgotten by the wrapper would answer with its default
+    /// for an agent allowed only some of the actions.
+    #[test]
+    fn a_narrowed_adapter_passes_on_every_method() {
+        let methods = |head: &str| {
+            let body = include_str!("lib.rs").split_once(head).unwrap().1;
+            let mut names: Vec<&str> = body
+                .split_once("\n}\n")
+                .unwrap()
+                .0
+                .lines()
+                .filter_map(|l| l.strip_prefix("    "))
+                .filter_map(|l| l.strip_prefix("async ").unwrap_or(l).strip_prefix("fn "))
+                .filter_map(|l| l.split(['(', '<']).next())
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(
+            methods("\nimpl Adapter for Filtered {"),
+            methods("\npub trait Adapter: Send + Sync {")
+        );
     }
 
     #[tokio::test]

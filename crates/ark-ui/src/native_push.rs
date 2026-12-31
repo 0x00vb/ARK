@@ -1035,7 +1035,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn headless_restarts_reuse_the_session_but_native_open_stays_new() {
+    async fn restarts_stand_on_the_same_chat_and_store_none() {
         use crate::ArkUi;
         use ark_interact::App;
         let dir = tempfile::tempdir().unwrap();
@@ -1051,31 +1051,21 @@ mod tests {
                     .unwrap(),
             )
         };
-        let mut first_id = None;
-        for _ in 0..3 {
-            let (host, _) = ArkUi::new(app())
-                .serve_background("127.0.0.1:0")
-                .await
-                .unwrap();
-            let sessions = host.engine_for_tests().store.list_sessions(None).unwrap();
-            assert_eq!(sessions.len(), 1);
-            if let Some(first_id) = &first_id {
-                assert_eq!(&sessions[0]["id"], first_id);
+        let mut ids = Vec::new();
+        for headless in [true, true, false, false] {
+            let app = ArkUi::new(app());
+            let host = if headless {
+                app.serve_background("127.0.0.1:0").await.unwrap().0
             } else {
-                first_id = Some(sessions[0]["id"].clone());
-            }
-        }
-        for count in [2, 3] {
-            let (host, _) = ArkUi::new(app()).open().await.unwrap();
-            assert_eq!(
-                host.engine_for_tests()
-                    .store
-                    .list_sessions(None)
-                    .unwrap()
-                    .len(),
-                count
+                app.open().await.unwrap().0
+            };
+            let stored = host.engine_for_tests().store.list_sessions(None).unwrap();
+            assert!(stored.is_empty(), "a start stores no chat");
+            ids.push(
+                host.call("summary", serde_json::json!({})).await.unwrap()["session"]["id"].clone(),
             );
         }
+        assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
     }
 
     struct RefusePairing;

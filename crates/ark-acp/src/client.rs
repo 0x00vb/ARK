@@ -492,6 +492,12 @@ impl Turn {
         match u["sessionUpdate"].as_str().unwrap_or("") {
             "agent_message_chunk" => {
                 if let Some(t) = u["content"]["text"].as_str() {
+                    // What it says reaches the person as it writes; after a call, a new
+                    // paragraph.
+                    let gap = self.since_tool.is_empty() && !self.text.is_empty();
+                    (job.on_event)(HarnessEvent::TextDelta {
+                        text: format!("{}{t}", if gap { "\n\n" } else { "" }),
+                    });
                     self.text.push_str(t);
                     self.since_tool.push_str(t);
                 }
@@ -912,6 +918,42 @@ impl Tail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_it_says_reaches_the_person_as_it_writes() {
+        let root = std::env::temp_dir();
+        let keep = |_: Value| {};
+        let said = std::sync::Mutex::new(String::new());
+        let on_event = |e: HarnessEvent| {
+            if let HarnessEvent::TextDelta { text } = e {
+                said.lock().unwrap().push_str(&text);
+            }
+        };
+        let job = WorkerJob {
+            brief: "Fix it",
+            folder: &root,
+            model: None,
+            approvals: None,
+            allow_mutate: false,
+            cancel: ark_runtime::cancel::CancelToken::new(),
+            kept: None,
+            keep: &keep,
+            on_event: &on_event,
+        };
+        let mut turn = Turn::new(&root, "Fake", false);
+        let chunk =
+            |t: &str| json!({ "sessionUpdate": "agent_message_chunk", "content": { "text": t } });
+        turn.update(&chunk("I will "), &job);
+        turn.update(&chunk("look."), &job);
+        turn.update(
+            &json!({ "sessionUpdate": "tool_call", "toolCallId": "a", "kind": "read" }),
+            &job,
+        );
+        turn.update(&chunk("Found it."), &job);
+
+        assert_eq!(*said.lock().unwrap(), "I will look.\n\nFound it.");
+        assert_eq!(turn.answer(), "Found it.");
+    }
 
     #[tokio::test]
     async fn grok_rejects_unknown_permission_shapes_before_approval() {

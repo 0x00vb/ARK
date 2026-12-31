@@ -101,7 +101,7 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   function eventButton(event, extra = {}) {
     const words = options.words ? options.words(event) : [event.count ? `${event.count} times` : event.all_day ? 'All day' : time(event.start_ms, false), event.state === 'planned' ? '' : STATES[event.state]].filter(Boolean).join(', ');
     const button = h('button.cal-event', {
-      type: 'button', 'data-state': event.state, 'data-delivery': event.delivery, 'data-count': event.count, 'aria-label': [event.title, words].filter(Boolean).join(', '), title: event.title, ...extra,
+      type: 'button', 'data-event': event.id, 'data-state': event.state, 'data-delivery': event.delivery, 'data-count': event.count, 'aria-label': [event.title, words].filter(Boolean).join(', '), title: event.title, ...extra,
       onclick: () => { if (options.select) options.select(event, button); else { selected = event; draw(); } },
     }, options.face?.(event) || h('span.cal-dot', { 'aria-hidden': 'true' }),
       h('span.cal-event-title', event.title),

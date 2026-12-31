@@ -126,6 +126,8 @@ pub(crate) enum Sent {
     Started,
     /// A turn was running or others waited: it starts a later turn, in order.
     Queued,
+    /// Queued behind a wait for a usage limit, with the line that says so.
+    Held(String),
 }
 
 impl Sent {
@@ -133,6 +135,7 @@ impl Sent {
         match self {
             Sent::Started => json!({ "started": true }),
             Sent::Queued => json!({ "queued": true }),
+            Sent::Held(line) => json!({ "queued": true, "waiting": line }),
         }
     }
 }
@@ -169,9 +172,19 @@ impl Host {
             self.queue_message(&session, &m)?;
             // Messages waited for a turn that has ended: the oldest starts now.
             if !conv.is_running() {
+                // Another model chosen with the message ends a wait for a usage limit.
+                if !m.model.is_empty() && self.limit_line(&session).is_some() {
+                    let mut ix = conv.ix.lock().await;
+                    ix.switch_model(&m.model)?;
+                    conv.note(&ix);
+                }
                 self.drain_locked(&session).await;
             }
-            return Ok(Sent::Queued);
+            // Held by a usage limit, it says so, as the turn before it does.
+            return Ok(match self.limit_line(&session) {
+                Some(line) => Sent::Held(line),
+                None => Sent::Queued,
+            });
         }
         self.start_message(conv, m).await?;
         Ok(Sent::Started)
@@ -258,6 +271,53 @@ impl Host {
         Ok(())
     }
 
+    /// What goes on with a turn a usage limit ended: before anything written meanwhile.
+    pub(super) fn queue_first(&self, session: &str, text: &str, ask: bool) -> anyhow::Result<()> {
+        let mut item = Message {
+            text: text.to_string(),
+            ask,
+            model: String::new(),
+            mode: None,
+            images: Value::Null,
+            request: None,
+            queue: true,
+        }
+        .item();
+        item["continuation"] = json!(true);
+        self.edit_queue(session, |items| {
+            items.retain(|i| i["continuation"] != json!(true));
+            items.insert(0, item);
+        })
+    }
+
+    pub(super) fn drop_continuation(&self, session: &str) -> anyhow::Result<()> {
+        self.edit_queue(session, |items| {
+            items.retain(|i| i["continuation"] != json!(true));
+        })
+    }
+
+    fn edit_queue(&self, session: &str, edit: impl FnOnce(&mut Vec<Value>)) -> anyhow::Result<()> {
+        self.engine
+            .store
+            .transact_records::<_, anyhow::Error>("", |tx| {
+                let mut items = tx
+                    .get_record(QUEUE, session)?
+                    .and_then(|v| v["items"].as_array().cloned())
+                    .unwrap_or_default();
+                edit(&mut items);
+                if items.is_empty() {
+                    tx.delete_record(QUEUE, session)?;
+                } else {
+                    tx.put_record(
+                        QUEUE,
+                        session,
+                        &json!({ "session": session, "items": items }),
+                    )?;
+                }
+                Ok(())
+            })
+    }
+
     /// The oldest waiting message of `session` has started or failed: it leaves the queue.
     fn drop_oldest(&self, session: &str) -> anyhow::Result<()> {
         self.engine
@@ -293,6 +353,9 @@ impl Host {
     /// queue only once its turn started (a crash in between runs it again rather than lose
     /// it), or once it failed, kept in the chat as a failed turn.
     async fn drain_locked(self: &Arc<Self>, session: &str) {
+        if self.limit_holds(session) {
+            return;
+        }
         let oldest = match self.queue_items(session) {
             Ok(items) => items.into_iter().next(),
             Err(error) => {
@@ -356,6 +419,9 @@ impl Host {
             .filter_map(|v| v["session"].as_str().map(str::to_string))
             .collect();
         for session in sessions {
+            if self.limit_line(&session).is_some() {
+                self.watch_limit(session.clone());
+            }
             self.start_queued(&session).await;
         }
         Ok(())

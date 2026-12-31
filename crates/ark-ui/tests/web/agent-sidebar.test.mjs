@@ -176,7 +176,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         control.calendarCalls = [...(control.calendarCalls || []), { project, ...input }];
         if (control.silent === project) throw Error("That computer is not answering");
         if (control.crowded && input.to_ms - input.from_ms > control.crowded) throw Error("Calendar has more than 1000 occurrences; choose a shorter period");
-        return { events: structuredClone((control.calendars?.[project] || []).filter((e) => Date.parse(e.start) < input.to_ms && Date.parse(e.end) > input.from_ms)) };
+        const answer = { events: structuredClone((control.calendars?.[project] || []).filter((e) => Date.parse(e.start) < input.to_ms && Date.parse(e.end) > input.from_ms)) };
+        return control.holdCalendar ? control.holdCalendar.then(() => answer) : answer;
       }
       return resource({
       ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
@@ -651,6 +652,20 @@ test("Search lists agents' chats, a running one too, and nothing from a hidden f
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
 }, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
 
+// An agent's chat in a folder is also one of that folder's chats, and its finished work is a row of
+// its own. Either one opened it as ARK's, with the box writing to ARK.
+for (const [from, words] of [["the folder's chats", "chapter one"], ["finished work", "quantities"]]) {
+  test(`Search opens an agent's chat as the agent's, found by ${from}`, () => fixture(async (page, { control, emit }) => {
+    control.attention = { notes: [], away: [], items: [{ id: "finished/t1/1", kind: "finished", project: "b", title: "Count them", agent: "Writer", line: "Done", at_ms: now, done: { chat: "default-Writer", said: "quantities counted", files: [], seen: true } }] };
+    await emit({ kind: "attention" });
+    await page.waitForTimeout(400);
+    await searchRows(page);
+    await page.locator(".palette-input").fill(words);
+    await page.keyboard.press("Enter");
+    await page.getByText("Chat with Writer default-Writer", { exact: true }).waitFor({ timeout: 4000 });
+  }, { conversations: searchConversations, general: [{ id: "default-Writer", title: "Chapter one", turns: 2, updated_at: iso(0), project: "b", project_name: "Folder B" }] }));
+}
+
 // An agent on another computer keeps its chats there, and this computer has no record of them. Search
 // lists them by name and opens one there; it said "Some results are not available" before.
 test("Search lists an agent on another computer and opens its chat there", () => fixture(async (page, { control }) => {
@@ -839,12 +854,13 @@ test("the Terminal of an agent on another computer names the agent and that comp
   assert.deepEqual(control.terminals.map(({ place, agent }) => ({ place, agent })), [{ place: "laptop", agent: "Scout" }]);
 }, { agents: [...agentRows(3), farScout()], held: farHeld }));
 
-test("Search in an app with only its agents lists their chats and no ARK chats", () => fixture(async (page) => {
+test("Search in an app with only its agents lists their chats and the old ones that have no agent", () => fixture(async (page) => {
   await page.evaluate(() => { window.ark.newAgent({ assistant: false, open() {} }); window.ark.refreshSidebar(); });
   await page.waitForFunction(() => !document.querySelector('#agents [data-key="ark"]'));
   const titles = await searchRows(page);
   assert.ok(titles.includes("Chapter two"), `${titles}`);
-  assert.ok(!titles.includes("First draft"), `no ARK chats without ARK: ${titles}`);
+  assert.ok(titles.includes("First draft"), `an old chat stays readable: ${titles}`);
+  assert.ok(!titles.includes("ARK"), `${titles}`);
 }, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
 
 test("the list is one tab stop: arrows by tile row, Home, End, typeahead and the menu key", () => fixture(async (page) => {
@@ -923,6 +939,18 @@ for (const theme of [null, "dark"]) test(`a board item shows its status and owne
   assert.equal(await panel.getByText("censu-cmo", { exact: true }).count(), 0, "no id where the name is");
   await shot(page, `board-item${theme ? `-${theme}` : ""}`);
 }, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Analize marketing and content creation guidelines", state: "todo", owner: "censu-cmo", tasks: [], log: [{ by: "chat", text: "Added", at_ms: now - HOUR }] }], tasks: {}, agents: [{ name: "censu-cmo", title: "Censu CMO", look: "pearl", role: "marketing" }] }, theme }));
+
+for (const width of [1180, 390]) for (const theme of [null, "dark"]) test(`a ticket whose task has not started says why, not "Queued" (${width}${theme ? ", dark" : ""})`, () => fixture(async (page) => {
+  const words = 'Next, after "Draft the January plan"';
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Write the menu" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Open task" }).click();
+  const line = page.locator(".bd-detail .bd-p-busy");
+  await line.waitFor();
+  assert.equal(await line.innerText(), words);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "no sideways scroll");
+  await shot(page, `ticket-next-${width}${theme ? "-dark" : "-light"}`);
+}, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Write the menu", state: "todo", owner: "leo", tasks: ["t-2"], log: [] }], tasks: { "t-2": { owner: "leo", state: "queued", objective: "Write the menu", waits: 'Next, after "Draft the January plan"', view: { word: 'Next, after "Draft the January plan"', tone: "muted", live: true }, outputs: [] } }, agents: [{ name: "leo", title: "Leo", look: "pearl", role: "menus" }] }, theme, width }));
 
 test("ark.rail and ark.projectSection are gone with a named error", () => fixture(async (page) => {
   const result = await page.evaluate(() => ["rail", "projectSection"].map((name) => {
@@ -1634,6 +1662,17 @@ test("agents of one project in their own folders: a picked folder shows only its
   assert.equal(await page.locator(".sched-row.dim").count(), 0, "no row reads as a deleted agent's");
 }, { agents: ownFolders(), scheds: { p: [sched("s-1", "Engineer", "Review the booking page"), sched("s-2", "Ceo", "Plan the launch"), sched("s-3", "Fre", "Count the orders")] } }));
 
+test("a task with a helper of its own is not a deleted agent's: it reads as scheduled and can run now", () => fixture(async (page) => {
+  await openSchedules(page);
+  const row = page.locator(".sched-row", { hasText: "Count the orders" });
+  await row.waitFor();
+  assert.doesNotMatch(await row.innerText(), /deleted/);
+  assert.equal(await page.locator(".sched-row.dim").count(), 0);
+  await row.click();
+  await page.getByRole("button", { name: "More" }).click();
+  assert.equal(await page.getByRole("menuitem", { name: "Run now" }).isDisabled(), false);
+}, { scheds: { a: [sched("s-1", "count-the-orders", "Count the orders", { own_agent: true })] } }));
+
 test("a folder of this computer that keeps failing is named after a few quiet tries, never shown as no schedules", () => fixture(async (page, { control }) => {
   control.silent = "b";
   await openSchedules(page);
@@ -2092,6 +2131,23 @@ test("a month leaves a daily schedule to Week and Day", () => fixture(async (pag
   assert.equal(await daily.count(), 0);
   await day.locator(".cal-date").click();
   await daily.waitFor();
+}, { scheds: twoFolders() }));
+
+test("focus goes back to the event when the calendar was drawn again under the editor", () => fixture(async (page, { control }) => {
+  control.calendars = calendars();
+  const day = await tomorrow(page);
+  let release;
+  control.holdCalendar = new Promise((done) => { release = done; });
+  await day.locator(".cal-date").click();
+  const event = day.locator(".cal-event", { hasText: "Sum up the week" });
+  await event.click();
+  await panel(page).locator("textarea").waitFor();
+  const before = await event.elementHandle();
+  release();
+  await page.waitForFunction((button) => !button.isConnected, before);
+  await page.keyboard.press("Escape");
+  await panel(page).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement?.title), "Sum up the week");
 }, { scheds: twoFolders() }));
 
 test("a schedule opens the list's own editor from the calendar, and an empty hour makes one at that time", () => fixture(async (page, { control }) => {
@@ -3799,3 +3855,12 @@ for (const width of [1180, 390]) test(`a row says its agent waits for a command,
     await page.waitForFunction(() => window.kept.isConnected && window.kept.textContent === "Waiting for a command, 5 min", null, { timeout: 8000 });
   }, { width, coarse: width === 390, agents: team });
 });
+
+// A card whose run has no chat to go to opens in the board's place.
+test("a ticket on a chat's board says until when a limited task waits", () => fixture(async (page) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Sort the orders" }).click();
+  const said = page.locator(".bd-detail .bd-panel .bd-p-busy");
+  await said.waitFor();
+  assert.equal(await said.textContent(), "Waiting for Claude, until 03:20");
+}, { board: { boards: [{ id: "bd", goal: "Week" }], items: [{ id: "w1", board: "bd", title: "Sort the orders", state: "doing", tasks: ["t1"] }], tasks: { t1: { state: "queued", waits: "Waiting for Claude, until 03:20", view: { ended: false, working: false }, outputs: [] } }, agents: [] } }));

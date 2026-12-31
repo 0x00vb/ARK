@@ -301,6 +301,8 @@ pub struct Harness {
     /// State-changing calls an earlier run of the same work had under way when it stopped
     /// (see [`Harness::cut_short`]).
     cut_short: Vec<Invocation>,
+    /// See [`Harness::checks_cut_short`].
+    checks_cut_short: bool,
     execution_mode: ExecutionMode,
 }
 
@@ -411,6 +413,7 @@ impl Harness {
             skills: None,
             done_before: Vec::new(),
             cut_short: Vec::new(),
+            checks_cut_short: false,
             execution_mode: ExecutionMode::Manual,
         }
     }
@@ -452,6 +455,28 @@ impl Harness {
             .filter(|i| i.risk == RiskTier::Mutate)
             .collect();
         self
+    }
+
+    /// For work that goes on with nobody there: a [`cut_short`](Self::cut_short) change is
+    /// the model's to check. It is not run until something was read in this run; then it runs
+    /// as any other call. An action that asks at every call still asks the person.
+    pub fn checks_cut_short(mut self) -> Self {
+        self.checks_cut_short = true;
+        self
+    }
+
+    fn model_checks(&self, desc: &ark_core::ActionDescriptor) -> bool {
+        self.checks_cut_short && !desc.ask_each_time && !desc.once_a_turn
+    }
+
+    /// Why a change that was cut short is not run now. One the model checks waits until it has
+    /// read something. Any other is asked of the person until they allow it once; with no one to
+    /// ask, it is never run again on its own: only the person can tell whether it happened.
+    fn cut_refusal(&self, cut: bool, again: bool, looked: bool) -> Option<&'static str> {
+        if cut && !again && !looked {
+            return Some(CHECK_FIRST_NOTE);
+        }
+        (again && self.approvals.is_none()).then_some(CUT_SHORT_NOTE)
     }
 
     /// Offer the `present` tool: the front-end can show things beside the conversation (a
@@ -1252,6 +1277,7 @@ impl Harness {
 
             noted = false;
             asked_again = false;
+            let silent = !ran_calls && completion.content.trim().is_empty();
             ran_calls = true;
             narrated_calls |= !completion.content.trim().is_empty();
             let closes = completion.tool_calls.iter().any(|c| {
@@ -1422,11 +1448,10 @@ impl Harness {
                     round.push(Message::tool_result(call, REPEATED_FAILURE_NOTE));
                     continue;
                 }
-                // Asked of the person until they allow it once; with no one to ask, it is never
-                // run again on its own: only the person can tell whether it happened.
-                let again = desc.risk == RiskTier::Mutate && cut_short.contains(&digest);
-                if again && self.approvals.is_none() {
-                    round.push(Message::tool_result(call, CUT_SHORT_NOTE));
+                let cut = desc.risk == RiskTier::Mutate && cut_short.contains(&digest);
+                let again = cut && !self.model_checks(&desc);
+                if let Some(note) = self.cut_refusal(cut, again, tally.observed.is_some()) {
+                    round.push(Message::tool_result(call, note));
                     continue;
                 }
                 let standing = match &self.standing {
@@ -1668,12 +1693,11 @@ impl Harness {
                         idle_steps: stall,
                         stopped: false,
                     });
-                    round.push(Message::user(
-                        "You have gathered no new evidence for several steps. Either call load_action(name) \
-                         and then a concrete action to produce evidence, or stop now and give your best \
-                         grounded answer. Do not repeat discovery calls you have already made.",
-                    ));
+                    round.push(Message::user(STALL_NOTE));
                 }
+            }
+            if silent {
+                round.push(Message::user(SILENT_NOTE));
             }
             ws.push_round(round);
             retrieved.push(round_retrieved);
@@ -2605,7 +2629,7 @@ impl Harness {
                 });
                 match engine.store.resolve_invocation(project, &inv_ref)? {
                     None => Ok(format!("no invocation matching `{inv_ref}`.")),
-                    Some(inv) => Ok(crate::evidence::extract(&inv.output, &q)),
+                    Some(inv) => Ok(crate::evidence::read(&engine.tools(), &inv, &q)),
                 }
             }
             catalog::SEARCH_EVIDENCE => {
@@ -3617,10 +3641,17 @@ const REPAIR_NOTE: &str = "Your last reply could not be used, so nothing ran. Se
 
 const DONE_BEFORE_NOTE: &str = "not run again: this exact change already ran before the work was interrupted, so running it again would make it twice. Its result";
 const CUT_SHORT_NOTE: &str = "not run: this exact change was under way when the work was interrupted, so it may already have happened, and only the person can tell. Do not try it again; say in your answer that it was cut short and may need to be checked.";
+const CHECK_FIRST_NOTE: &str = "not run yet: this exact change was under way when the work was interrupted, so it may already have happened. Read what it would have changed first; call it again only if it did not happen.";
 const REPEATED_CHANGE_NOTE: &str = "not run: this exact call already ran twice in this task, with the results above. Running it again gives the same result. Change the input to fix what went wrong (for a program, fix the error it reported), or answer from what you have.";
 const REPEATED_FAILURE_NOTE: &str = "not run: this exact call already failed twice in this turn. ARK already gave it one retry. Use a different tool or input, or answer from what you know.";
 
 const ANNOUNCED_NOTE: &str = "Your reply says what you will do next, but it called no tool, so nothing was done and the turn would end here. Do it now by calling the tool. If the work is already done or cannot be done, reply with the final answer only.";
+
+const STALL_NOTE: &str = "You have gathered no new evidence for several steps. Either call load_action(name) and then a concrete action to produce evidence, or stop now and give your best grounded answer. Do not repeat discovery calls you have already made.";
+
+/// Sent once a turn, with the results of its first calls when they came with no words: a model
+/// that starts silent stays silent (3 of 6 live jobs, 2026-12-31). It costs no call of its own.
+const SILENT_NOTE: &str = "The person sees no words from you yet. If you can answer now, just answer. If you go on, your next reply starts with one or two sentences for them, in their language and before the calls: what you found and what you will do. Then again whenever something changes. This note is from ARK: do not mention it.";
 
 /// Note nudges in a turn, each after a step that ran a call.
 const MAX_NOTE_NUDGES: u32 = 8;
@@ -3643,11 +3674,10 @@ pub fn reads_as_note(text: &str) -> bool {
     }
 }
 
-/// The default step limit of a turn the person is present for, and of work started from a
-/// chat. Scheduled runs have [`UNATTENDED_STEPS`] as a ceiling, beside limits on
-/// time, tokens and model calls (ADR 0154).
-pub const DEFAULT_STEPS: usize = 40;
-pub const UNATTENDED_STEPS: usize = 200;
+/// The step limit where no budget sets one: only against a loop the stall guard misses, far
+/// above real use. Work that progresses goes on; an unattended run is bounded by time, tokens
+/// and model calls (ADR 0154).
+pub const DEFAULT_STEPS: usize = 1_000;
 
 /// The longest one-line reply that reads as a note on the steps (ADR 0051 measured them at 39
 /// to 205 characters).

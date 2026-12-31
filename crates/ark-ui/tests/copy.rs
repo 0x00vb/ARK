@@ -830,10 +830,11 @@ fn keep_before_keeps_a_file_and_refuses_one_outside() {
         .get_artifact(&project.id, &id)
         .unwrap()
         .unwrap();
-    assert_eq!(
-        art.meta,
-        serde_json::json!({ "path": "notes/a.md", "before": true })
-    );
+    let mut meta = serde_json::json!({ "path": "notes/a.md", "before": true });
+    if cfg!(unix) {
+        meta["executable"] = false.into();
+    }
+    assert_eq!(art.meta, meta);
     assert_eq!(art.name, "a.md");
     assert_eq!(engine.keep_before(&project.id, "none.md").unwrap(), None);
     assert!(engine.keep_before(&project.id, "link").is_err());

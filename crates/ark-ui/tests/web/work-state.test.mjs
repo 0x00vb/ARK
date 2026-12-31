@@ -28,7 +28,7 @@ const ARK_WORKING = `${ARK} .agent-mark[data-mark="working"]`;
 const ARK_ASKING = `${ARK} .agent-mark[data-mark="asking"]`;
 const markShown = (page) => page.locator(`${ARK} .agent-mark`).evaluateAll((marks) => marks.filter((mark) => getComputedStyle(mark).display !== "none").map((mark) => mark.dataset.mark));
 
-async function fixture(run, { detached = false, empty = false, coarse = false, remote = false, chosenMode = false, places = { here: "This computer", places: [] } } = {}) {
+async function fixture(run, { empty = false, coarse = false, remote = false, chosenMode = false, places = { here: "This computer", places: [] } } = {}) {
   const projects = [{ id: "a", name: "Operations", current: true }, { id: "b", name: "Writing", current: false }];
   const sessions = ["chat-a", "chat-b"].map((id, i) => ({ id, title: i ? "Supplier comparison" : "Quarterly review", turns: 1, updated_at: Date.now(), working: i === 1, participants: i ? ["Editor", "Lead", "Reader", "Writer"] : [] }));
   let summary = { name: "ARK", tagline: "", model: "mock", grants: [], project: projects[0], session: sessions[0], location: { runtime: "fixture", project: "a", session: "chat-a" }, execution_mode: chosenMode ? "manual" : "auto", execution_mode_revision: chosenMode ? 1 : 0 };
@@ -60,7 +60,6 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
       summary = { ...summary, execution_mode: params.mode, execution_mode_revision: summary.execution_mode_revision + 1 };
       return summary;
     }
-    if (method === "chat_read") return { summary: { ...summary, session: sessions[1], location: { ...summary.location, session: "chat-b" } }, transcript: [], approvals: approvals.filter(a => a.session === "chat-b"), running: null };
     if (method === "transcript") {
       if (holdRead) { readStarted(); await new Promise(resolve => { releaseRead = resolve; }); holdRead = false; }
       return [];
@@ -103,7 +102,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
   page.setDefaultTimeout(7000);
   watchErrors(page, errors);
   try {
-    await page.goto(`http://127.0.0.1:${server.address().port}/index.html${detached ? "?detached=chat-b" : ""}`);
+    await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     await page.locator(ARK_WORKING).waitFor();
     await run(page, { modeCalls, sendCalls, modelCalls, emit, show: id => { summary = { ...summary, session: sessions.find(s => s.id === id), location: { ...summary.location, session: id } }; emit({ kind: "summary", summary }); }, request, snapshot: items => { approvals = items; }, assign: (id, names) => { sessions.find(session => session.id === id).participants = names; }, hold: () => { holdRead = true; }, reading, release: () => releaseRead() });
     assert.deepEqual(errors, []);
@@ -142,21 +141,6 @@ test("pending decisions take precedence over work on ARK's tile, resolve and rec
   await page.locator(ARK_WORKING).waitFor();
   assert.equal(await page.locator(ARK_ASKING).count(), 0);
 }));
-
-test("detached chat decisions survive snapshot reload and clear when answered", () => fixture(async (page, { emit, request, snapshot }) => {
-  snapshot([request]);
-  await page.reload();
-  await page.locator(ARK_ASKING).waitFor();
-  emit({ kind: "approval_closed", id: request.id, session: request.session });
-  await page.locator(ARK_WORKING).waitFor();
-  assert.equal(await page.locator(ARK_ASKING).count(), 0);
-}, { detached: true }));
-
-test("detached snapshot keeps pending decisions from other chats", () => fixture(async (page, { request, snapshot }) => {
-  snapshot([{ ...request, session: "chat-a", chat: "Quarterly review" }]);
-  await page.reload();
-  await page.locator(ARK_ASKING).waitFor();
-}, { detached: true }));
 
 test("a late snapshot cannot restore Working after a newer disconnect", () => fixture(async (page, { emit, hold, reading, release }) => {
   hold();

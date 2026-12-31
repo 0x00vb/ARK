@@ -3989,6 +3989,25 @@ async fn an_answer_in_the_last_moment_stands() {
     assert!(o.task(&id).unwrap().missed.is_empty());
 }
 
+/// `/task answer <task> always` and an old client, for a command written for one time.
+#[tokio::test]
+async fn always_for_a_one_off_command_is_refused_and_the_task_still_asks() {
+    let (_dir, o, id) = moves_fixture().await;
+    let mut request = open_question().request;
+    request.action = "process.start".into();
+    request.input = serde_json::json!({ "command": "git status; df -h" });
+    o.inner.move_task(&id, TaskEvent::Start, |_| {}).unwrap();
+    let (_, mut answer) = o.inner.ask(&id, "first", &request).await;
+    let refused = o.answer(&id, ApprovalDecision::AllowAlways).unwrap_err();
+    assert!(
+        refused.to_string().contains("cannot be always allowed"),
+        "{refused}"
+    );
+    assert!(answer.try_recv().is_err());
+    o.answer(&id, ApprovalDecision::AllowOnce).unwrap();
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::AllowOnce);
+}
+
 #[tokio::test]
 async fn a_question_for_work_from_another_computer_closes_too() {
     let (_dir, o, id) = moves_fixture().await;
@@ -4195,4 +4214,79 @@ async fn a_record_without_unanswered_questions_loads() {
     assert!(stored.get("missed").is_none());
     let read: TaskRecord = serde_json::from_value(stored).unwrap();
     assert!(read.missed.is_empty());
+}
+
+/// A message a client sent, whose run died inside a command: it goes on, as other work does.
+#[tokio::test]
+async fn a_sent_message_cut_in_a_command_by_a_restart_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(BlockingWorkProvider {
+        calls: Default::default(),
+        entered: Default::default(),
+        released: tokio::sync::Semaphore::new(1),
+    });
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider.clone())
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("project", "test").unwrap();
+    let models = Arc::new(
+        crate::Models::builder()
+            .default_model("blocked")
+            .provider("blocked", provider.clone())
+            .build(),
+    );
+    let open = || {
+        Orchestrator::builder(&ark, &project)
+            .models(models.clone())
+            .build()
+            .unwrap()
+    };
+    let (id, receipt) = {
+        let o = open();
+        o.spawn(AgentSpec::new("reader")).await.unwrap();
+        let receipt = o
+            .admit_work(
+                crate::WorkTarget::Agent {
+                    name: "reader".into(),
+                },
+                TaskSpec::new("run the tests"),
+                "desktop",
+                "one",
+            )
+            .await
+            .unwrap();
+        let id = receipt.task.clone().unwrap();
+        let scope = ProjectId(o.agent("reader").unwrap().scope);
+        let mut record = o.task(&id).unwrap();
+        record.apply(TaskEvent::Start).unwrap();
+        record.attempts = 1;
+        record.started_ms = Some(1);
+        ark.engine()
+            .store
+            .put_record(
+                "orch_task",
+                &id,
+                project.id.as_str(),
+                &serde_json::json!(record),
+            )
+            .unwrap();
+        let mut call = ark_core::Invocation::new(
+            "process.start",
+            ark_core::RiskTier::Mutate,
+            serde_json::json!({"command": "cargo test"}),
+        );
+        call.status = ark_core::InvocationStatus::Running;
+        call.pid = Some(999_999);
+        call.work = Some(id.clone());
+        ark.engine().store.put_invocation(&scope, &call).unwrap();
+        (id, receipt.id)
+    };
+    let o = open();
+    o.execute_work(&receipt).unwrap();
+    let task = o.wait(&id).await.unwrap();
+    assert_eq!(task.state, TaskState::Done, "{:?}", task.error);
 }

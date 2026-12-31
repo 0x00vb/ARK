@@ -3,10 +3,12 @@
 //
 // `turns` take the shape of `chat_read`'s transcript, plus what a run that is not this chat's
 // own may need: `key` (stable per turn, so only a changed turn redraws), `note` (a line under
-// the person's message), `working: { label, since }` (still going, since a time in ms),
+// the person's message), `working: { label, since, waits? }` (still going, since a time in ms;
+// `waits`: it does nothing until what `label` says), `was` (the key it had before its run had one),
 // `status` (a muted line for a run that waits), `after` (an app's node under the reply) and
 // `author` (`{ name, avatar(size) }`: who wrote the reply, when several write in one view).
-// Two fields change in place, without drawing the turn again: `streaming` (the text being
+// A turn that goes on is added to where it is; nothing that says the same is drawn again. Two
+// fields are not part of what makes a turn another: `streaming` (the text being
 // written now) and `approvals` (questions the run waits on, as `ark:approval` brought them). A
 // question drawn here is not also in the page's tray over the composer.
 // `call(key, id)` loads a tool call's detail so its row opens; `stop()` is the chat's Stop.
@@ -170,10 +172,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   /// Questions this view has drawn, and those answered here (they stay answered when drawn again).
   const seen = new Set();
   const decided = new Set();
-  /// Questions that take the keys: "first" until the frame after they come, "held" while their card
-  /// has them, "carry" when a turn drawn again took away the card that had them. The keys follow to
-  /// the new card, until the question is answered or the person puts them somewhere else.
-  const keys = new Map();
+  /// New questions that take the keys in the frame after they come.
+  const keys = new Set();
 
   // The chat's Stop: the send button while the run goes on and nothing is typed. Typed text
   // still goes to `submit`; there is no queue.
@@ -190,7 +190,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   });
 
   function signature(turn) {
-    const { after, streaming, approvals, ...rest } = turn;
+    const { after, streaming, approvals, was, ...rest } = turn;
     return JSON.stringify(rest) + (after ? after.outerHTML : "");
   }
 
@@ -207,13 +207,12 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   /// The text being written grows where it is; the questions the run waits on come and go.
   function sync(entry, turn) {
-    const text = turn.streaming || "";
-    if (text.length > entry.streamed.length) entry.view.stream(text.slice(entry.streamed.length));
-    entry.streamed = text;
+    if (turn.working || turn.streaming) entry.view.write(turn.streaming || "");
     const want = new Map((turn.approvals || []).map((m) => [String(m.id), m]));
     for (const card of entry.view.agent.querySelectorAll(":scope > .approval")) {
       if (want.has(card.dataset.id) || card.dataset.saved != null) continue;
       card.remove();
+      entry.view.apply({ type: "answered", id: card.dataset.id });
       keys.delete(card.dataset.id);
       placed = true;
     }
@@ -221,7 +220,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       if (entry.view.agent.querySelector(`:scope > .approval[data-id="${CSS.escape(id)}"]`)) continue;
       // A new question takes the focus only from inside this view, as the chat's own does, and
       // not from a message being typed, so a key meant for it cannot answer.
-      if (!seen.has(id) && waitsForKeys()) keys.set(id, "first");
+      if (!seen.has(id) && waitsForKeys()) keys.add(id);
       seen.add(id);
       const card = entry.view.approval(msg, decide, { focus: false });
       placed = true;
@@ -232,40 +231,32 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     }
   }
 
-  /// A turn drawn again keeps the tool rows the person opened.
-  function carry(from, to) {
-    if (from.unfolded) {
-      to.unfolded = true;
-      to.foldSteps();
-    }
-    // A Vault card moves with its turn: what is typed in it stays, and so does "Saved".
-    for (const card of from.agent.querySelectorAll(":scope > .vault-card")) {
-      const at = document.activeElement;
-      if (card.contains(at)) requestAnimationFrame(() => at.focus({ preventScroll: true }));
-      to.agent.append(card);
-    }
-    for (const row of from.el.querySelectorAll('.act[data-expanded="true"]')) {
-      const more = row.querySelector(":scope > .act-more");
-      const same = [...to.el.querySelectorAll(".act[data-call]")].find((r) => r.dataset.call && r.dataset.call === row.dataset.call);
-      if (!more || !same || same.querySelector(".act-more")) continue;
-      same.append(more);
-      same.dataset.expanded = "true";
-      const block = same.closest(".work");
-      if (block) block.dataset.open = "true";
-    }
-  }
-
   function drop(entry) {
     entry.view.stop();
     entry.view.el.remove();
     placed = true;
   }
 
+  /// The pieces in sight and where each is: what the person reads keeps its place when something
+  /// above it changes height.
+  function reading() {
+    const { top, bottom } = scroller.getBoundingClientRect();
+    const seen = [];
+    for (const { view } of views.values()) {
+      const turn = view.el.getBoundingClientRect();
+      if (turn.bottom <= top) continue;
+      if (turn.top >= bottom) break;
+      for (const el of view.el.querySelectorAll(".user, .peer, .prose, .act")) {
+        const box = el.getBoundingClientRect();
+        if (box.height && box.bottom > top && box.top < bottom) seen.push({ el, top: box.top });
+      }
+    }
+    return seen;
+  }
+
   function render(turns, { greet = "" } = {}) {
     const stick = thread.stick;
-    // The turn in view, by key: it may be drawn again below, and must keep its place.
-    const anchor = [...views].find(([, entry]) => entry.view.el.offsetTop + entry.view.el.offsetHeight >= scroller.scrollTop);
-    const anchorOffset = anchor ? anchor[1].view.el.offsetTop - scroller.scrollTop : 0;
+    const reads = stick ? [] : reading();
     if (!turns.length) {
       for (const entry of views.values()) drop(entry);
       views = new Map();
@@ -276,26 +267,28 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       return;
     }
     thread.dropWelcome();
+    // First what goes: a turn that stays is never moved to make room.
+    const stay = new Set(turns.flatMap((turn, i) => [turn.key ?? String(i), turn.was]));
+    for (const [key, entry] of views) if (!stay.has(key)) drop(entry);
     const next = new Map();
     let before = null;
     for (const [i, turn] of turns.entries()) {
       const key = turn.key ?? String(i);
       const sig = signature(turn);
-      let entry = views.get(key);
-      // Text that is not the drawn text continued (taken back, say) draws the turn again.
-      if (!entry || entry.sig !== sig || !(turn.streaming || "").startsWith(entry.streamed)) {
-        const view = thread.storedTurnView({ ...turn, key });
+      let entry = views.get(key) || views.get(turn.was);
+      if (!entry) {
+        entry = { view: thread.storedTurnView({ ...turn, key }) };
         // A turn that arrives after the first draw comes in the way a chat's new turn does.
-        if (drawn && !entry) view.el.classList.remove("stored");
-        if (entry) {
-          const holder = document.activeElement?.closest?.(".approval[data-id]");
-          if (holder && entry.view.el.contains(holder) && keys.has(holder.dataset.id)) keys.set(holder.dataset.id, "carry");
-          carry(entry.view, view);
-          entry.view.stop();
-          entry.view.el.replaceWith(view.el);
-        }
-        entry = { sig, view, streamed: "" };
+        if (drawn) entry.view.el.classList.remove("stored");
+      } else if (entry.sig !== sig && !entry.view.goOn(entry.turn, { ...turn, key })) {
+        const view = thread.storedTurnView({ ...turn, key });
+        view.write(turn.streaming || "");
+        view.replace(entry.view);
+        entry.view = view;
       }
+      entry.sig = sig;
+      // A copy: the app may add to the list it gave.
+      entry.turn = { ...turn, key, activity: [...(turn.activity || [])] };
       sync(entry, turn);
       const node = entry.view.el;
       // A command's report stays after the turn it followed.
@@ -305,15 +298,14 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       before = node;
       next.set(key, entry);
     }
-    for (const [key, entry] of views) if (!next.has(key)) drop(entry);
     views = next;
     drawn = true;
     decorate();
     settleKeys();
     tellTray();
-    const kept = anchor && views.get(anchor[0])?.view.el;
-    if (stick) thread.scroll(true);
-    else if (kept) scroller.scrollTop = kept.offsetTop - anchorOffset;
+    if (stick) return thread.scroll(true);
+    const kept = reads.find(({ el }) => el.getClientRects().length);
+    if (kept) scroller.scrollTop += kept.el.getBoundingClientRect().top - kept.top;
   }
 
   /// Nothing else has the keys: the page, the thread or an empty composer (not the reader, a menu
@@ -324,27 +316,15 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     return !at || at === document.body || at === input || root.contains(at);
   }
 
-  /// After a draw, each question that takes the keys has them on its card on screen. One whose card
-  /// was made again while it had them gets them back at once, in the same draw, so nothing the
-  /// person does can come between. A new one takes them in the frame after it came (on the card
-  /// drawn last, if its turn was drawn again meanwhile), only if nothing else has them then.
+  /// A new question takes the keys in the frame after it came, only if nothing else has them then.
   function settleKeys() {
-    for (const [id, state] of keys) {
-      if (state !== "carry") continue;
-      const card = root.querySelector(`.approval[data-id="${CSS.escape(id)}"]`);
-      if (card) takeKeys(card);
-      if (card?.contains(document.activeElement)) keys.set(id, "held");
-      else keys.delete(id);
-    }
-    if (![...keys.values()].includes("first")) return;
+    if (!keys.size) return;
     requestAnimationFrame(() => {
-      for (const [id, state] of keys) {
-        if (state !== "first") continue;
+      for (const id of keys) {
         const card = root.querySelector(`.approval[data-id="${CSS.escape(id)}"]`);
-        if (card && !card.contains(document.activeElement) && waitsForKeys()) takeKeys(card);
-        if (card?.contains(document.activeElement)) keys.set(id, "held");
-        else keys.delete(id);
+        if (card && waitsForKeys()) takeKeys(card);
       }
+      keys.clear();
     });
   }
 

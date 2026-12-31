@@ -94,7 +94,8 @@ pub fn approval_choices(req: &ApprovalRequest) -> Vec<Choice> {
     // Two answers: Allow and Not now. A lasting yes is the small third choice, "Always allow
     // this", never a default. The computer is asked once a turn, when an agent first takes it:
     // its yes covers the rest of the turn and is never remembered. Stop in the window takes it
-    // back. A call that asks each time has nothing to remember either.
+    // back. A call that asks each time has nothing to remember either, and a command written for
+    // one time would be remembered for nothing.
     let mut choices = vec![
         choice("Allow", ApprovalDecision::AllowOnce, None),
         Choice {
@@ -102,7 +103,7 @@ pub fn approval_choices(req: &ApprovalRequest) -> Vec<Choice> {
             ..choice("Not now", ApprovalDecision::Deny, None)
         },
     ];
-    if req.class != COMPUTER && !req.ask_each_time {
+    if req.class != COMPUTER && !req.ask_each_time && !req.is_one_off() {
         // A grant narrower than the action names what it covers: one command. The question
         // above already shows which.
         let what = grant_scope(req).unwrap_or_else(|| "this".into());
@@ -287,6 +288,34 @@ mod tests {
         let mut each = req();
         each.ask_each_time = true;
         assert_eq!(labels(&each), ["Allow", "Not now"]);
+    }
+
+    #[test]
+    fn a_one_off_command_offers_no_lasting_yes() {
+        let offered = |command: &str| {
+            let mut r = req();
+            r.action = "process.start".into();
+            r.class = format!("process.start:{command}@");
+            r.input = serde_json::json!({ "command": command });
+            approval_choices(&r)
+                .into_iter()
+                .map(|c| c.label)
+                .collect::<Vec<_>>()
+        };
+        for command in ["npm run dev", "npx tsc --noEmit"] {
+            assert_eq!(
+                offered(command),
+                ["Allow", "Not now", "Always allow this command"],
+                "{command}"
+            );
+        }
+        for command in [
+            "df -h ~; git status --short",
+            "python3 -c \"print('ok')\"",
+            "cat <<EOF > a.txt\nhello\nEOF",
+        ] {
+            assert_eq!(offered(command), ["Allow", "Not now"], "{command}");
+        }
     }
 
     /// Two answers and a small lasting one, in plain words: no "session" (live audit L7).

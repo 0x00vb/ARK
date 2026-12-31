@@ -676,7 +676,7 @@ async fn a_task_waiting_for_the_folder_holds_no_place() {
         .unwrap();
     let project = ark.find_or_create_project("p", "").unwrap();
     let o = Orchestrator::builder(&ark, &project)
-        .max_parallel(1)
+        .room(std::sync::Arc::new(|| 0))
         .approvals(Arc::new(ApprovalGate::new(Arc::new(Nobody(Arc::new(
             AtomicUsize::new(0),
         ))))))

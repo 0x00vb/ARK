@@ -21,6 +21,16 @@ use ark_interact::links::State;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
+/// The anchor already made for `project`, if it still stands.
+pub(super) fn anchor_of(engine: &Engine, project: &ProjectId) -> anyhow::Result<Option<String>> {
+    let record = engine.store.get_record(HUB_ANCHOR, project.as_str())?;
+    let Some(session) = record.as_ref().and_then(|v| v["session"].as_str()) else {
+        return Ok(None);
+    };
+    let stands = unsaid_project(session) == Some(project.as_str())
+        || engine.store.get_session(session)?.is_some();
+    Ok(stands.then(|| session.to_string()))
+}
 /// The longest folder path kept from a computer.
 const PATH: usize = 1024;
 
@@ -272,21 +282,13 @@ impl Host {
     }
 
     /// The chat of `project` that anchors the runtime this one joined: the one made before,
-    /// else a new one.
+    /// else a new one. Nothing is stored for it until something is said there.
     fn hub_anchor(self: &Arc<Self>, project: &Project) -> anyhow::Result<String> {
-        if let Some(v) = self
-            .engine
-            .store
-            .get_record(HUB_ANCHOR, project.id.as_str())?
-        {
-            if let Some(session) = v["session"].as_str() {
-                if self.engine.store.get_session(session)?.is_some() {
-                    return Ok(session.to_string());
-                }
-            }
+        if let Some(session) = anchor_of(&self.engine, &project.id)? {
+            return Ok(session);
         }
-        let conv = self.open_sibling(None, &project.id)?;
-        let session = conv.session();
+        // Never the chat the person's window stands on: the hub may act on its anchor.
+        let session = Session::unsaid_anchor(&project.id).id().to_string();
         self.engine.store.put_record(
             HUB_ANCHOR,
             project.id.as_str(),
@@ -339,6 +341,7 @@ impl Host {
         deadline: tokio::time::Instant,
     ) {
         let me = ark_interact::held::runtime_id(&self.engine);
+        let changes = self.placed_changes.load(Ordering::SeqCst);
         let asked = self
             .links
             .hub(place, "hub_agents", json!({ "origin": me, "copies": true }));
@@ -349,7 +352,7 @@ impl Host {
         let Ok(Ok(v)) = asked else {
             return;
         };
-        if let Err(error) = self.adopt(place, runtime, &v) {
+        if let Err(error) = self.adopt(place, runtime, &v, changes) {
             tracing::warn!(%error, %place, "could not keep a computer's agents");
         }
     }
@@ -388,7 +391,12 @@ impl Host {
         }
     }
 
-    fn adopt(&self, place: &str, runtime: &str, v: &Value) -> anyhow::Result<()> {
+    fn adopt(&self, place: &str, runtime: &str, v: &Value, changes: u64) -> anyhow::Result<()> {
+        let _held = placed_lock();
+        // A Delete or an Undo made while the computer answered: the next read has it.
+        if self.placed_changes.load(Ordering::SeqCst) != changes {
+            return Ok(());
+        }
         let mut seen = std::collections::HashSet::new();
         for p in v.as_array().into_iter().flatten().take(LISTED) {
             let (Some(remote), Some(session)) = (p["project"].as_str(), p["session"].as_str())
@@ -467,7 +475,6 @@ impl Host {
                 };
                 let preview = clean(p["previews"][&record.name].as_str().unwrap_or(""), 200);
                 seen.insert(key);
-                let _held = placed_lock();
                 placed_write(
                     &self.engine.store,
                     &Placed {
@@ -501,6 +508,7 @@ impl Host {
             .into_iter()
             .filter(|p| p.mirror && p.place == place)
         {
+            let _held = placed_lock();
             let _ = placed_delete(&self.engine.store, &p.project, &p.record.name);
         }
     }

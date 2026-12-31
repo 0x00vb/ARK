@@ -113,6 +113,9 @@ pub struct TaskNode {
     pub after: Vec<String>,
     pub state: TaskState,
     pub waiting_on: Option<String>,
+    /// Why it has not started, in the person's words ([`crate::Orchestrator::waits`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<String>,
     /// Tasks it is waiting for right now.
     pub waiting_for: Vec<String>,
     pub attempts: u32,
@@ -142,6 +145,9 @@ pub struct TaskNode {
     /// The question it waits for the person to answer (ADR 0036).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
+    /// What the agent is writing now, whole: the words its live text goes on from.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub writing: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -192,6 +198,27 @@ fn agent_id(name: &str) -> String {
 
 fn task_id(id: &str) -> String {
     format!("task:{id}")
+}
+
+/// Tasks only; waiting for the person shows as `question`.
+fn tasks_waited_for(waiting_for: &[String]) -> Vec<String> {
+    let tasks = waiting_for.iter().filter(|w| !w.starts_with('@'));
+    tasks.cloned().collect()
+}
+
+/// [`crate::waits::words`] for one task of the live state.
+pub(crate) fn waits_of(
+    st: &crate::orchestrator::State,
+    task: &crate::record::TaskRecord,
+) -> Option<String> {
+    crate::waits::words(task, st.tasks.values().map(|t| &t.record), |name| {
+        let agent = st.agents.get(name).map(|a| &a.record);
+        let title = agent.map(|a| a.spec.title.clone()).unwrap_or_default();
+        (
+            agent.and_then(|a| a.session.clone()),
+            if title.is_empty() { name.into() } else { title },
+        )
+    })
 }
 
 pub(crate) fn build(inner: &Inner) -> Graph {
@@ -267,13 +294,8 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 after: r.after.clone(),
                 state: r.state,
                 waiting_on: r.waiting_on.clone(),
-                // Tasks only; waiting for the person shows as `question`.
-                waiting_for: t
-                    .waiting_for
-                    .iter()
-                    .filter(|w| !w.starts_with('@'))
-                    .cloned()
-                    .collect(),
+                waiting_for: tasks_waited_for(&t.waiting_for),
+                waits: waits_of(&st, r),
                 attempts: r.attempts,
                 max_attempts: r.max_attempts,
                 elapsed_ms: r.elapsed_ms(),
@@ -295,6 +317,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 started_ms: r.started_ms,
                 finished_ms: r.finished_ms,
                 question: r.question.clone().filter(|q| q.open()),
+                writing: t.writing.text().to_string(),
             }
         })
         .collect();

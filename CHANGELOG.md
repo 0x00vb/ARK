@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.89.0] - 2026-12-30
+
 ### Breaking
 
 - `ark_runtime::ApprovalDecision` has a new variant, `Unanswered`; `EventKind::Answered` has `unanswered`, and `TaskRecord` has `missed`.

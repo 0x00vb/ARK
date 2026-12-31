@@ -275,6 +275,7 @@ test("while a turn runs the chat holds what the agent says and one line, which o
   assert.equal(await box.locator(".work:visible").count(), 0);
   const places = () => box.evaluate((el) => [...el.querySelectorAll(".prose, .working-line, .worked")].map((n) => Math.round(n.getBoundingClientRect().top)));
   await page.evaluate(() => window.say("Found it."));
+  await page.clock.runFor(200);
   const before = await places();
   await page.evaluate(() => window.end());
   assert.deepEqual(await places(), before, "the line changes its words in its place: no text moves");

@@ -587,8 +587,8 @@ const scenarios = {
     const live = await shape(page);
     assert.deepEqual(live, [
       "text: Reading the notes now.",
-      "worked",
       "answer: The notes mention a locket.",
+      "worked",
     ]);
     // A finished turn shows its answer, not its steps: no line for work that went right.
     assert.equal(await page.locator(".turn .work").first().isVisible(), false);
@@ -931,8 +931,8 @@ const scenarios = {
     const after = await shape(page);
     assert.deepEqual(after, [
       `text: ${NARRATION}`,
-      "worked",
       "answer: The notes mention a locket.",
+      "worked",
     ]);
     assert.equal(await page.locator(".turn").count(), 1, "one turn, not a copy");
   },

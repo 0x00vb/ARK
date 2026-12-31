@@ -661,7 +661,7 @@ for (const [from, words] of [["the folder's chats", "chapter one"], ["finished w
     await searchRows(page);
     await page.locator(".palette-input").fill(words);
     await page.keyboard.press("Enter");
-    await page.getByText("Chat with Writer first", { exact: true }).waitFor({ timeout: 4000 });
+    await page.getByText("Chat with Writer default-Writer", { exact: true }).waitFor({ timeout: 4000 });
   }, { conversations: searchConversations, general: [{ id: "default-Writer", title: "Chapter one", turns: 2, updated_at: iso(0), project: "b", project_name: "Folder B" }] }));
 }
 
@@ -853,12 +853,13 @@ test("the Terminal of an agent on another computer names the agent and that comp
   assert.deepEqual(control.terminals.map(({ place, agent }) => ({ place, agent })), [{ place: "laptop", agent: "Scout" }]);
 }, { agents: [...agentRows(3), farScout()], held: farHeld }));
 
-test("Search in an app with only its agents lists their chats and no ARK chats", () => fixture(async (page) => {
+test("Search in an app with only its agents lists their chats and the old ones that have no agent", () => fixture(async (page) => {
   await page.evaluate(() => { window.ark.newAgent({ assistant: false, open() {} }); window.ark.refreshSidebar(); });
   await page.waitForFunction(() => !document.querySelector('#agents [data-key="ark"]'));
   const titles = await searchRows(page);
   assert.ok(titles.includes("Chapter two"), `${titles}`);
-  assert.ok(!titles.includes("First draft"), `no ARK chats without ARK: ${titles}`);
+  assert.ok(titles.includes("First draft"), `an old chat stays readable: ${titles}`);
+  assert.ok(!titles.includes("ARK"), `${titles}`);
 }, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
 
 test("the list is one tab stop: arrows by tile row, Home, End, typeahead and the menu key", () => fixture(async (page) => {

@@ -81,6 +81,12 @@ export function firstScreen(api, { location, start }) {
     el,
     focus: () => view.focus(),
     captureOrigin,
+    /// Words another screen wrote for the person; what is in the box stays.
+    write(text, images) {
+      view.addImages(images);
+      if (view.input.value.trim()) view.addLine(text); else view.set(text);
+      view.focus();
+    },
     /// A message on its way, or words and pictures not sent yet: the screen keeps them.
     holds: () => busy || uploading > 0 || host.querySelector("form").dataset.empty === "false",
   };

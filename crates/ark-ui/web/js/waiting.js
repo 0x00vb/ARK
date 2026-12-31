@@ -251,7 +251,7 @@ export class Waiting {
       this.items = this.items.filter((x) => key(x) !== k);
       this.draw();
       this.menu?.close();
-      this.api.openSession(item.chat);
+      this.api.openSession(item.chat, it.agent && { agent: it.agent, project: it.project });
     } else {
       this.open.set(k, { ...it, text: item.text });
       this.draw();

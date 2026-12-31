@@ -34,6 +34,8 @@
 - Sending a project to another computer names the files with keys it left behind (the first 3, then how many more), never what they hold.
 - After Undo or Redo of an agent's move, the chat that asked for it says which folder the agent works in, so its next answer no longer names the old one.
 - A Search result that is an agent's chat opens it as the agent's, with its name and its box writing to it, not to ARK.
+- In an app with only its agents the window never shows a chat that belongs to no agent: at start it opens the agent you were with, and it stays with your agents when a project changes, a computer does not answer or a screen closes. Old chats with no agent are in Search, to read.
+- Opening a window or a project no longer stores an empty chat.
 
 ## [0.89.1] - 2026-12-30
 

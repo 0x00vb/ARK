@@ -49,7 +49,7 @@ export const nameIn = (agents, n) => agentOf(agents, n)?.title || n.who || n.age
 
 export function openItemChat(ark, waiting, agents, n) {
   // The chat it ran in, else the one its result was posted to.
-  const a = agentOf(agents, n), chat = n.done?.chat || n.chat;
+  const a = agentOf(agents, n), chat = n.done && a ? n.done.chat : n.chat;
   if (n.runtime && !a?.session) return void waiting.go(n);
   if (a) void openWork(ark, a, { conversation: chat, fallback: chat });
   else if (chat) void ark.openSession(chat);

@@ -438,6 +438,7 @@ export class Sidebar {
       this.failed = true;
       this.placeholders = false;
       this.draw();
+      if (this.agents === null) this.nav.unread?.();
       return;
     }
     // Groups: several agents in one chat. A runtime without them lists none.

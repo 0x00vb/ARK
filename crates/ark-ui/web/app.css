@@ -3011,6 +3011,12 @@ button.ticket-property:disabled { cursor: default; }
 #stage:not([hidden]) ~ #no-agents { display: none !important; }
 .no-agents { display: none; }
 .app[data-no-agents="true"] .no-agents { display: grid; place-items: center; flex: 1; }
+/* Nothing to show yet (the agents load, a chat opens): the canvas, never a chat of no agent. */
+.app[data-nothing="true"] .main > :not(.topbar):not(#nothing-shown) { display: none; }
+.nothing-shown { display: none; }
+.app[data-nothing="true"] .nothing-shown { display: grid; place-items: center; flex: 1; }
+/* A chat from before every chat had an agent: read, never written. */
+.app[data-past="true"] .chat-workspace :is(.dock, .resume) { display: none; }
 /* The first screen: the pet and its question, the chat's own message box, three examples. */
 .first { width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; justify-content: center; }
 .first .empty { flex: none; height: auto; padding-bottom: 20px; }

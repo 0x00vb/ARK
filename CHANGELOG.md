@@ -10,6 +10,7 @@
 - A chat is started by `Session::create` with a `NewChat`. `Session::start_named`, `start_named_model`, `start_with`, `Ark::start_named_session` and `start_named_session_model` are gone.
 - Removed, nothing used them: `ark_core::CapabilityCatalog::slugs`, `ark_model::Cli::install_blocker` (use `install_blocker_where`), `ark_model::cli::session_prompt` and `render_delta`, `ark_reach::Ssh::unshared`, `ark_runtime::distill::common_distiller` (use `DistillerSet::with_common`), `ark_store::Store::records_in_states`, and on a record transaction `create_execution_session`, `execution_invocation`, `quota_used`, `records_matching_states`, `records_states_after` and `records_matching_due`.
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
+- `ark_store::Store::try_workspace_fence` gives an `ark_os::lock::Locked`, not a `File`: letting go of it unlocks.
 - `ark_orchestrate::WorkStep` has a new field, `kind`, and `WorkChange` a new field, `comment`.
 
 ### Added

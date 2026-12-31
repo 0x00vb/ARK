@@ -246,11 +246,6 @@ fn lenders() -> Vec<Arc<dyn Lender>> {
         .collect()
 }
 
-/// Whether the model spec `spec` is one a computer lends.
-pub fn is_lent(spec: &str) -> bool {
-    crate::session::split_spec(spec).0 == PROVIDER
-}
-
 /// What the person calls a provider's models.
 pub fn person_name(provider: &str) -> &'static str {
     match provider.split('~').next() {
@@ -394,6 +389,10 @@ impl Provider for LentModel {
 
     fn context_window(&self) -> Option<u32> {
         Cli::of(self.provider.split('~').next().unwrap_or("")).map(Cli::context_window)
+    }
+
+    fn may_be_lent(&self) -> bool {
+        true
     }
 
     fn caches_system_prompt_whole(&self) -> bool {

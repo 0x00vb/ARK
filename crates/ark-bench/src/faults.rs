@@ -217,6 +217,9 @@ impl Provider for Faulty {
     fn caches_system_prompt_whole(&self) -> bool {
         self.inner.caches_system_prompt_whole()
     }
+    fn may_be_lent(&self) -> bool {
+        self.inner.may_be_lent()
+    }
 }
 
 fn splitmix(mut z: u64) -> u64 {

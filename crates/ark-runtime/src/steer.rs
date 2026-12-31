@@ -10,9 +10,12 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use crate::per_agent::owners_call;
+
 #[derive(Clone, Default)]
 pub struct Steering {
     queue: Arc<Mutex<VecDeque<SteeringInput>>>,
+    owner_only: bool,
 }
 
 pub const MAX_STEERING_CONTEXT: usize = 8192;
@@ -22,6 +25,8 @@ pub const MAX_QUEUED_CONTEXT: usize = 65536;
 pub struct SteeringInput {
     pub text: String,
     pub context: String,
+    /// The owner of this ARK sent it ([`owners_call`]).
+    pub owners: bool,
 }
 
 impl SteeringInput {
@@ -42,6 +47,20 @@ impl Steering {
         Self::default()
     }
 
+    /// With `only`, a handle of a turn nobody but the owner of this ARK may add words to: it may
+    /// run on a sign-in lent to them (ADR 0149).
+    pub fn for_owner(only: bool) -> Self {
+        Steering {
+            owner_only: only,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the running turn takes words from the owner (`owners`) or from somebody else.
+    pub fn takes(&self, owners: bool) -> bool {
+        owners || !self.owner_only
+    }
+
     /// Queue a message for the running turn. Blank text is ignored.
     pub fn push(&self, text: impl Into<String>) {
         let text = text.into();
@@ -49,6 +68,7 @@ impl Steering {
             self.queue.lock().unwrap().push_back(SteeringInput {
                 text,
                 context: String::new(),
+                owners: owners_call(),
             });
         }
     }
@@ -70,7 +90,11 @@ impl Steering {
         {
             return Err("Message context exceeds the pending context limit".into());
         }
-        queue.push_back(SteeringInput { text, context });
+        queue.push_back(SteeringInput {
+            text,
+            context,
+            owners: owners_call(),
+        });
         Ok(())
     }
 
@@ -134,7 +158,8 @@ mod tests {
             s.take_undelivered_inputs(),
             vec![SteeringInput {
                 text: "edit this".into(),
-                context: "selected item".into()
+                context: "selected item".into(),
+                owners: false,
             }]
         );
         s.push_with_context("edit this", "selected item").unwrap();
@@ -149,5 +174,15 @@ mod tests {
         }
         assert!(s.push_with_context("message", "x").is_err());
         assert_eq!(s.take_undelivered_inputs().len(), 8);
+    }
+
+    #[tokio::test]
+    async fn a_turn_of_the_owners_takes_only_their_words() {
+        let theirs = Steering::for_owner(true);
+        assert!(theirs.takes(true));
+        assert!(!theirs.takes(false));
+        assert!(Steering::new().takes(false));
+        crate::per_agent::started_by_owner(true, async { theirs.push("mine") }).await;
+        assert!(theirs.take_undelivered_inputs()[0].owners);
     }
 }

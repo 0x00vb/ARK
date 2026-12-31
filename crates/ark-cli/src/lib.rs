@@ -49,6 +49,7 @@ use std::sync::Arc;
 
 use ark_interact::{App, ChannelApprover, Start};
 
+use ark_sdk::prelude::ark_runtime::per_agent::started_by_owner;
 use ark_sdk::prelude::*;
 use chat::{Chat, Local};
 
@@ -224,7 +225,8 @@ impl ArkCli {
     /// Run with flags parsed by the caller (when the app has its own subcommands).
     pub async fn run_with(self, args: ArkArgs) -> std::process::ExitCode {
         let color = theme::want_color(std::io::stdout().is_terminal());
-        match self.start(args, color).await {
+        // Whoever is at the terminal is the owner.
+        match started_by_owner(true, Box::pin(self.start(args, color))).await {
             Ok(code) => code,
             Err(e) => {
                 let t =

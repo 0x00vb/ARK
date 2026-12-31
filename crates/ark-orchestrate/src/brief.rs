@@ -234,7 +234,7 @@ mod tests {
             handoff_key: None,
             elsewhere: None,
             from_computer: false,
-            by_owner: false,
+            started_by: Default::default(),
             submission: None,
             run: None,
             execution_scope: None,

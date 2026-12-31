@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use ark_account::pairing::PairingAssertionVerifier;
 use ark_interact::links::CLIENT_RESULT_BYTES;
+use ark_sdk::prelude::ark_runtime::per_agent::started_by_owner;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -981,7 +982,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             .await
         }
     };
-    let mut places = Places {
+    let places = Places {
         kept: vec![open],
         working: Some(working),
         streams: Arc::clone(&limits.streams),
@@ -1057,6 +1058,93 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     if changes && (session.is_some() || req.path == "/session") && !req.same_origin() {
         return respond(&mut sock, "403 Forbidden", "text/plain", b"origin").await;
     }
+    // The owner's window, or a device they signed in: said here once for every route.
+    let owners = authed || (client_authed && !hub_read);
+    let caller = Caller {
+        session,
+        client_credential,
+        cookie,
+        authed,
+        hub_authed,
+        client_authed,
+        external_client_authed,
+        native_push_authed,
+    };
+    let serving = Serving {
+        host: &host,
+        assets: &assets,
+        check,
+        entry,
+        surface,
+        account_pairing,
+        route_id,
+        provider_authorization,
+        provider_listener_id,
+        members: &members,
+        dialed,
+    };
+    let answer = Box::pin(route(sock, &req, caller, serving, places));
+    started_by_owner(owners, answer).await
+}
+
+/// Who a request is from, as [`handle`] found.
+struct Caller<'a> {
+    session: Option<String>,
+    client_credential: &'a str,
+    cookie: Cookie,
+    authed: bool,
+    hub_authed: bool,
+    client_authed: bool,
+    external_client_authed: bool,
+    native_push_authed: bool,
+}
+
+/// What a request is served with: the parts of its [`RequestContext`].
+struct Serving<'a> {
+    host: &'a Arc<Host>,
+    assets: &'a Option<Arc<Assets>>,
+    check: &'a Check,
+    entry: &'a Option<String>,
+    surface: ListenerSurface,
+    account_pairing: &'a Option<AccountPairing>,
+    route_id: &'a Option<String>,
+    provider_authorization: Option<Arc<ark_model::authorization::ClaudeAuthorization>>,
+    provider_listener_id: Option<String>,
+    members: &'a tokio::sync::mpsc::Sender<(String, tokio::io::DuplexStream)>,
+    dialed: bool,
+}
+
+/// Answer one request whose caller is known.
+async fn route<S: AsyncRead + AsyncWrite + Unpin>(
+    mut sock: S,
+    req: &Request,
+    caller: Caller<'_>,
+    serving: Serving<'_>,
+    mut places: Places,
+) -> anyhow::Result<()> {
+    let Caller {
+        session,
+        client_credential,
+        cookie,
+        authed,
+        hub_authed,
+        client_authed,
+        external_client_authed,
+        native_push_authed,
+    } = caller;
+    let Serving {
+        host,
+        assets,
+        check,
+        entry,
+        surface,
+        account_pairing,
+        route_id,
+        provider_authorization,
+        provider_listener_id,
+        members,
+        dialed,
+    } = serving;
     match (req.method.as_str(), req.path.as_str()) {
         // A computer joins with a code and dials out here (ADR 0138). Its credential opens
         // these two routes and nothing else: no other check reads computer credentials.

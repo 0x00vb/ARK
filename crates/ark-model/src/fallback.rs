@@ -228,6 +228,10 @@ impl Provider for Fallback {
         self.current().caches_system_prompt_whole()
     }
 
+    fn may_be_lent(&self) -> bool {
+        self.links.iter().any(|l| l.may_be_lent())
+    }
+
     fn chosen(&self) -> bool {
         self.links.iter().any(|l| l.chosen())
     }

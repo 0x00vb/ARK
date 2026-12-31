@@ -67,20 +67,43 @@ in `crates/ark-ui/tests/page.rs`. OpenCode: the `opencode_*` tests in `crates/ar
 and `catalog.rs`, `a_lent_opencode_call_runs_there_with_its_tools_off_in_the_calls_folder`, page
 scenario `models`.
 
-## Who may use a lent sign-in (2026-12-30)
+## Who may use a lent sign-in (2026-12-30, amended 2026-12-31)
 
 A lent sign-in is one person's plan, and a shared ARK has others in it. It serves only the person
 who owns the runtime: the ARK Account the runtime was started for. Unknown means no.
 
 | Part | Rule |
 |---|---|
-| Whose computer | A computer code carries the account it was made for (`computers::invite_for`), given by the program that signed the person in, never by the joining computer. The runtime keeps it with the computer. A code with no account, and a computer that joined before this, count as somebody else's until they join again |
+| Whose computer | A join code carries the account it was made for, and the runtime keeps it with the computer. The program that signed the person in gives it (`computers::invite_for`), or it is the owner's when the owner asks for the code in Settings, Computers (`computer_invite`). The joining computer never says it. A code with no account counts as somebody else's |
 | Who lends | Only a joined computer of the owner's account |
-| Whose work | Followed to its start (`started_by_owner`): the owner's own window or paired phone; what a computer of theirs asks, their schedules and their group messages (kept as `by_owner`); and what continues such work or was given by their agents. Another person's computer, message or schedule, an outside program and a start that is not found are refused |
-| Where it is asked | The list of models leaves lent ones out for another person, the lender is asked only for the owner's computers, and the call checks again (`per_agent::may_borrow`) |
+| Who is calling | Said once, where the caller is known (`per_agent::started_by_owner`): the app's window, a request with the owner's token, session or paired device (`serve::handle`), the terminal, and a joined computer by its account. A call nobody said this of is not the owner's (`owners_call`) |
+| Whose work | Written on the work when it is made (`StartedBy`) and followed to its start (`TaskRecord::started_by_owner`): what the owner asks, their schedules, group messages and tickets, what continues such work and what their agents give. Another person's, an outside program's and work whose start is not found are refused |
+| A schedule | Its own times are its maker's. A run somebody asks for now is of whoever asks, and so is what carries it on. Only the owner resumes the owner's paused schedule. Another person who changes it makes it theirs |
+| Work run again | Of whoever asks, unless both are the owner |
+| Words of others | A message of another person does not join an owner's turn that may be lent a sign-in, also as a later model of a chain, nor its brief. It waits for a turn that is not. The result of work a chat started goes back to that chat |
+| Where it is asked | The list of models leaves lent ones out for another person, the lender is asked only for the owner's computers, and the call checks again |
 | Refused work | Ends at once with one line; it is not tried again |
 
-A client cannot set `by_owner`: the runtime writes it from who is calling.
+A client cannot say whose its work is: the runtime writes it from who is calling.
 
-Not covered: a runtime started for no account lends nothing from a joined computer. Who makes the
-code with the account (the cloud service and the desktop app) is outside this repository.
+### Kept before this
+
+| Kept | Read as |
+|---|---|
+| A schedule, and its runs | The owner's, so it goes on, unless it says another computer asked for it (`from_computer`). A version before 0.77 did not write that, so a teammate's schedule from then reads as the owner's. One the owner made from their second computer cannot be told from a teammate's: it is refused until they make it again |
+| A waiting message | The owner's when it says it was sent here; one from before 0.77 does not say, and is not |
+| A message to an agent, not yet read | Goes into the next turn, as before |
+| A computer that joined | Its account is not known, so it does not lend until it joins again with a code for the account |
+
+### Not covered
+
+- A runtime started for no account lends nothing from a joined computer.
+- The account is the one of the join. A computer that later signs out or changes account counts as
+  the first one's until it is removed. The work itself keeps "the owner", not an account id: a
+  store moved to a runtime of another account would read it as that owner's.
+- A code shown in Settings, Computers is for the owner's own computers. Given to somebody else, it
+  makes their computer count as the owner's.
+- What others write where the owner's agents read it (a ticket, a file, a note) still reaches
+  those runs.
+- Who makes the code with the account (the cloud service and the desktop app) is outside this
+  repository.

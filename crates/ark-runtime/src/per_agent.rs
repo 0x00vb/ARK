@@ -90,31 +90,17 @@ pub fn serving_peer() -> bool {
     PEER.try_with(|peer| *peer).unwrap_or(false)
 }
 
-/// Run `call` as work the owner of this ARK started (`own`), or work they did not: only the
-/// first may use a sign-in another computer lends. The mark does not cross a `tokio::spawn`.
+/// Run `call` as the owner of this ARK's (`own`), or as somebody else's: only the first may use
+/// a sign-in another computer lends (ADR 0149). Said where who is calling is known: the app's
+/// window, a signed-in device, the terminal, a joined computer, and a run from its record. The
+/// mark does not cross a `tokio::spawn`.
 pub async fn started_by_owner<F: std::future::Future>(own: bool, call: F) -> F::Output {
     OWNERS.scope(own, call).await
 }
 
-/// What [`started_by_owner`] said of the running call, if anything did.
-pub fn owner_scope() -> Option<bool> {
-    OWNERS.try_with(|own| *own).ok()
-}
-
-/// Whether the running call is the owner's: what was said of it, and else whether it is not
-/// another computer's (the owner's own window or phone).
+/// Whether the running call is the owner's, as [`started_by_owner`] said. Not said is no.
 pub fn owners_call() -> bool {
-    owner_scope().unwrap_or(!serving_peer())
-}
-
-/// Whether the running work may use a lent sign-in. Unknown is no.
-pub fn may_borrow() -> bool {
-    owner_scope().unwrap_or(false)
-}
-
-/// Whether lent models are listed for the running call: never to work that could not use one.
-pub fn offered_lent() -> bool {
-    owners_call()
+    OWNERS.try_with(|own| *own).unwrap_or(false)
 }
 
 /// Who a turn's tools act for.

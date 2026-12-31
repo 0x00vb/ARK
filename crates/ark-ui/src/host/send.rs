@@ -137,6 +137,14 @@ impl Sent {
     }
 }
 
+/// Whose a waiting message is: another computer's, and the owner's. One that does not say is
+/// another computer's; one kept before it said whether it is the owner's (`owners`) is theirs
+/// when this computer's own window or a paired device sent it.
+fn sender(item: &Value) -> (bool, bool) {
+    let peer = item["peer"] != json!(false);
+    (peer, item["owners"].as_bool().unwrap_or(!peer))
+}
+
 impl Host {
     /// Send `m` to the chat `conv` (module docs). The caller holds `self.switching`. Boxed: it
     /// is awaited inside the host's large call future.
@@ -310,9 +318,7 @@ impl Host {
         }
         let m = Message::of_item(&item);
         let text = m.text.clone();
-        // A waiting message that does not say who sent it is another computer's.
-        let peer = item["peer"] != json!(false);
-        let owners = item["owners"] == json!(true);
+        let (peer, owners) = sender(&item);
         let start = serving(peer, self.start_message(conv.clone(), m));
         let started = started_by_owner(owners, start).await;
         if let Err(error) = &started {
@@ -353,5 +359,25 @@ impl Host {
             self.start_queued(&session).await;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_kept_before_it_said_whose_it_is_is_the_owners_only_when_sent_here() {
+        assert_eq!(sender(&json!({ "peer": false })), (false, true));
+        assert_eq!(sender(&json!({ "peer": true })), (true, false));
+        assert_eq!(sender(&json!({})), (true, false));
+        assert_eq!(
+            sender(&json!({ "peer": true, "owners": true })),
+            (true, true)
+        );
+        assert_eq!(
+            sender(&json!({ "peer": false, "owners": false })),
+            (false, false)
+        );
     }
 }

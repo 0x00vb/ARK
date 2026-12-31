@@ -33,7 +33,7 @@ use crate::persons_agents::{
     AGENTS_LISTED,
 };
 use crate::record::{AgentState, TaskRecord};
-use crate::spec::{AgentSpec, TaskSpec};
+use crate::spec::{AgentSpec, StartedBy, TaskSpec};
 use crate::Orchestrator;
 
 pub const DELEGATE: &str = "agents.delegate";
@@ -1691,6 +1691,7 @@ impl Scheduling<'_> {
                 task.budget = budget;
                 // Its runs are lent no more than the turn that set it (ADR 0179).
                 task.from_computer = self.turn.is_some_and(|t| self.orch.lends_nothing(t));
+                task.started_by = StartedBy::caller();
                 let own = s("to").is_empty();
                 let mut rec = match self.orch.schedule_with(&to, task, when, opts) {
                     Ok(rec) => rec,

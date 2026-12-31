@@ -137,8 +137,45 @@ pub(super) fn result_mail(st: &State, task: &TaskRecord) -> Option<(String, Mail
             at_ms: now_ms(),
             thread: parent.thread.clone(),
             result: true,
+            by: StartedBy::Unsaid,
         },
     ))
+}
+
+/// The inbox mail that tells the agent whose own task ended how a task it started ended.
+pub(super) fn ended_mail(task: &TaskRecord, thread: Option<String>, by: StartedBy) -> Mail {
+    let said = task.result.as_deref().or(task.error.as_deref());
+    Mail {
+        context: String::new(),
+        from: task.owner.clone(),
+        text: format!(
+            "Task {} ({}) is {}: {}",
+            task.id,
+            task.owner,
+            task.state.as_str(),
+            clip(said.unwrap_or(""), 600)
+        ),
+        task: Some(task.id.clone()),
+        at_ms: now_ms(),
+        thread,
+        result: false,
+        by,
+    }
+}
+
+/// Take the mail `task` reads from its agent's inbox: only its own conversation's, and what may
+/// not enter this turn ([`Mail::enters`]) stays.
+pub(super) fn take_mail(agent: &mut AgentRecord, task: &TaskRecord, owner_only: bool) -> Vec<Mail> {
+    if task.conversation.is_some() {
+        return Vec::new();
+    }
+    let session = agent.session.clone();
+    let thread = own_thread(task, session.as_deref());
+    let (mine, rest) = std::mem::take(&mut agent.inbox).into_iter().partition(|m| {
+        same_thread(m.thread.as_deref(), thread, session.as_deref()) && m.enters(owner_only)
+    });
+    agent.inbox = rest;
+    mine
 }
 
 /// What an opened chat adds to a hand-off: the model it runs on and its title.

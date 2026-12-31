@@ -4,7 +4,7 @@
 use super::Orchestrator;
 use crate::board::{Due, WorkChange, WorkItem, WorkState, PERSON};
 use crate::schedule::{ScheduleRecord, When};
-use crate::spec::{Budget, TaskSpec};
+use crate::spec::{Budget, StartedBy, TaskSpec};
 use crate::OrchError;
 
 /// Schedules a project keeps that a person, their apps or their tickets make.
@@ -23,7 +23,7 @@ pub fn words_of(title: &str, details: &str) -> String {
 struct Kept {
     after: Vec<String>,
     from_computer: bool,
-    by_owner: bool,
+    started_by: StartedBy,
 }
 
 impl Orchestrator {
@@ -137,7 +137,7 @@ impl Orchestrator {
             .map(|s| Kept {
                 after: s.task.after,
                 from_computer: s.task.from_computer,
-                by_owner: s.task.by_owner,
+                started_by: s.task.started_by,
             })
             .unwrap_or_default();
         let work = apply()?;
@@ -216,7 +216,7 @@ impl Orchestrator {
         }
         self.drop_start(&work.id)?;
         task.from_computer = kept.from_computer;
-        task.by_owner = kept.by_owner;
+        task.started_by = kept.started_by;
         task.report_to = Some(match program {
             "" => self.default_thread(agent)?,
             _ => self.outside_thread(agent, program)?,

@@ -50,7 +50,7 @@ use crate::schedule::{
     Count, IfMissed, Partial, ScheduleChange, ScheduleEvent, ScheduleRecord, ScheduleRefused, When,
     SCHEDULE,
 };
-use crate::spec::{AgentSpec, TaskSpec};
+use crate::spec::{AgentSpec, StartedBy, TaskSpec};
 use crate::tools::{self, AgentTools};
 use crate::OrchError;
 
@@ -1317,8 +1317,8 @@ impl Orchestrator {
         }
         task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
         // A start kept from another person's computer stays theirs, whoever moves it.
-        task.by_owner =
-            ark_runtime::per_agent::owners_call() && (!task.from_computer || task.by_owner);
+        let theirs = task.from_computer && task.started_by != StartedBy::Owner;
+        task.started_by = StartedBy::of(ark_runtime::per_agent::owners_call() && !theirs);
         task.from_computer |= ark_runtime::per_agent::serving_peer();
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
         if rec.next_ms().is_none() {
@@ -1423,9 +1423,14 @@ impl Orchestrator {
     }
 
     /// Run a paused schedule again from its next time; the times missed while it was paused do
-    /// not run.
+    /// not run. The owner's runs on what is lent to them, so only they start it again (ADR 0149).
     pub fn resume_schedule(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
         self.inner.change(id, |s| {
+            if s.task.owners() && !ark_runtime::per_agent::owners_call() {
+                return Err(OrchError::NotAllowed(
+                    "only the person who made this schedule can start it again".into(),
+                ));
+            }
             s.admission_error = None;
             s.admission_failures = 0;
             s.admission_retry_ms = None;
@@ -1470,8 +1475,9 @@ impl Orchestrator {
             None => None,
         };
         self.inner.change(id, |s| {
+            let owners = ark_runtime::per_agent::owners_call() && s.task.owners();
+            s.task.started_by = StartedBy::of(owners);
             s.task.from_computer |= ark_runtime::per_agent::serving_peer();
-            s.task.by_owner &= ark_runtime::per_agent::owners_call();
             if let Some(patterns) = &expect {
                 s.task.expect = patterns.clone();
             }
@@ -1940,7 +1946,7 @@ fn close_open_calls(t: &mut TaskRecord) {
 fn final_error(e: &ark_runtime::AgentError) -> bool {
     use ark_runtime::AgentError as E;
     match e {
-        E::ModelAway { .. } => !ark_runtime::per_agent::may_borrow(),
+        E::ModelAway { .. } => !ark_runtime::per_agent::owners_call(),
         E::OutOfCredit { .. } | E::ProjectNotFound(_) | E::UnknownAction(_) | E::Plugin(_) => true,
         _ => false,
     }
@@ -2416,6 +2422,14 @@ impl Inner {
         };
         spec.max_attempts = Some(1 + s.retries);
         spec.retry_delay_ms = Some(crate::schedule::RETRY_DELAY_MS);
+        // A run asked for now is of whoever asks, and one that carries on is of whom it was for.
+        let owners = match earlier {
+            Some(c) => {
+                spec.from_computer |= from_elsewhere(&self.state.lock().unwrap(), &c.run);
+                self.owners_work(&c.run)
+            }
+            None => due || ark_runtime::per_agent::owners_call(),
+        };
         let request_key = if let Some(request) = request {
             crate::schedule::manual_receipt_id(self.project.id.as_str(), &s.id, request)?
         } else if due {
@@ -2436,6 +2450,7 @@ impl Inner {
                     slot,
                     now,
                     due,
+                    owners,
                     request,
                 }),
                 None,
@@ -4869,6 +4884,7 @@ impl Inner {
     ) -> Attempt {
         let worker;
         let thread;
+        let owner_only = ark_runtime::per_agent::owners_call() && models.router.may_be_lent();
         if let Some(t) = self.state.lock().unwrap().tasks.get_mut(id) {
             t.handed_before = if resumed {
                 t.record.children.clone()
@@ -4906,23 +4922,7 @@ impl Inner {
             let a = st.agents.get_mut(owner).expect("the owner exists");
             let session = a.record.session.clone();
             thread = threads::own_thread(&task, session.as_deref()).map(str::to_string);
-            let inbox = if task.conversation.is_some() {
-                Vec::new()
-            } else {
-                // Only the mail of its own conversation.
-                let (mine, rest) =
-                    std::mem::take(&mut a.record.inbox)
-                        .into_iter()
-                        .partition(|m: &Mail| {
-                            threads::same_thread(
-                                m.thread.as_deref(),
-                                thread.as_deref(),
-                                session.as_deref(),
-                            )
-                        });
-                a.record.inbox = rest;
-                mine
-            };
+            let inbox = threads::take_mail(&mut a.record, &task, owner_only);
             worker = if task.conversation.is_some() {
                 None
             } else {
@@ -5404,7 +5404,7 @@ impl Inner {
                 },
             }
         };
-        let steer = Steering::new();
+        let steer = Steering::for_owner(owner_only);
         let Some(attempt_cancel) = cancel.child() else {
             return Attempt::Stopped(self.stop_reason(id).unwrap_or(Stop::Cancel));
         };
@@ -5675,6 +5675,7 @@ impl Inner {
                     at_ms: now_ms(),
                     thread: thread.clone(),
                     result: false,
+                    by: StartedBy::of(input.owners),
                 });
             }
         }
@@ -6186,27 +6187,9 @@ impl Inner {
                 self.update_agent(agent, |_| {});
                 wake = Some((agent.clone(), parent_thread));
             } else if !parent_open {
-                let text = format!(
-                    "Task {} ({}) is {}: {}",
-                    rec.id,
-                    rec.owner,
-                    rec.state.as_str(),
-                    clip(
-                        rec.result.as_deref().or(rec.error.as_deref()).unwrap_or(""),
-                        600
-                    )
-                );
-                self.update_agent(agent, |a| {
-                    a.inbox.push(Mail {
-                        context: String::new(),
-                        from: rec.owner.clone(),
-                        text,
-                        task: Some(rec.id.clone()),
-                        at_ms: now_ms(),
-                        thread: parent_thread,
-                        result: false,
-                    })
-                });
+                let by = StartedBy::of(self.owners_work(&rec.id));
+                let mail = threads::ended_mail(&rec, parent_thread, by);
+                self.update_agent(agent, |a| a.inbox.push(mail));
             }
         }
         if end != Outcome::Done {
@@ -7818,6 +7801,8 @@ impl Inner {
             ));
         }
         self.named_may_start(to)?;
+        let owners = ark_runtime::per_agent::owners_call();
+        let by = StartedBy::of(owners);
         let (delivered, went) = {
             let mut st = self.state.lock().unwrap();
             let st = &mut *st;
@@ -7836,18 +7821,15 @@ impl Inner {
                 .running
                 .iter()
                 .filter_map(|id| st.tasks.get(id))
-                // Another person's words never join a running turn on a lent sign-in: they
-                // wait for a turn of their own.
-                .filter(|t| {
-                    ark_runtime::per_agent::owners_call()
-                        || !ark_model::lent::is_lent(&t.record.model)
-                })
                 .filter_map(|t| {
                     let own = threads::own_thread(&t.record, session.as_deref());
-                    t.steering.as_ref().map(|s| (own, s))
+                    let steering = t.steering.as_ref();
+                    steering.filter(|s| s.takes(owners)).map(|s| (own, s))
                 })
                 .collect();
-            let queued: usize = a.record.inbox.iter().map(|mail| mail.context.len()).sum();
+            // Only its own: what waits for another turn does not close the box to the owner.
+            let waiting = a.record.inbox.iter().filter(|mail| mail.by == by);
+            let queued: usize = waiting.map(|mail| mail.context.len()).sum();
             let running: usize = steering.iter().map(|(_, s)| s.context_bytes()).sum();
             if queued.saturating_add(running).saturating_add(context.len())
                 > ark_runtime::steer::MAX_QUEUED_CONTEXT
@@ -7884,6 +7866,7 @@ impl Inner {
                         at_ms: now_ms(),
                         thread: lane.map(str::to_string),
                         result: false,
+                        by,
                     });
                     (false, lane.map(str::to_string))
                 }

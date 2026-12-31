@@ -6,8 +6,16 @@
 
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
 
+### Breaking
+
+- `ark_orchestrate::TaskSpec` and `TaskRecord` have a new field, `started_by` (`StartedBy`), `Mail` has `by`, and `ark_runtime::steer::SteeringInput` has `owners`.
+- `ark_model::Provider` has a new method, `may_be_lent`, false by default: a provider that wraps others forwards it.
+- An app that calls `Host::call` or an `Orchestrator` for its person says so with `per_agent::started_by_owner(true, ...)`; otherwise that work is not lent a sign-in.
+
 ### Changed
 
+- On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account: by the owner in Settings, Computers, or with `computers::invite_for`. One that joined before joins again.
+- Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
 
@@ -108,7 +116,6 @@
 
 ### Fixed
 
-- On a shared ARK, a lent AI sign-in serves only its owner: their chats, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account (`computers::invite_for`); one that joined before joins again.
 - A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. For a send, the other computer needs this version too. A bring back that stopped halfway no longer asks about the files it had already brought.
 - A file the other computer cannot take (a folder or a link is in the way) is named, not counted as sent, and no longer stops the terminal there from opening. Equal copies ask nothing.
 - Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).

@@ -8069,7 +8069,6 @@ impl Host {
         let host = self.clone();
         let (peer, owners) = (serving_peer(), owners_call());
         tokio::spawn(async move {
-            // A turn that no other computer asked for is the owner's: it may use a lent sign-in.
             let turn = tokio::spawn(started_by_owner(
                 owners,
                 serving(

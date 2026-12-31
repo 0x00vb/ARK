@@ -513,7 +513,7 @@ impl HubLender {
 #[async_trait]
 impl Lender for HubLender {
     async fn offers(&self) -> Vec<Offer> {
-        if !per_agent::offered_lent() {
+        if !per_agent::owners_call() {
             return Vec::new();
         }
         let names = self.answering();
@@ -540,7 +540,7 @@ impl Lender for HubLender {
         on_text: TextSink<'_>,
     ) -> Result<Completion, ProviderError> {
         // Asked again here, at the call: a model named by hand passes no list.
-        if !per_agent::may_borrow() {
+        if !per_agent::owners_call() {
             return Err(ProviderError::Away {
                 words: format!(
                     "ARK cannot tell that you are the person who lends {}, so it was not used. \

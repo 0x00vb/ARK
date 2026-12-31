@@ -429,10 +429,10 @@ pub struct TaskSpec {
     /// Set only by the host, and kept with a schedule: it can only take away.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_computer: bool,
-    /// The owner of this ARK made it, from any computer of theirs (ADR 0149). Set by the
-    /// runtime from who is calling, never by a client; unknown is no.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub by_owner: bool,
+    /// Whose it is (ADR 0149), kept with a schedule. Set by the runtime from who is calling,
+    /// never by a client.
+    #[serde(default, skip_serializing_if = "StartedBy::is_unsaid")]
+    pub started_by: StartedBy,
     /// Pictures the person attached (project files, at most 8, 3.5 MB each). Admitted only
     /// from the person's own message (ADR 0121): every other path refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -455,7 +455,48 @@ pub struct TaskSpec {
     pub expect: Vec<String>,
 }
 
+/// Whose a piece of work or a message is, as the runtime knew when it was made (ADR 0149).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartedBy {
+    /// Kept by a version that did not write it.
+    #[default]
+    Unsaid,
+    /// The owner of this ARK, from any computer of theirs.
+    Owner,
+    /// Somebody else, or nobody the runtime knows.
+    Other,
+}
+
+impl StartedBy {
+    pub(crate) fn of(owners: bool) -> Self {
+        match owners {
+            true => StartedBy::Owner,
+            false => StartedBy::Other,
+        }
+    }
+
+    /// Whoever makes the running call.
+    pub(crate) fn caller() -> Self {
+        Self::of(ark_runtime::per_agent::owners_call())
+    }
+
+    pub(crate) fn is_unsaid(&self) -> bool {
+        *self == StartedBy::Unsaid
+    }
+}
+
 impl TaskSpec {
+    /// Whether the schedule kept with this is the owner's. One from before the runtime wrote
+    /// whose it is was made here, unless it says another computer asked for it.
+    pub(crate) fn owners(&self) -> bool {
+        match self.started_by {
+            StartedBy::Owner => true,
+            StartedBy::Other => false,
+            StartedBy::Unsaid => !self.from_computer,
+        }
+    }
+
     pub fn new(objective: impl Into<String>) -> Self {
         TaskSpec {
             objective: objective.into(),

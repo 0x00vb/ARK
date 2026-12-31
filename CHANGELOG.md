@@ -39,7 +39,7 @@
 
 ### Added
 
-- An agent can be made with "ARK chooses" as its model: ARK picks a connected model for its work, never a pay-per-use one or Fable.
+- An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it: ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - A Social plugin, in `examples/social-plugin`: your accounts, posts with their photos, videos and captions, and a calendar of them. A post says Published only with its link. It does not publish by itself yet.
 - A row of Now (Working, Today, waiting or finished) opens its work beside Now, in the panel Tasks uses: the ticket, or what the run says when it has none. It shows what the agent does now and the ticket's comments and activity.
 - A paired phone is told when a chat's last turn stopped halfway and can go on (`canContinue` on a chat read, protocol 1.17): sending "Continue" goes on, as in the window.

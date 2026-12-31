@@ -120,6 +120,8 @@ const api = {
   // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which is also false for a
   // computer whose ARK is too old.
   agentChatFiles: () => !!state.agentChatFiles,
+  // Whether an agent there may be set to "ARK chooses".
+  modelAuto: () => !!state.modelAuto,
   // The `/` list of an agent's chat (`ark_interact::agent_commands`).
   agentCommands: () => state.agentCommands || [],
   // Open a server ARK started on another computer here (ADR 0164); null where it cannot.
@@ -512,6 +514,7 @@ function scopedApi(location) {
   scoped.remoteResource = location.runtime !== state.runtime;
   scoped.taskImages = () => !!state.taskImages && !scoped.outdated();
   scoped.agentChatFiles = () => !!state.agentChatFiles && !scoped.outdated();
+  scoped.modelAuto = () => !!state.modelAuto && !scoped.outdated();
   scoped.destinationBrowser = scoped.remoteResource || transport.kind === "browser";
   scoped.online = () => resourceOnline.get(locationKey(location)) !== false;
   // The name of the chat's computer, "" for this one.
@@ -2757,6 +2760,7 @@ async function bootOnce(again) {
   state.fileSnapshots = !!hello.file_snapshots;
   state.taskImages = !!hello.images;
   state.agentChatFiles = !!hello.agent_chat_files;
+  state.modelAuto = !!hello.model_auto;
   state.agentCommands = hello.agent_commands || [];
   setFileKinds(hello.file_kinds, hello.kind_nouns);
   state.commands = hello.commands || [];

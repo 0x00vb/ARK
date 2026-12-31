@@ -5836,8 +5836,7 @@ impl Host {
                     // `lower_agents` (ADR 0175): a computer without this key refuses it.
                     "agent_change": true,
                     "agent_move": true,
-                    // `GET /ports/v1/<port>` carries a loopback port of this computer
-                    // (ADR 0164).
+                    // `GET /ports/v1/<port>` carries this computer's loopback port (ADR 0164).
                     "ports": true,
                     // What a runtime this computer joined may open here (`hub_scope`): it tells
                     // an older computer, which opens none of it, from this one.
@@ -5849,6 +5848,7 @@ impl Host {
                     // A file location may name an agent's chat, and the files are then in
                     // that agent's folder (ADR 0124). A runtime without this key refuses it.
                     "agent_chat_files": true,
+                    "model_auto": true, // an agent's model may be `auto` (ADR 0187)
                     // Settings, Vault: only where the app keeps secrets.
                     "vault": self.caps.connections.is_some(),
                     // This runtime's store id: another runtime knows it by this (ADR 0052).

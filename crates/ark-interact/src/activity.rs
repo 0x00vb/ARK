@@ -78,6 +78,9 @@ pub struct Activity {
     /// not happen. The answer under it may say otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+    /// A `Result` of a call that did not work. See [`failed_call`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 impl Activity {
@@ -94,6 +97,7 @@ impl Activity {
             before: Vec::new(),
             link: None,
             notice: None,
+            failed: false,
         }
     }
     fn detail(mut self, d: impl Into<String>) -> Self {
@@ -107,6 +111,18 @@ impl Activity {
         self.tone = t;
         self
     }
+}
+
+/// A call that did not work, in its step. Its words are for the model, which tries again: the
+/// person can do nothing with them, so no front-end draws them as an error. What the person can
+/// fix reaches them on its own, with its button (an approval, a sign-in, why a turn ended).
+fn failed_call(words: &str) -> Activity {
+    let line = words.lines().next().unwrap_or("");
+    // Not which layer said so ("tool error: ").
+    let line = line.strip_prefix("tool error: ").unwrap_or(line);
+    let mut a = Activity::new(ActivityKind::Result, line).tone(Tone::Muted);
+    a.failed = true;
+    a
 }
 
 /// Describe one runtime event. `artifact_names` maps artifact ids to names so a call on an
@@ -152,11 +168,7 @@ pub fn describe(
                 Activity::new(K::Result, labels.result_detail(action, true, summary))
                     .tone(Tone::Muted)
             } else {
-                let msg = error.clone().unwrap_or_else(|| summary.clone());
-                // The person reads what went wrong, not which layer said so ("tool error: ").
-                let line = msg.lines().next().unwrap_or("");
-                let line = line.strip_prefix("tool error: ").unwrap_or(line);
-                Activity::new(K::Result, line.to_string()).tone(Tone::Error)
+                failed_call(error.as_deref().unwrap_or(summary))
             };
             let hand_off = [ark_orchestrate::DELEGATE, ark_orchestrate::START];
             a.notice = (!ok && hand_off.contains(&action.as_str())).then(|| a.label.clone());
@@ -329,8 +341,7 @@ pub fn settle(
                 Some((S::Failed, Some(e)))
                     if e != ark_sdk::prelude::ark_runtime::engine::INTERRUPTED_CALL =>
                 {
-                    Activity::new(K::Result, e.lines().next().unwrap_or("").to_string())
-                        .tone(Tone::Error)
+                    failed_call(e)
                 }
                 Some((S::PendingApproval, _)) | None => {
                     Activity::new(K::Result, NOT_RUN).tone(Tone::Warning)
@@ -476,7 +487,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(failed.label, "no such file");
-        assert_eq!(failed.tone, Tone::Error);
+        assert!(failed.failed);
+        assert_eq!(
+            failed.tone,
+            Tone::Muted,
+            "nothing in it is for the person to fix"
+        );
         // A tool's own error reads without the runtime's prefix (live audit L8).
         let tool_error = describe(
             &labels,

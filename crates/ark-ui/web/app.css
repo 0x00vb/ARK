@@ -972,7 +972,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* While the turn runs its last steps stay, quiet: the answer comes when it ends (ADR 0131). */
 .work[data-live] > .work-head { display: none; }
 .work[data-live] > .disclose { grid-template-rows: 1fr; opacity: 1; }
-.work[data-live] .act[data-status="ok"] .act-detail { display: none; }
+.work[data-live] .act[data-status="ok"] .act-detail, .work[data-live] .act[data-status="tried"] .act-detail { display: none; }
 .work[data-live] .work-rows { padding: 2px 0; }
 .act[hidden] { display: none; }
 .work-earlier { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-3); cursor: pointer; }

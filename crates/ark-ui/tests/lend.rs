@@ -1434,3 +1434,50 @@ async fn a_join_that_fails_leaves_the_place_a_computer_had() {
     let (_, done) = send(&hub.host, "hi").await;
     assert_eq!(done["ok"], true, "{done}");
 }
+
+/// A phone's message that waits behind a chat's work is taken up later, by nobody's call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_message_from_the_owners_phone_that_waited_is_the_owners() {
+    use sha2::{Digest, Sha256};
+    let _one = ONE.lock().await;
+    let _fake = Fake::new("phone-waits", "Hello from the owner's Claude.");
+    let hub = hub().await;
+    let owner = mac(&hub, "mac").await;
+    let phone = Tokens::in_store(hub.dir.path())
+        .issue_external_client("Owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap();
+    let work = json!({
+        "request_id": "general",
+        "target": { "kind": "general", "model": null },
+        "task": { "objective": "first" },
+    });
+    let receipt = owner_op(&hub, "work_admit", work).await;
+    let client = reqwest::Client::new();
+    let base = format!("{}/client/v1", hub.url);
+    let hello = client
+        .get(format!("{base}/hello"))
+        .bearer_auth(&phone.token);
+    let hello: Value = hello.send().await.unwrap().json().await.unwrap();
+    let input = json!({ "body": "and then", "attachmentIds": [] });
+    let digest = Sha256::digest(serde_json::to_vec(&input).unwrap());
+    let change = json!({
+        "epoch": hello["mutationEpoch"],
+        "counter": "1",
+        "operation": "chat.send",
+        "target": receipt["conversation"],
+        "inputDigest": format!("{digest:x}"),
+        "input": input,
+    });
+    let sent = client.post(format!("{base}/mutations"));
+    let sent = sent.bearer_auth(&phone.token).json(&change);
+    let sent: Value = sent.send().await.unwrap().json().await.unwrap();
+    assert_eq!(sent["status"], "accepted", "{sent}");
+    assert_eq!(lent_today(&owner).await, 0);
+
+    owner_op(&hub, "work_execute", json!({ "receipt": receipt["id"] })).await;
+    assert!(
+        until(30, async || lent_today(&owner).await == 2).await,
+        "both ran on the owner's sign-in: {}",
+        lent_today(&owner).await
+    );
+}

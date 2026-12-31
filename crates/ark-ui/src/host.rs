@@ -2634,7 +2634,9 @@ impl Host {
                     .to_string(),
                 input: record["input"].clone(),
             };
-            let _ = self.apply_client_mutation(device, &request).await;
+            // Only a device the owner signed in leaves one (`serve::handle`).
+            let change = Box::pin(self.apply_client_mutation(device, &request));
+            let _ = started_by_owner(true, change).await;
         }
         Ok(())
     }

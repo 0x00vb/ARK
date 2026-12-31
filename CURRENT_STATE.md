@@ -525,7 +525,7 @@
 | Gates | qa (haiku) on each step; commit 10 failed once (a stored Work parent of an automation would stop a store from opening), fixed with `a_store_with_automation_records_opens_and_runs_only_plain_schedules` |
 | Release commit | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` here, run past failures (1374 s): fmt, protocol, docs, hygiene, version, macOS 11, clippy pass; Rust tests 2310 passed, 0 failed, 19 ignored (722 s); real-host page suite 70 of 70 (the two scenarios failing since v0.35.0 pass now); node 57 of 57; WebKit 381 of 383, 1 skipped, the one failure `agent-sidebar` "⌘N, the tile menu and /new" (5 s timeout under load, known since v0.48.0) passes 3 of 3 alone; release build; simulated bench no regression. Logs `../board/evidence/clean-core-20261227/ark-0.72.0-ci.log`, `ark-0.72.0-cmdN-rerun.log` |
 | Consumers | Desktop drops `ClientListener::webhook_origin` in the pin bump. The client protocol schema is unchanged |
-| Next | S3 learning (branch `learn`: signals, lessons, review fixes, reflect in progress, bench); `CallGuard` has only a test implementor |
+| Next | S3 learning (branch `learn`: signals, lessons, review fixes, reflect in progress, bench) |
 
 # Core 0.71.0: one plan, one place for every computer, a team run from outside (2026-12-27)
 

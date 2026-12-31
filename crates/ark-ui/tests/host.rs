@@ -1943,9 +1943,6 @@ async fn another_host_reads_each_scheduled_conversation_and_stop_only_cancels_th
     }
     #[async_trait::async_trait]
     impl Provider for Held {
-        fn host_controls_tools(&self) -> bool {
-            true
-        }
         fn describe(&self) -> String {
             "held test".into()
         }

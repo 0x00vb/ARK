@@ -155,10 +155,6 @@ pub fn split(spec: &str) -> (String, Vec<String>) {
 
 #[async_trait]
 impl Provider for Fallback {
-    fn host_controls_tools(&self) -> bool {
-        self.links.iter().all(|l| l.host_controls_tools())
-    }
-
     fn for_conversation(&self, conversation: &str) -> Result<Option<Arc<dyn Provider>>> {
         let mut bound = Vec::with_capacity(self.links.len());
         let mut any = false;

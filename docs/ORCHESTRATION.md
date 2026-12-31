@@ -368,7 +368,7 @@ ARK's state is canonical; a vendor session is a cache that can be thrown away.
 | Minimal rehydration | a new vendor session opens with the request the harness assembled, which is already under ARK's context budget, never the vendor's old history |
 | Crash recovery | lane state is in the store (`StoreLedger`). A lane found mid-call after a restart, or whose last call failed, rehydrates instead of resuming |
 | Idle cleanup | `Orchestrator::sweep_idle` / `spawn_sweeper` release sessions idle longer than `idle_secs` (30 min) |
-| Session limit | an account keeps at most `max_sessions` open (as many as tasks run at once); the least recently used idle one is released |
+| Short of memory | while this computer has no memory for one more, an account releases its least recently used idle sessions (`ark_os::memory::room`) |
 | File cleanup | when ARK lets a vendor session go (rotation, release, eviction), it deletes the vendor's file for that id: `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<ARK's work dir>/<id>.jsonl`, or `rollout-*-<id>.jsonl` under `<CODEX_HOME or ~/.codex>/sessions`. Nothing else is touched |
 
 Settings: `ARK_SESSION_REUSE=0` (off: every call is stateless, the earlier behavior),
@@ -378,7 +378,7 @@ Settings: `ARK_SESSION_REUSE=0` (off: every call is stateless, the earlier behav
 ## Capacity
 
 A subscription allows a few requests at a time. Every account has a `Capacity`
-(`max_concurrent`, `min_interval_ms`, `max_sessions`); defaults are 8 requests at a time for
+(`max_concurrent`, `most`, `min_interval_ms`); defaults are 8 requests at a time for
 `claude`, `codex` and `opencode`, 4 for others. A subscription's goes up by one for each full round
 of answers while requests wait; a refusal for too many (429, overloaded) halves it, and it recovers
 the same way (an API or local account no further than 4, so money is not spent faster by itself).

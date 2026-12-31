@@ -34,7 +34,7 @@ pub(crate) fn words<'a>(
             return None;
         }
         // Its turn: behind the task its agent works on in the same conversation, else
-        // behind the number of tasks this computer runs at once.
+        // until this computer has memory for one more.
         let (session, _) = agent(&task.owner);
         let lane = own_thread(task, session.as_deref());
         first = all.clone().find(|other| {

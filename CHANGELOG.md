@@ -6,6 +6,8 @@
 
 - An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
+- On a computer in Spanish, lists, their add sheet and their empty states read in Spanish.
+- A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
 
 ### Changed
 

@@ -84,6 +84,9 @@ pub struct Origin {
 pub struct Table {
     pub role: String,
     pub title: String,
+    /// What its tab says, in the person's language, while its list still goes by `title`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tab: String,
     #[serde(default)]
     pub access: Access,
     /// Rows the plugin keeps for itself: the person is given no tab of them.
@@ -224,6 +227,9 @@ impl Plugin {
                 }
             }
             table.shape().check()?;
+            if !table.tab.is_empty() {
+                check_label(&table.tab)?;
+            }
         }
         match roles.len() == self.tables.len() {
             true => Ok(()),

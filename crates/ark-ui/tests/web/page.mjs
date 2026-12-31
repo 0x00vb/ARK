@@ -4792,6 +4792,72 @@ scenarios["plugin-lists"] = async (page) => {
   assert.equal(await rowOf("Loans").count(), 0, "back as it was");
 };
 
+// On a computer in Spanish a list, its add sheet and its empty states read in Spanish, a plugin's
+// tabs say what it calls them over lists that keep their names, and English reads as before.
+scenarios["sections-es"] = async (page) => {
+  const es = await (await page.context().browser().newContext({ locale: "es-AR", viewport: { width: 1180, height: 800 } })).newPage();
+  await es.goto(url);
+  await es.waitForFunction(() => window.ark?.summary()?.location?.project);
+  const project = await es.evaluate(() => window.ark.summary().location.project);
+  const op = (op, input = {}) => es.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
+  const make = async (shape) => { const { offer, shape: made } = await op("offer", { proposal: "new", shape: { id: "new", ...shape } }); await op("save", { offer: offer.id }); return made.id; };
+  const view = es.locator(".sect:visible"), button = (name) => view.getByRole("button", { name, exact: true }).first(), toast = es.locator("#toast");
+  const says = (words) => es.getByText(words, { exact: true }).first().waitFor();
+
+  await make({ title: "Clientes", fields: [{ id: "name", label: "Nombre", kind: "text" }, { id: "kind", label: "Tipo", kind: "choice", options: [{ id: "a", label: "Fijo" }] }] });
+  await es.locator(".side-row", { hasText: "Clientes" }).click();
+  await says("Todavía no hay nada en Clientes");
+  for (const name of ["Nuevo", "Importar", "Más"]) await button(name).waitFor();
+  assert.equal(await view.locator(".sect-find").getAttribute("placeholder"), "Buscar");
+  await shot(es, "lista-vacia");
+
+  await button("Nuevo").click();
+  await view.getByRole("group", { name: "Nuevo en Clientes" }).waitFor();
+  await button("Guardar").waitFor();
+  await button("Cancelar").waitFor();
+  await shot(es, "agregar");
+  await es.keyboard.type("Ana Paz");
+  await button("Guardar").click();
+  const row = view.locator(".sect-row", { hasText: "Ana Paz" });
+  await row.waitFor();
+  for (const name of ["Lista", "Tablero"]) await button(name).waitFor();
+  await shot(es, "lista");
+  await view.locator(".sect-find").fill("zzz");
+  await es.getByText(/^No hay resultados para .*zzz/).first().waitFor();
+  await button("Borrar búsqueda").click();
+  await row.focus();
+  await es.keyboard.press("Delete");
+  await toast.getByText("Se eliminó Ana Paz").waitFor();
+  await toast.getByRole("button", { name: "Deshacer" }).waitFor();
+
+  // A list made in English keeps its name, and the tab says what the plugin calls it.
+  await make({ title: "Tools", fields: [{ id: "a", label: "Name", kind: "text" }, { id: "b", label: "Copies", kind: "number", min: "0" }] });
+  await es.locator(".side-row", { hasText: "Tools" }).waitFor();
+  const plugin = desk("1");
+  for (const table of plugin.tables) table.fields = table.fields.filter((f) => f.kind !== "money"); // No currency to choose.
+  ["Herramientas", "Préstamos"].forEach((tab, i) => { plugin.tables[i].tab = tab; });
+  await es.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
+  await es.locator(".pl-sheet").getByRole("button", { name: "Add Lending desk" }).click();
+  const tabs = es.locator(".pl-page:visible").getByRole("tablist");
+  await tabs.getByRole("tab", { name: "Préstamos", exact: true }).waitFor();
+  assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Herramientas", "Préstamos"]);
+  await tabs.getByRole("tab", { name: "Herramientas", exact: true }).click();
+  await shot(es, "pestanas");
+  const lists = (await op("list")).sections.map((s) => s.section);
+  assert.ok(["Tools", "Loans"].every((title) => lists.some((l) => l.title === title)), "the lists keep their names");
+  // One the person named says their name.
+  const loans = lists.find((l) => l.title === "Loans");
+  const { offer } = await op("offer", { proposal: "edit", section: loans.id, base_rev: loans.rev, changes: [{ change: "set_title", title: "Fiados" }] });
+  await op("save", { offer: offer.id });
+  await tabs.getByRole("tab", { name: "Fiados", exact: true }).waitFor();
+
+  // Any other language reads as before.
+  await page.locator(".side-row", { hasText: "Clientes" }).click();
+  const english = page.locator(".sect:visible");
+  for (const name of ["New", "More"]) await english.getByRole("button", { name, exact: true }).first().waitFor();
+  assert.equal(await english.locator(".sect-find").getAttribute("placeholder"), "Search");
+};
+
 /// The chat offers the plugin of the guide (`plugins.offer`), and one whose code fails.
 scenarios["plugin-offer"] = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);

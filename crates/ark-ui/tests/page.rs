@@ -1575,6 +1575,12 @@ async fn a_plugin_works_on_the_persons_lists() {
     drive_app("plugin-lists", vec![], Duration::ZERO, true).await;
 }
 
+/// On a computer in Spanish a list and its add sheet read in Spanish, and a plugin names its tabs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_reads_in_the_persons_language() {
+    drive_app("sections-es", vec![], Duration::ZERO, true).await;
+}
+
 /// A plugin the chat wrote: tried on a copy, added, opened by its link; one that fails goes back
 /// to the chat. The first is the example of the guide, so what a model copies works.
 #[tokio::test(flavor = "multi_thread")]

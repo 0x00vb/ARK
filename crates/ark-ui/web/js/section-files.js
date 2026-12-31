@@ -8,19 +8,22 @@ import { bindContextMenu } from "./context-menu.js";
 import { isVideo, lazyFile, typeOf } from "./lazy-file.js";
 import { baseName } from "./thumbs.js";
 import { MOST, tooMany } from "./section-values.js";
+import { t } from "./words.js";
 
 const MB = 1024 * 1024;
 /// What a plugin's picker takes, and the most of each.
 const TAKES = [[/\.(jpe?g|png|webp)$/i, "picture", 25 * MB], [/\.(mp4|mov)$/i, "video", 650 * MB]];
 const ACCEPT = "image/jpeg,image/png,image/webp,video/mp4,video/quicktime";
-const WRONG = "This has to be a picture or a video: JPG, PNG, WebP, MP4 or MOV";
+const WRONG = t("This has to be a picture or a video: JPG, PNG, WebP, MP4 or MOV");
 
 function refused(file) {
-  if (/\.hei[cf]$/i.test(file.name)) return "Save it as JPG";
+  if (/\.hei[cf]$/i.test(file.name)) return t("Save it as JPG");
   const taken = TAKES.find(([ends]) => ends.test(file.name));
   if (!taken) return WRONG;
   const [, kind, most] = taken;
-  return file.size > most ? `${file.name} is ${Math.round(file.size / MB)} MB. A ${kind} can be up to ${most / MB} MB` : "";
+  if (file.size <= most) return "";
+  const has = { name: file.name, size: Math.round(file.size / MB), most: most / MB };
+  return kind === "picture" ? t("{name} is {size} MB. A picture can be up to {most} MB", has) : t("{name} is {size} MB. A video can be up to {most} MB", has);
 }
 
 /// The runtime's calls on the files of the project `at` a section is in. Null without a chat of
@@ -45,7 +48,7 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
   box.ondrop = (e) => { if (!taking(e)) return; e.preventDefault(); e.stopPropagation(); void add([...e.dataTransfer.files]); };
 
   const can = () => edit && !away;
-  const tell = (path) => { heard.textContent = `${paths.indexOf(path) + 1} of ${paths.length}`; };
+  const tell = (path) => { heard.textContent = t("{at} of {count}", { at: paths.indexOf(path) + 1, count: paths.length }); };
   const take = (next) => { paths = next; change([...next]); draw(); };
 
   function move(path, by) {
@@ -65,23 +68,23 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
     open?.close();
     take(paths.filter((p) => p !== path));
     (made.get(paths[Math.min(at, paths.length - 1)]) || box.querySelector("button"))?.focus();
-    ark.toast("Taken out", { action: { label: "Undo", run: () => { if (!paths.includes(path) && paths.length < MOST) take([...paths.slice(0, at), path, ...paths.slice(at)]); } } });
+    ark.toast(t("Taken out"), { action: { label: t("Undo"), run: () => { if (!paths.includes(path) && paths.length < MOST) take([...paths.slice(0, at), path, ...paths.slice(at)]); } } });
   }
 
   /// A picture or a video large, with what can be done to it under the thumb.
   function large(path) {
     const title = h("div.title"), body = h("div.media-body"), foot = h("footer");
-    const dialog = h("dialog.sect-open", h("div.pane-head", title, h("button.icon-btn", { type: "button", "aria-label": "Close", onclick: () => dialog.close() }, icon("x"))), body, foot);
+    const dialog = h("dialog.sect-open", h("div.pane-head", title, h("button.icon-btn", { type: "button", "aria-label": t("Close"), onclick: () => dialog.close() }, icon("x"))), body, foot);
     lazyFile(body, files, path, { large: true });
     const view = {
       close: () => dialog.close(),
       draw() {
         const at = paths.indexOf(path);
-        title.textContent = `${at + 1} of ${paths.length}`;
+        title.textContent = t("{at} of {count}", { at: at + 1, count: paths.length });
         dialog.setAttribute("aria-label", title.textContent);
         foot.hidden = !can();
         const step = (words, by) => h("button.btn", { type: "button", disabled: at + by < 0 || at + by >= paths.length, onclick: () => move(path, by) }, words);
-        clear(foot).append(h("div", step("Move earlier", -1), step("Move later", 1)), h("button.btn.ghost", { type: "button", onclick: () => takeOut(path) }, "Take out"));
+        clear(foot).append(h("div", step(t("Move earlier"), -1), step(t("Move later"), 1)), h("button.btn.ghost", { type: "button", onclick: () => takeOut(path) }, t("Take out")));
       },
     };
     dialog.addEventListener("close", () => { dialog.remove(); if (open === view) open = null; made.get(path)?.focus(); });
@@ -107,10 +110,10 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
     bindContextMenu(el, () => {
       const at = paths.indexOf(path);
       return [
-        { label: "Open", run: () => show(path) },
-        can() && at > 0 ? { label: "Move earlier", run: () => move(path, -1) } : null,
-        can() && at < paths.length - 1 ? { label: "Move later", run: () => move(path, 1) } : null,
-        can() ? { label: "Take out", apart: true, run: () => takeOut(path) } : null,
+        { label: t("Open"), run: () => show(path) },
+        can() && at > 0 ? { label: t("Move earlier"), run: () => move(path, -1) } : null,
+        can() && at < paths.length - 1 ? { label: t("Move later"), run: () => move(path, 1) } : null,
+        can() ? { label: t("Take out"), apart: true, run: () => takeOut(path) } : null,
       ];
     });
     draggable(el, {
@@ -137,12 +140,12 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
     for (const [path, el] of made) if (!paths.includes(path)) { el.remove(); made.delete(path); }
     const squares = paths.map((path, i) => {
       const el = made.get(path) || made.set(path, square(path)).get(path);
-      el.setAttribute("aria-label", `${baseName(path)}, ${i + 1} of ${paths.length}`);
+      el.setAttribute("aria-label", t("{name}, {at} of {count}", { name: baseName(path), at: i + 1, count: paths.length }));
       return el;
     });
-    const sending = adding.map((a) => a.el ||= h("button.sect-square", { type: "button", "data-adding": "", "aria-label": `Stop adding ${a.file.name}`, onclick: () => stop() }, a.url ? h("img", { src: a.url, alt: "", draggable: "false" }) : null, ring(a.part)));
+    const sending = adding.map((a) => a.el ||= h("button.sect-square", { type: "button", "data-adding": "", "aria-label": t("Stop adding {name}", { name: a.file.name }), onclick: () => stop() }, a.url ? h("img", { src: a.url, alt: "", draggable: "false" }) : null, ring(a.part)));
     const room = paths.length + adding.length < MOST;
-    const plus = edit && room ? h("button.sect-square.sect-add", { type: "button", "aria-label": `Add to ${label}`, disabled: away, onclick: () => input.click() }, icon("plus")) : null;
+    const plus = edit && room ? h("button.sect-square.sect-add", { type: "button", "aria-label": t("Add to {field}", { field: label }), disabled: away, onclick: () => input.click() }, icon("plus")) : null;
     const held = box.contains(document.activeElement) ? document.activeElement : null;
     box.replaceChildren(...squares, ...sending, ...(plus ? [plus] : []), input);
     if (held?.isConnected) held.focus({ preventScroll: true });
@@ -182,7 +185,7 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
       const added = await uploadFiles(files, taken, going);
       if (added && !going.stopped) { adding = []; take([...paths, ...added].slice(0, MOST)); }
     } catch (error) {
-      if (!going.stopped) says.textContent = `Not added: ${error.message}`;
+      if (!going.stopped) says.textContent = t("Not added: {why}", { why: error.message });
     } finally {
       for (const a of mine) if (a.url) URL.revokeObjectURL(a.url);
       if (upload === going) { upload = null; adding = []; busy(false); draw(); }

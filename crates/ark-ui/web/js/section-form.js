@@ -5,6 +5,7 @@ import { fileSquares, filesAt } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
 import { MOST, filesOf, isAmount, mergedFiles, parse, refusal, show, showNamed, showWhole, shownFields, tooMany } from "./section-values.js";
 import { Refused } from "./section-store.js";
+import { t } from "./words.js";
 
 const FOUND = 8;
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -28,11 +29,11 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   let base = row, saving = false, gone = false, sent = kept.sent || null, sending = 0;
   const uploads = [];
 
-  const box = h("div.sched-form.sect-form", { role: "group", "aria-label": row ? show(fields[0], row.values[fields[0].id]) : `New in ${section.title}` });
+  const box = h("div.sched-form.sect-form", { role: "group", "aria-label": row ? show(fields[0], row.values[fields[0].id]) : t("New in {title}", { title: section.title }) });
   const why = h("p.sched-why", { role: "alert" });
-  const save = h("button.btn.primary.small", { type: "button", onclick: () => void submit() }, "Save");
+  const save = h("button.btn.primary.small", { type: "button", onclick: () => void submit() }, t("Save"));
   const links = h("div.sect-links");
-  const drop = row ? h("button.btn.ghost.small.sched-delete", { type: "button", disabled: true, onclick: () => remove(base) }, "Delete") : null;
+  const drop = row ? h("button.btn.ghost.small.sched-delete", { type: "button", disabled: true, onclick: () => remove(base) }, t("Delete")) : null;
 
   const before = (f) => (base ? base.values : start)[f.id];
   const changed = (f) => !same(typed[f.id], typedOf(f, before(f), by));
@@ -50,13 +51,13 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
 
   function link(f) {
     const button = h("button.sect-pick", { type: "button", "aria-haspopup": "dialog", "aria-label": f.label });
-    const put = () => { button.textContent = by.names[typed[f.id]] || ""; button.setAttribute("aria-label", `${f.label}: ${by.names[typed[f.id]] || "none"}`); };
+    const put = () => { button.textContent = by.names[typed[f.id]] || ""; button.setAttribute("aria-label", by.names[typed[f.id]] ? `${f.label}: ${by.names[typed[f.id]]}` : t("{field}: none", { field: f.label })); };
     const take = (to, name) => { by.names[to] = name; set(f, to); put(); };
     button.onclick = () => {
       const target = store.find(f.section);
       if (!target) return;
       const naming = shownFields(target.section)[0];
-      const find = h("input.menu-input", { type: "search", placeholder: "Search", "aria-label": `Search ${target.section.title}` });
+      const find = h("input.menu-input", { type: "search", placeholder: t("Search"), "aria-label": t("Search {title}", { title: target.section.title }) });
       const list = h("div.sect-found");
       const pop = ark.popover(button, [find, list]);
       let asked = 0;
@@ -69,8 +70,8 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
         const exact = got.rows.some((r) => name(r).toLocaleLowerCase() === text.toLocaleLowerCase());
         clear(list);
         list.append(...got.rows.slice(0, FOUND).map((r) => h("button.menu-item", { type: "button", "aria-current": String(r.id === typed[f.id]), onclick: pick(() => take(r.id, name(r))) }, h("span.sect-found-name", name(r)))));
-        if (typed[f.id] && !text) list.append(h("button.menu-item", { type: "button", onclick: pick(() => { set(f, ""); put(); }) }, "None"));
-        if (text && !exact) list.append(h("button.menu-item", { type: "button", onclick: pick(() => void make(text)) }, h("span.sect-found-name", `New “${text}”`)));
+        if (typed[f.id] && !text) list.append(h("button.menu-item", { type: "button", onclick: pick(() => { set(f, ""); put(); }) }, t("None")));
+        if (text && !exact) list.append(h("button.menu-item", { type: "button", onclick: pick(() => void make(text)) }, h("span.sect-found-name", t("New “{name}”", { name: text }))));
       };
       const make = async (name) => {
         const key = crypto.randomUUID(), made = `${key}-0`;
@@ -108,9 +109,9 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
     parts.set(f.id, { element, put, why: wrong, theirs });
     box.append(element);
   }
-  box.append(links, why, h("div.sched-actions", h("div.sched-left", drop), h("div.sched-right", h("button.btn.ghost.small", { type: "button", onclick: cancel }, "Cancel"), save)));
+  box.append(links, why, h("div.sched-actions", h("div.sched-left", drop), h("div.sched-right", h("button.btn.ghost.small", { type: "button", onclick: cancel }, t("Cancel")), save)));
 
-  const wordsFor = (error) => error instanceof Refused ? refusal(error.refused, section) : { at: null, words: error.message?.startsWith("Update ARK") ? error.message : "Not saved. Try again." };
+  const wordsFor = (error) => error instanceof Refused ? refusal(error.refused, section) : { at: null, words: error.message?.startsWith("Update ARK") ? error.message : t("Not saved. Try again.") };
 
   /// The row changed elsewhere: what the person did not touch follows it, and what they did
   /// shows the other value beside theirs.
@@ -131,8 +132,8 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
         continue;
       }
       if (typed[f.id] === other) continue;
-      const use = h("button.btn.ghost.small", { type: "button", onclick: () => { typed[f.id] = other; put(); clear(theirs); keep(); } }, "Use this");
-      theirs.append(h("span.sect-found-name", showWhole(f, now.values[f.id], by) || "Empty"), use);
+      const use = h("button.btn.ghost.small", { type: "button", onclick: () => { typed[f.id] = other; put(); clear(theirs); keep(); } }, t("Use this"));
+      theirs.append(h("span.sect-found-name", showWhole(f, now.values[f.id], by) || t("Empty")), use);
     }
     keep();
   }
@@ -180,7 +181,7 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
 
   async function readLinks() {
     const got = await store.ask(at, "row", { row: base.id }).catch((error) => error);
-    if (got instanceof Refused && got.refused.code === "unknown_row") { gone = true; why.textContent = "Someone deleted this one."; drop.hidden = true; ready(); return; }
+    if (got instanceof Refused && got.refused.code === "unknown_row") { gone = true; why.textContent = t("Someone deleted this one."); drop.hidden = true; ready(); return; }
     if (got instanceof Error) return;
     Object.assign(by.names, got.names);
     take(got.row);
@@ -192,13 +193,13 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
       const total = extra && l.totals[extra.id] ? showNamed(extra, l.totals[extra.id], from) : "";
       links.append(h("section.sect-link", { "aria-label": from.section.title },
         h("header", h("span", from.section.title), h("span.sect-count", l.count), h("span.sect-total", total),
-          h("button.icon-btn", { type: "button", "aria-label": `New in ${from.section.title}`, disabled: !!from.away, onclick: () => open(from, null, { [l.field]: { link: base.id } }, { [base.id]: show(fields[0], base.values[fields[0].id]) }) }, icon("plus"))),
+          h("button.icon-btn", { type: "button", "aria-label": t("New in {title}", { title: from.section.title }), disabled: !!from.away, onclick: () => open(from, null, { [l.field]: { link: base.id } }, { [base.id]: show(fields[0], base.values[fields[0].id]) }) }, icon("plus"))),
         l.rows.map((r) => h("button.sect-link-row", { type: "button", onclick: () => open(from, r.id) }, h("span.sect-found-name", show(naming, r.values[naming.id])), extra ? h("span.sect-total", showNamed(extra, r.values[extra.id], from)) : null))));
     }
     const used = got.linking.filter((l) => l.count && l.section);
     if (!drop) return;
     drop.disabled = used.length > 0 || away();
-    drop.title = used.length ? `Used in ${used.map((l) => store.find(l.section)?.section.title).filter(Boolean).join(", ")}` : "";
+    drop.title = used.length ? t("Used in {titles}", { titles: used.map((l) => store.find(l.section)?.section.title).filter(Boolean).join(", ") }) : "";
   }
 
   box.onkeydown = (e) => {

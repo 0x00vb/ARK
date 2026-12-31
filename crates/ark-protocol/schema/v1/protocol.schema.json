@@ -144,6 +144,44 @@
       ],
       "type": "object"
     },
+    "AgentFlow": {
+      "description": "`live`: work handed over is still going. `past`: a message, or a handover that ended.",
+      "enum": [
+        "none",
+        "past",
+        "live"
+      ],
+      "type": "string"
+    },
+    "AgentLink": {
+      "description": "`from` asks, `to` works. Both are agents of `project`.",
+      "properties": {
+        "flow": {
+          "$ref": "#/$defs/AgentFlow"
+        },
+        "from": {
+          "type": "string"
+        },
+        "may": {
+          "description": "`from` is allowed to hand work to `to`, by name (not as one that reaches every agent).",
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "from",
+        "to",
+        "may",
+        "flow"
+      ],
+      "type": "object"
+    },
     "AgentRow": {
       "description": "One agent as `GET /client/v1/agents` lists it. Field names are the runtime's own, not camelCase.",
       "properties": {
@@ -298,6 +336,16 @@
             "$ref": "#/$defs/AgentRow"
           },
           "type": "array"
+        },
+        "links": {
+          "description": "Who works with whom, among `agents`. Older runtimes leave it out; empty: nobody does.",
+          "items": {
+            "$ref": "#/$defs/AgentLink"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [

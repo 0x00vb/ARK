@@ -1303,6 +1303,7 @@ async fn a_change_made_before_a_restart_is_not_made_twice() {
     // The stopped run had saved "a".
     let mut inv = ark_core::Invocation::new("doc.save", RiskTier::Mutate, json!({"text": "a"}));
     inv.mark_ok(json!({"saved": "a"}));
+    inv.narration = Some("I'll save it.".into());
     r.ark.engine().store.put_invocation(&scope, &inv).unwrap();
 
     let o = r.orch(&m, None);
@@ -1311,6 +1312,7 @@ async fn a_change_made_before_a_restart_is_not_made_twice() {
     assert_eq!(r.runs.load(Ordering::SeqCst), 1, "only \"b\" ran");
     let texts = m.texts();
     assert!(texts[0].contains("you already did, do not do again: doc.save"));
+    assert!(texts[0].contains("you already told the person, do not say it again: I'll save it."));
     assert!(texts[1].contains("not run again"));
 }
 
@@ -3937,4 +3939,37 @@ async fn two_tasks_ready_at_once_take_different_chats() {
         .collect();
     assert_eq!(chats.len(), 3);
     finish(&o, &gate).await;
+}
+
+#[tokio::test]
+async fn continue_after_stop_stays_on_the_same_ticket() {
+    let f = fixture();
+    let slow = Script::with(
+        "m",
+        vec![answer("one"), answer("two"), answer("three")],
+        Duration::from_secs(2),
+        None,
+    );
+    let o = orch(&f, vec![("m", slow)], vec![]);
+    o.spawn(AgentSpec::new("w").model("m")).await.unwrap();
+    let item = o
+        .add_work("user", "Fix the page", Default::default())
+        .unwrap();
+    let first = o
+        .submit("w", TaskSpec::new("Fix the page").item(item.id.clone()))
+        .unwrap();
+    until("the run starts", || {
+        o.task(&first).unwrap().started_ms.is_some()
+    })
+    .await;
+    o.cancel(&first).unwrap();
+    o.wait(&first).await.unwrap();
+
+    let next = o.submit("w", TaskSpec::new("Continue")).unwrap();
+    assert_eq!(o.task(&next).unwrap().item, Some(item.id.clone()));
+    assert_eq!(o.work_item(&item.id).unwrap().tasks, [first, next.clone()]);
+    o.wait(&next).await.unwrap();
+
+    let after_done = o.submit("w", TaskSpec::new("Continue")).unwrap();
+    assert_eq!(o.task(&after_done).unwrap().item, None);
 }

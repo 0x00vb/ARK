@@ -427,6 +427,31 @@ pub struct AgentRow {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentsList {
     pub agents: Vec<AgentRow>,
+    /// Who works with whom, among `agents`. Older runtimes leave it out; empty: nobody does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub links: Option<Vec<AgentLink>>,
+}
+
+/// `from` asks, `to` works. Both are agents of `project`.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct AgentLink {
+    pub project: String,
+    pub from: String,
+    pub to: String,
+    /// `from` is allowed to hand work to `to`, by name (not as one that reaches every agent).
+    pub may: bool,
+    pub flow: AgentFlow,
+}
+
+/// `live`: work handed over is still going. `past`: a message, or a handover that ended.
+#[derive(
+    Clone, Copy, Debug, Serialize, Deserialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentFlow {
+    None,
+    Past,
+    Live,
 }
 
 /// One conversation as `GET /client/v1/agents/{project}/{name}/conversations` lists it.

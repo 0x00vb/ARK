@@ -11,7 +11,7 @@ import { ticketProperty } from "./ticket.js";
 import { dayFrom, dueWords, isLate, readDue, writeDue } from "./due.js";
 import { draggable } from "./drag.js";
 import { destination, openWork } from "./destination.js";
-import { PERSON } from "./plan-store.js";
+import { PERSON, askedWords } from "./plan-store.js";
 import { pick } from "./pick.js";
 
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
@@ -472,6 +472,7 @@ export function taskRow({ store, ark, task, open, drop, where = false }) {
   const done = task.state === "done";
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
   const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.stopped ? STOPPED : task.status === "doing" ? "Working" : "");
+  const asked = task.status === "ask" ? askedWords(task) : "";
   const row = h("div.task-row", { role: "listitem", "data-id": task.id, "data-status": task.status },
     h("button.task-tick", { type: "button", role: "checkbox", "aria-checked": String(done), "aria-label": `Done: ${task.title}`, disabled: !!task.away, "data-no-drag": "", onclick: () => tick(store, ark, task) }, icon("check")),
     h("button.task-open", { type: "button", onclick: () => open(task), onkeydown: (e) => {
@@ -479,7 +480,8 @@ export function taskRow({ store, ark, task, open, drop, where = false }) {
     } }, h("span.task-title", task.title),
       h("span.task-where", where ? task.boardName : ""),
       h("span.task-meta", { "data-late": !done && task.status !== "ask" && isLate(task.due) ? "true" : null, "data-ask": task.status === "ask" ? "true" : null }, meta),
-      h("span.task-face", agent ? agentFace(agent.name, 24, agent.look) : null)));
+      h("span.task-face", agent ? agentFace(agent.name, 24, agent.look) : null),
+      asked ? h("span.task-why", asked) : null));
   if (drop && !task.away) draggable(row, { target: drop.target, drop: (value) => drop.on(task, value) });
   return row;
 }

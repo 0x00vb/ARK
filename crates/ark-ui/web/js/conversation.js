@@ -797,10 +797,10 @@ class TurnView {
     const row = this.rows.get(a.call);
     if (row && (a.files?.length || a.before?.length)) this.changes.push({ row, files: a.files || [], before: a.before || [] });
     if (!row) return;
-    const ok = ev ? ev.ok : a.tone !== "error";
+    const ok = ev ? ev.ok : !a.failed && a.tone !== "error";
     // Replayed from records: "warning" is a call cut short by the stop, or never run.
-    if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : ok ? "ok" : "failed";
-    if (a.label) this.detail(row, a.label, ok ? "muted" : "error");
+    if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : a.tone === "error" ? "failed" : ok ? "ok" : "tried";
+    if (a.label) this.detail(row, a.label, a.tone);
     problemLine(row.closest(".work"));
     row.querySelector(".act-meta").textContent = ev?.duration_ms != null ? duration(ev.duration_ms) : "";
     this.apply({ type: "end", call: a.call });

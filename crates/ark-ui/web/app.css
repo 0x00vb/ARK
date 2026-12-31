@@ -972,7 +972,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* While the turn runs its last steps stay, quiet: the answer comes when it ends (ADR 0131). */
 .work[data-live] > .work-head { display: none; }
 .work[data-live] > .disclose { grid-template-rows: 1fr; opacity: 1; }
-.work[data-live] .act[data-status="ok"] .act-detail { display: none; }
+.work[data-live] .act[data-status="ok"] .act-detail, .work[data-live] .act[data-status="tried"] .act-detail { display: none; }
 .work[data-live] .work-rows { padding: 2px 0; }
 .act[hidden] { display: none; }
 .work-earlier { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-3); cursor: pointer; }
@@ -1159,6 +1159,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   max-height: calc(100% - var(--dock-h, 90px) - 50px); overflow-y: auto;
 }
 .asks:empty { display: none; }
+/* One question at a time; the next shows once it is answered. Now lists them all. */
+.asks > * ~ * { display: none; }
 /* While an agent uses the person's computer. */
 .computer-use {
   display: inline-flex; align-items: center; gap: 2px; margin-right: 6px;
@@ -3227,6 +3229,7 @@ button.ticket-property:disabled { cursor: default; }
 .task-meta { flex: none; text-align: right; white-space: nowrap; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .task-meta[data-late] { color: var(--err); }
 .task-meta[data-ask] { color: var(--warn); }
+.task-open > .task-why { grid-column: 1; margin-block: calc((20px - var(--row, 40px)) / 2) 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-2); }
 .task-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-3); }
 .task-face { display: grid; place-items: center; width: 24px; height: 24px; }
 /* A task's state as one shape: open, half done, a question, done. */

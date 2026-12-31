@@ -12,7 +12,7 @@
 // waits for the person on it) and a live dot while its agent works. Everything else is in the
 // panel. A drag moves a card; an agent's move glides so the person sees what changed.
 
-import { stepWords } from "./work-story.js";
+import { stepWords, stepTime, onceEach } from "./work-story.js";
 import { h, icon, clear, clip, agentFace } from "./dom.js";
 import { bindContextMenu } from "./context-menu.js";
 import { markdown } from "./md.js";
@@ -962,9 +962,9 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
       if (focusedMessage) { message.focus({ preventScroll: true }); message.setSelectionRange(...messageSelection); }
     });
 
-    const steps = [...(w.log || [])].reverse();
-    redraw(history, steps.map((s) => [byName(s.by), stepWords(s), ago(s.at_ms)]), () => history.append(h("summary", `History · ${steps.length}`),
-      steps.map((s) => h("div.bd-p-step", h("span.bd-p-by", byName(s.by)), h("span", stepWords(s)), h("span.bd-p-ago", ago(s.at_ms))))));
+    const steps = onceEach(w.log || []).reverse().map((s) => [s.by === PERSON || s.by === "chat" ? byName(s.by) : ownerName(s.by), stepWords(s, ownerName), s.at_ms]);
+    redraw(history, steps, () => history.append(h("summary", `History · ${steps.length}`),
+      steps.map(([by, words, at]) => h("div.bd-p-step", h("span.bd-p-by", by), h("span", words), h("span.bd-p-ago", stepTime(at))))));
   }
 
   const sync = () => {

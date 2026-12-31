@@ -4,12 +4,15 @@
 
 ### Breaking
 
+- `ark_orchestrate` `Brief` has a new field, `said`.
+- `ark_interact` `Activity` has a new field, `failed`.
 - `ark_orchestrate::TaskNode` has a new field, `waits`.
 - `ark_tools::ProducedArtifact` has a new field, `runnable`.
 
 ### Added
 
 - A phone can read what an agent says between its actions, with the steps under each, and the words it is writing (protocol 1.18: `turns` in a chat read, `words=1` on the events stream). `Orchestrator::tasks_trace` and `writing`, and `Store::list_task_events`, are new.
+- A phone is told who works with whom (protocol 1.18: `links` beside `agents` in `GET /client/v1/agents`), by the same rule the window draws, for this computer and the linked ones.
 - A question an agent leaves you as a ticket reads "Needs you", not "To do", and is listed in Now with its first line and the face of who asked. "Open chat" opens that agent's chat.
 - An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
@@ -50,7 +53,14 @@
 ### Fixed
 
 - A message from a phone to a chat whose answer was just ending is always answered. Before, it could say Sent and never run.
+- Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
+- A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.
+- A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.
+- Questions from agents show one at a time; Now lists them all.
+- After a restart, an agent is told what it already said to you, so it does not say it again.
+- A step the AI got wrong and tried again is no longer red: its words are in the step when you open it.
+- Continue after you stopped an agent's work stays on the same ticket, and the phone offers it too.
 - A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
 - Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).
 - What an agent says between its calls stays in its chat: opened midway, after a reload, a lost connection or a restart, and in chats from before. An orchestration event carries it (`OrchEvent::said`), and a task in the graph what is being written now (`TaskNode::writing`).

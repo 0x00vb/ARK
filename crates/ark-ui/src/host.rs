@@ -95,6 +95,7 @@ mod held;
 mod hub;
 mod lend;
 mod limit;
+mod links;
 mod lower;
 mod moving;
 mod persons;
@@ -1000,6 +1001,8 @@ pub struct Host {
     /// Counts what the person did to placed agents (kept or forgotten): a computer asked
     /// before the latest of them answers with something older.
     placed_changes: std::sync::atomic::AtomicU64,
+    /// The links each computer last said its agents have (`hub_agents`), by computer.
+    place_links: Mutex<HashMap<String, Vec<ark_protocol::AgentLink>>>,
     /// One at a time per agent for its moves.
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A move was left waiting: it is tried again soon.
@@ -1659,6 +1662,7 @@ impl Host {
             read_places: Mutex::new(Default::default()),
             planning: tokio::sync::Mutex::new(()),
             placed_changes: Default::default(),
+            place_links: Default::default(),
             moving: Mutex::new(Default::default()),
             move_waits: Arc::default(),
             home_waits: Arc::default(),
@@ -2757,9 +2761,11 @@ impl Host {
     }
 
     /// The graph, each agent with `doing`: what it does now in words, as the terminal's
-    /// `/agents` shows it (`ark_interact::orchestration::doing`).
+    /// `/agents` shows it (`ark_interact::orchestration::doing`); and `links`, who works
+    /// with whom.
     fn graph_with_doing(&self, g: &ark_interact::ark_orchestrate::Graph) -> anyhow::Result<Value> {
         let mut v = serde_json::to_value(g)?;
+        v["links"] = json!(links::graph_links(g));
         if let Some(agents) = v["agents"].as_array_mut() {
             for (a, node) in agents.iter_mut().zip(&g.agents) {
                 a["doing"] = json!(ark_interact::orchestration::doing(g, node, &self.labels));

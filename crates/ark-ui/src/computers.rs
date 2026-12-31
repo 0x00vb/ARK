@@ -378,10 +378,11 @@ impl Computers {
                 .ok_or_else(|| anyhow::anyhow!("no token kept for {}", kept.name))?;
             secrets.set(&secret_name(&kept.name), &token)?;
             kept.account = kept.next.take().unwrap_or_default();
+            // Before the record: when it fails, the join still waits and the next dial tries again.
+            self.connect(&kept)?;
             self.engine
                 .store
                 .put_record(KIND, &kept.name, "", &serde_json::to_value(&kept)?)?;
-            self.connect(&kept)?;
             let _ = secrets.delete(&next);
         }
         tokens.end_older_credentials(credential)

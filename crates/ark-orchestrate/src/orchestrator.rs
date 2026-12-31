@@ -2057,6 +2057,24 @@ fn as_they_ended(mut calls: Vec<ark_core::Invocation>) -> Vec<ark_core::Invocati
     calls
 }
 
+/// What a run's brief repeats of these calls: the changes made and, after a restart, the words.
+fn already(calls: &[ark_core::Invocation], resumed: bool) -> (Vec<String>, Vec<String>) {
+    let said = said_to_the_person(if resumed { calls } else { &[] });
+    (changes_made(calls), said)
+}
+
+/// The sentences these calls came with, each once: the person has read them.
+fn said_to_the_person(calls: &[ark_core::Invocation]) -> Vec<String> {
+    let mut said: Vec<String> = Vec::new();
+    for words in calls.iter().filter_map(|i| i.narration.as_deref()) {
+        let words = clip(words.trim(), 300);
+        if !words.is_empty() && !said.contains(&words) {
+            said.push(words);
+        }
+    }
+    said
+}
+
 /// The changes a resumed run had under way when it stopped, and a line each for its brief.
 fn cut_by_restart(
     calls: &[ark_core::Invocation],
@@ -4079,6 +4097,7 @@ impl Inner {
         }
         // Held until the task is saved, so two tasks sent at once do not take the same free chat.
         let _choosing = self.choosing.lock().unwrap();
+        let spec = self.on_the_stopped_ticket(&agent, spec, &origin);
         let mut spec = self.mark_outside(&agent, spec, &origin)?;
         // A colleague's work does not wait behind the agent's first chat: it takes a free one.
         // Work that waits for other work, and an agent with one conversation, stay as they are.
@@ -5597,15 +5616,15 @@ impl Inner {
             .flat_map(|id| self.done_before(id, &scope))
             .collect();
         let (cut, cut_lines) = cut_by_restart(&done, resumed);
-        let done_lines = changes_made(&done);
+        let (done_lines, said) = already(&done, resumed);
         let earlier_lines = changes_made(&earlier);
-        let dep_refs: Vec<&TaskRecord> = deps.iter().collect();
         let brief = Brief {
             done: &done_lines,
+            said: &said,
             cut: &cut_lines,
             earlier: &earlier_lines,
             task: &task,
-            deps: dep_refs,
+            deps: deps.iter().collect(),
             children: children.iter().collect(),
             inbox: &inbox,
             resumed,
@@ -6883,6 +6902,38 @@ impl Inner {
         st.tasks
             .get(task)
             .is_some_and(|t| !t.record.outside.is_empty())
+    }
+
+    /// The person's "Continue" after a run of theirs that stopped goes on with that run's
+    /// ticket, as Continue on the ticket does.
+    fn on_the_stopped_ticket(
+        &self,
+        agent: &AgentRecord,
+        mut spec: TaskSpec,
+        origin: &Origin,
+    ) -> TaskSpec {
+        let asked = matches!(origin, Origin::External) && spec.objective == "Continue";
+        if !asked || spec.item.is_some() || spec.later || !spec.outside.is_empty() {
+            return spec;
+        }
+        let st = self.state.lock().unwrap();
+        let own =
+            |thread: &Option<String>| thread.clone().filter(|t| Some(t) != agent.session.as_ref());
+        let chat = own(&spec.thread);
+        spec.item = st
+            .tasks
+            .values()
+            .map(|t| &t.record)
+            .filter(|t| t.owner == agent.name && t.conversation.is_none() && own(&t.thread) == chat)
+            .max_by_key(|t| t.created_ms)
+            .filter(|t| t.goes_on())
+            .and_then(|t| t.item.clone())
+            .filter(|id| {
+                st.work.get(id).is_some_and(|w| {
+                    w.state() != WorkState::Done && w.owner.as_ref() == Some(&agent.name)
+                })
+            });
+        spec
     }
 
     /// `spec` marked as the board item it is for: a program's item is work from outside whoever

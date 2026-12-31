@@ -10,7 +10,7 @@ use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat
 use crate::host::Host;
 use crate::resource::{ResourceOperation, ResourceOperationKind};
 use ark_interact::ark_orchestrate::{
-    agent_threads, AgentState, AgentThread, TaskRecord, TaskState,
+    agent_threads, AgentState, AgentThread, Origin, TaskRecord, TaskState,
 };
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
@@ -316,6 +316,14 @@ async fn agent_conversation(
     };
     chat["agent"]["schedules"] = json!(schedules);
     let active = tasks.iter().find(|task| !task.state.is_final());
+    // A task of the person's that stopped is not in the chat's own transcript.
+    let stopped = active.is_none()
+        && tasks
+            .iter()
+            .max_by_key(|task| task.created_ms)
+            .is_some_and(|task| {
+                task.goes_on() && task.schedule.is_none() && matches!(task.origin, Origin::External)
+            });
     let goes_on = match thread.or(entry.agent.session.as_deref()) {
         Some(session) if active.is_none() => host
             .call("chat_read", json!({ "session": session, "limit": 1 }))
@@ -330,7 +338,7 @@ async fn agent_conversation(
     });
     let mut body = json!({ "chat": chat, "model": model, "messages": messages, "approvals": approvals,
         "results": host.client_results(&entry.id()).map_err(|error| anyhow::anyhow!("could not read results: {error:?}"))?,
-        "activeTurnId": active.map(|task| &task.id), "canContinue": goes_on });
+        "activeTurnId": active.map(|task| &task.id), "canContinue": stopped || goes_on });
     if !turns.is_empty() {
         body["turns"] = json!(turns);
     }

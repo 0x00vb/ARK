@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
-use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
+use ark_sdk::prelude::ark_connect::{ConnectError, FileSecrets, MemorySecrets, Secrets};
 use ark_sdk::prelude::ark_model::{self, MockProvider};
 use ark_sdk::prelude::*;
 use ark_ui::access::{ComputerCheck, CredentialScope, Tokens};
@@ -128,10 +128,15 @@ struct Hub {
 }
 
 async fn hub(dir: &Path) -> Hub {
+    hub_keeping(dir, setup().secrets).await
+}
+
+/// A hub that keeps its secrets in `secrets`.
+async fn hub_keeping(dir: &Path, secrets: Arc<dyn Secrets>) -> Hub {
     let tokens = Tokens::in_store(dir);
     let owner = tokens.create("owner").unwrap();
     let (host, served) = ArkUi::new(app(dir))
-        .computers(setup())
+        .computers(ComputerSetup { secrets, ..setup() })
         .access(Access::Tokens(tokens))
         .serve_background("127.0.0.1:0")
         .await
@@ -672,6 +677,12 @@ async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_compu
         json!({ "spec": { "name": "scout", "title": "Scout" } }),
     )
     .await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "lead", "delegates_to": ["scout"] } }),
+    )
+    .await;
     let code = invite(&hub).await;
     join(b.path(), &hub.url, &code, "macbook").await.unwrap();
     let code = invite(&hub).await;
@@ -710,6 +721,16 @@ async fn a_phone_matches_a_computers_agent_with_the_teams_and_lists_joined_compu
     );
     for field in ["runtime", "project"] {
         assert_eq!(placed["location"][field], own["location"][field], "{team}");
+    }
+
+    // Its agents' links come with them, under the project this runtime lists them in.
+    for (answer, row) in [(&direct, &own), (&team, &placed)] {
+        assert_eq!(
+            answer["links"],
+            json!([{ "project": row["project"], "from": "lead", "to": "scout",
+                "may": true, "flow": "none" }]),
+            "{answer}"
+        );
     }
 
     let listed = phone_get(a.path(), &hub.url, "/client/v1/computers").await;
@@ -3145,17 +3166,17 @@ async fn a_computer_that_joins_again_keeps_its_agents_and_chats() {
     assert!(reached.await, "the chat there answers the hub");
 }
 
-/// A join of `a`'s computer whose answer never reached it: what the hub answered.
-async fn lost_join(a: &Anchored) -> Value {
-    let store = a._dirs[1].path();
+/// A join of the computer of `store` whose answer never reached it: what the hub answered, and the
+/// `token` the computer sent.
+async fn lost_join(hub: &Hub, store: &Path) -> Value {
     let token = Tokens::in_store(store).create_hub("hub lost").unwrap();
     let was = membership(store).unwrap().credential;
-    let body =
-        json!({ "code": invite(&a.hub).await, "name": "laptop", "token": token, "was": was });
+    let body = json!({ "code": invite(hub).await, "name": "laptop", "token": token, "was": was });
     let sent = reqwest::Client::new()
-        .post(format!("{}{}", a.hub.url, ark_ui::dial::JOIN_PATH))
+        .post(format!("{}{}", hub.url, ark_ui::dial::JOIN_PATH))
         .json(&body);
-    let answer = sent.send().await.unwrap().json().await.unwrap();
+    let mut answer: Value = sent.send().await.unwrap().json().await.unwrap();
+    answer["token"] = json!(token);
     Tokens::in_store(store).revoke("hub lost").unwrap();
     answer
 }
@@ -3184,7 +3205,7 @@ async fn a_join_again_whose_answer_was_lost_leaves_the_place_and_the_next_one_ta
     let check = |credential: &str| Tokens::in_store(hub_dir).check_computer(credential);
     let live = ComputerCheck::Live(before.computer.clone());
 
-    let lost = lost_join(&a).await;
+    let lost = lost_join(&a.hub, a._dirs[1].path()).await;
     assert_eq!(lost["computer"], json!(before.computer));
     let lost = lost["credential"].as_str().unwrap();
     assert_eq!(check(&before.credential), live, "the old one still works");
@@ -3225,13 +3246,64 @@ async fn a_join_again_that_cannot_be_saved_leaves_the_place_the_computer_had() {
     assert!(has_its_agents_and_chats(&a).await);
 }
 
+/// Secrets where the token of the computer `laptop` cannot be read while `locked`.
+#[derive(Default)]
+struct Locks {
+    kept: MemorySecrets,
+    locked: std::sync::atomic::AtomicBool,
+}
+
+impl Secrets for Locks {
+    fn get(&self, key: &str) -> Result<Option<String>, ConnectError> {
+        if key == "computer:laptop" && self.locked.load(Ordering::SeqCst) {
+            return Err(ConnectError::Secrets("locked".into()));
+        }
+        self.kept.get(key)
+    }
+    fn set(&self, key: &str, value: &str) -> Result<(), ConnectError> {
+        self.kept.set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), ConnectError> {
+        self.kept.delete(key)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_first_dial_that_fails_at_the_hub_is_done_by_the_next_one() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let secrets = Arc::new(Locks::default());
+    let hub = hub_keeping(a.path(), secrets.clone()).await;
+    let code = invite(&hub).await;
+    let before = join(b.path(), &hub.url, &code, "laptop").await.unwrap();
+    let new = lost_join(&hub, b.path()).await;
+    let dial = async || {
+        let request = reqwest::Client::new()
+            .get(format!("{}{}", hub.url, ark_ui::dial::PATH))
+            .header("ark-dial", "1")
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .bearer_auth(new["credential"].as_str().unwrap());
+        request.send().await.is_ok_and(|r| r.status() == 101)
+    };
+    let old = || Tokens::in_store(a.path()).check_computer(&before.credential);
+    secrets.locked.store(true, Ordering::SeqCst);
+    assert!(!dial().await);
+    assert_eq!(old(), ComputerCheck::Live(before.computer.clone()));
+
+    secrets.locked.store(false, Ordering::SeqCst);
+    assert!(dial().await);
+    assert_eq!(hub_token(&hub, "laptop"), new["token"].as_str().unwrap());
+    assert_eq!(old(), ComputerCheck::Unknown);
+}
+
 /// Two credentials are live between a join and its first dial: removing the computer ends both.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_computer_removed_between_its_join_and_its_first_dial_has_no_way_back() {
     let a = anchored().await;
     let (hub_dir, store) = (a._dirs[0].path(), a._dirs[1].path());
     let before = membership(store).unwrap();
-    let lost = lost_join(&a).await;
+    let lost = lost_join(&a.hub, a._dirs[1].path()).await;
     let lost = lost["credential"].as_str().unwrap();
     assert!(ark_ui::computers::remove_joined(hub_dir, &before.computer).unwrap());
     for credential in [before.credential.as_str(), lost] {

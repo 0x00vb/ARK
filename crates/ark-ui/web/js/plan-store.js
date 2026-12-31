@@ -380,6 +380,9 @@ const source = (project, place) => `${project}\n${place || ""}`;
 export const startOn = (day) => `${day}T09:00[${Intl.DateTimeFormat().resolvedOptions().timeZone}]`;
 
 const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !viewOf(t).ended);
+/// The first line of what is asked of the person on a task that waits for them.
+export const askedWords = (w) => (w.question?.title || w.question?.request?.line || w.blocked || w.note || "").trim().split("\n")[0];
+
 const question = (w, tasks) => live(w, tasks).find((t) => t.question && !t.question.answer)?.question || null;
 
 /// The runtime's `status`: todo, doing, ask, stopped or done. A change it has not answered yet

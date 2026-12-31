@@ -26,6 +26,8 @@ pub struct Brief<'a> {
     pub resumed: bool,
     /// Changes the stopped run already made, one line each (shown when it resumes).
     pub done: &'a [String],
+    /// What the stopped run already told the person (shown when it resumes).
+    pub said: &'a [String],
     /// Changes it had under way when it stopped, one line each (shown when it resumes).
     pub cut: &'a [String],
     /// Changes the chat's turns just before this one made before they stopped early.
@@ -66,6 +68,9 @@ impl Brief<'_> {
             }
             if !self.children.is_empty() {
                 s.push_str("agents.wait with a task's id gives its result.\n");
+            }
+            for w in self.said {
+                let _ = writeln!(s, "- you already told the person, do not say it again: {w}");
             }
             for d in self.done {
                 let _ = writeln!(s, "- you already did, do not do again: {d}");
@@ -332,6 +337,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
             cut: &[],
             earlier: &[],
             item: None,
@@ -362,6 +368,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
             cut: &[],
             earlier: &[],
             item: None,
@@ -379,6 +386,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
             cut: &[],
             earlier: &[],
             item: None,
@@ -404,6 +412,7 @@ mod tests {
                 inbox: &[],
                 resumed: false,
                 done: &[],
+                said: &[],
                 cut: &[],
                 earlier: &[],
                 item: Some(w),
@@ -439,6 +448,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            said: &[],
             cut: &[],
             earlier: &[],
             item: Some(&w),

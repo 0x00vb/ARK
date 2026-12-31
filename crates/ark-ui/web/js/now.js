@@ -4,6 +4,7 @@
 // answered here. A row opens its work beside Now, in the panel Tasks uses: its ticket, else what
 // the run says (ADR 0183). Reading a row does not take it away; only Clear does.
 
+import { askedWords } from "./plan-store.js";
 import { h, icon, clip, duration, agentFace, waitingWords } from "./dom.js";
 import { waitOf } from "./sidebar.js";
 import { approvalCard } from "./conversation.js";
@@ -82,7 +83,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
   };
   // A ticket that waits shows who asked and why.
   const waitRow = (w) => line({
-    id: w.id, task: true, title: w.title, sub: w.blocked || w.note?.trim().split("\n")[0], open: () => showTicket(w),
+    id: w.id, task: true, title: w.title, sub: askedWords(w), open: () => showTicket(w),
     mark: agents.some((a) => a.name === w.by && a.project === w.project) ? face(w.project, w.by) : h("span.now-face", icon("alert")),
   });
   // Under the work: what its agent waits for, then who it is, unless the title says it.

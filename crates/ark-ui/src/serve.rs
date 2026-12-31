@@ -2007,7 +2007,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                     row.insert("commands".into(), client_commands(program));
                 }
             }
-            let body = json!({ "agents": agents });
+            let body = json!({ "agents": agents, "links": host.client_agent_links(&agents)? });
             respond(
                 &mut sock,
                 "200 OK",

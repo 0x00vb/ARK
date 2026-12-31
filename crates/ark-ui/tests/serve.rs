@@ -4542,6 +4542,41 @@ async fn one_damaged_agent_does_not_fail_the_chat_list() {
 }
 
 #[tokio::test]
+async fn the_phone_and_the_window_are_told_the_same_links_between_agents() {
+    let runtime = PhoneRuntime::open(&[("scout", false)]).await;
+    let (project, _) = runtime.agent("scout").await;
+    let location = runtime._host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let call = async |kind: &str, input: Value| {
+        let at = json!({ "location": location, "kind": "project", "id": "" });
+        let operation = json!({ "kind": kind, "input": input });
+        let params = json!({ "ref": at, "operation": operation });
+        runtime._host.call("resource", params).await.unwrap()
+    };
+    let spec = json!({"name": "chief", "delegates_to": ["scout"]});
+    call("spawn_agent", json!({ "spec": spec })).await;
+
+    let may = json!(
+        {"project": project, "from": "chief", "to": "scout", "may": true, "flow": "none"}
+    );
+    let (_, agents) = runtime.phone.get("/client/v1/agents").await;
+    assert_eq!(agents["links"], json!([may]), "{agents}");
+    let graph = call("graph", json!({})).await;
+    assert_eq!(graph["links"], json!([may]), "{graph}");
+
+    // A message one of them once wrote, as the store keeps it.
+    let message = json!({"from": "scout", "to": "chief", "task": null, "at_ms": 1});
+    runtime
+        .store
+        .put_record("orch_message", "1-a", &project, &message)
+        .unwrap();
+    let wrote = json!(
+        {"project": project, "from": "scout", "to": "chief", "may": false, "flow": "past"}
+    );
+    let (_, agents) = runtime.phone.get("/client/v1/agents").await;
+    assert_eq!(agents["links"], json!([may, wrote]), "{agents}");
+}
+
+#[tokio::test]
 async fn the_agent_routes_need_a_credential_and_match_the_protocol_fixtures() {
     let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
     let (project, _) = runtime.agent("researcher").await;
@@ -4993,6 +5028,23 @@ impl PhoneRuntime {
         assert!(sent["status"] != "refused", "{sent}");
         self.idle(&session).await;
         session
+    }
+
+    /// The kept receipt of `sent` once its message ran. One that met a turn on its way out is
+    /// `accepted` until then.
+    async fn completed(&self, sent: &Value) -> Value {
+        let mut last = sent.clone();
+        for _ in 0..500 {
+            if last["status"] != "accepted" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let kept = self.store.list_records("client_mutation", None).unwrap();
+            let mut receipts = kept.into_iter().map(|mut record| record["receipt"].take());
+            last = receipts.find(|r| r["id"] == sent["id"]).unwrap();
+        }
+        assert_eq!(last["status"], "completed", "{last}");
+        last
     }
 
     async fn idle(&self, session: &str) {
@@ -5672,7 +5724,7 @@ async fn files_a_phone_stages_go_with_its_message_and_stay_its_own() {
         json!({"body":"Look at these.","uploadId":"phone-upload-1"}),
     );
     let sent = runtime.phone.send(&send).await;
-    assert_eq!(sent["status"], "completed", "{sent}");
+    let sent = runtime.completed(&sent).await;
     assert_eq!(runtime.phone.send(&send).await, sent);
     runtime.idle(&chat).await;
     let turns = runtime.store.list_session_turns(&chat, None).unwrap();

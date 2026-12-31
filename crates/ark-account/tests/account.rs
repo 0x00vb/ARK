@@ -16,6 +16,8 @@ const API: &str = "https://api.example.test";
 
 #[derive(Default)]
 struct Fake {
+    /// What `/token` answers a refresh with, when it is not about the sign-in.
+    token_status: Option<u16>,
     /// refresh token -> still valid
     refresh: HashMap<String, bool>,
     issued: u32,
@@ -82,6 +84,9 @@ fn route(
             "refresh_token" => f.refresh.get(&p["refresh_token"]).copied().unwrap_or(false),
             _ => false,
         };
+        if let Some(status) = f.token_status {
+            return (status, json!({}));
+        }
         if !ok {
             return (400, json!({ "error": "invalid_grant" }));
         }
@@ -387,6 +392,22 @@ async fn without_the_service_the_account_stays_known_and_sign_out_still_works() 
     account.sign_out().await.unwrap();
     assert!(!account.status().signed_in());
     assert_eq!(secrets.get(&format!("account:{base}")).unwrap(), None);
+}
+
+#[tokio::test]
+async fn only_invalid_grant_ends_the_sign_in() {
+    let (base, fake) = service(0).await;
+    let secrets = Arc::new(MemorySecrets::default());
+    let account = signed_in(&base, secrets.clone()).await;
+    // Too many requests, or a proxy in front saying no: neither is about this sign-in.
+    for status in [429, 403] {
+        fake.lock().unwrap().token_status = Some(status);
+        assert!(
+            matches!(account.refresh().await, Err(AccountError::Unreachable)),
+            "{status}"
+        );
+        assert!(account.status().signed_in(), "{status}");
+    }
 }
 
 #[tokio::test]

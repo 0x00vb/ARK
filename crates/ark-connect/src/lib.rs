@@ -35,8 +35,8 @@ pub enum ConnectError {
     Cancelled(String),
     #[error("{0}")]
     Provider(String),
-    /// The provider refused a token request: the code, the refresh token or the client is not
-    /// valid any more. The person has to sign in again.
+    /// The provider said the sign-in ended (`invalid_grant`), or it cannot be verified. The
+    /// person has to sign in again.
     #[error("{0}")]
     Refused(String),
     #[error("{0}")]

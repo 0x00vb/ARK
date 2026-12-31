@@ -288,13 +288,15 @@ async fn token_request(
             .or(v["error"].as_str())
             .unwrap_or("no reason given");
         let text = format!("{} refused the sign-in ({status}): {why}", provider.label);
-        // A 4xx is the provider's answer (an expired or revoked grant): asking again will not
-        // help. Anything else may pass.
-        return Err(if status.is_client_error() {
-            ConnectError::Refused(text)
-        } else {
-            ConnectError::Provider(text)
-        });
+        // Only `invalid_grant` says the sign-in ended (RFC 6749 5.2). A 429, or a 403 from a
+        // proxy in front, says nothing about it: anything else may pass.
+        return Err(
+            if status.is_client_error() && v["error"] == "invalid_grant" {
+                ConnectError::Refused(text)
+            } else {
+                ConnectError::Provider(text)
+            },
+        );
     }
     let access = v["access_token"]
         .as_str()

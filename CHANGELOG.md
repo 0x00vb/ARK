@@ -25,6 +25,9 @@
 ### Changed
 
 - Dictation is written by the computer you speak at, also in a chat that runs on another one. Words said in a chat stay in its draft if you open another. `chatView` takes `draft` and returns `leaveDraft()`.
+### Fixed
+
+- A busy or blocking service no longer signs you out: only its answer that the sign-in ended (`invalid_grant`) does. A 429 or a 403 on a token refresh leaves the account and connected apps as they are.
 
 ## [0.90.0] - 2026-12-31
 

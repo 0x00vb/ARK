@@ -478,24 +478,36 @@ class TurnView {
     clearInterval(this.timer);
   }
 
-  /// Older steps of a running turn fold into one line that opens them. A step that went wrong
-  /// or waits for a review stays.
+  /// While a turn runs, its messages are the story and its steps the detail (ADR 0131): the
+  /// steps before a message fold into one line under the one that started them, and the latest
+  /// stay in sight.
   foldSteps() {
-    this.agent.querySelector(".work-earlier")?.remove();
-    const rows = [...this.agent.querySelectorAll(".work .act")];
-    const old = this.live && rows.length > SHOWN_STEPS + 1
-      ? rows.slice(0, -SHOWN_STEPS).filter((row) => !/^(running|failed|denied|refused|cut)$/.test(row.dataset.status) && row.dataset.review == null)
-      : [];
-    for (const row of rows) row.hidden = !this.unfolded && old.includes(row);
-    if (old.length < 2) {
-      for (const row of old) row.hidden = false;
-      return;
+    let shown = SHOWN_STEPS;
+    for (const el of [...this.agent.children].reverse()) {
+      if (el.matches(".prose")) shown = 0;
+      else if (el.matches(".work")) shown = Math.max(0, shown - this.foldBlock(el, shown));
     }
-    old[0].before(h("button.work-earlier", { type: "button", "aria-expanded": String(!!this.unfolded), onclick: () => {
-      this.unfolded = !this.unfolded;
-      this.foldSteps();
-      this.agent.querySelector(".work-earlier")?.focus({ preventScroll: true });
-    } }, h("span", `${old.length} earlier steps`), icon("chevron-right", "chev")));
+  }
+
+  /// One block's steps before its last `shown` fold into one line that opens them. A step that
+  /// went wrong or waits for a review stays. Answers how many steps the block has.
+  foldBlock(block, shown) {
+    block.querySelector(".work-earlier")?.remove();
+    const rows = [...block.querySelectorAll(".act")];
+    const old = this.live && rows.length > shown + 1
+      ? rows.slice(0, rows.length - shown).filter((row) => !/^(running|failed|denied|refused|cut)$/.test(row.dataset.status) && row.dataset.review == null)
+      : [];
+    const unfolded = block.dataset.unfolded != null;
+    for (const row of rows) row.hidden = !unfolded && old.length > 1 && old.includes(row);
+    if (old.length > 1) {
+      old[0].before(h("button.work-earlier", { type: "button", "aria-expanded": String(unfolded), onclick: () => {
+        if (unfolded) delete block.dataset.unfolded;
+        else block.dataset.unfolded = "";
+        this.foldSteps();
+        block.querySelector(".work-earlier")?.focus({ preventScroll: true });
+      } }, h("span", `${old.length} ${shown ? "earlier steps" : "steps"}`), icon("chevron-right", "chev")));
+    }
+    return rows.length;
   }
 
   keepWorkingLast() {
@@ -545,7 +557,7 @@ class TurnView {
       row.remove();
       if (!block.querySelector(".act")) block.remove();
     }
-    this.agent.querySelector(".work-earlier")?.remove();
+    for (const line of this.agent.querySelectorAll(".work-earlier")) line.remove();
     for (const row of this.agent.querySelectorAll(".work .act[hidden]")) row.hidden = false;
     for (const b of this.agent.querySelectorAll(".work")) {
       delete b.dataset.live;
@@ -731,6 +743,7 @@ class TurnView {
       this.agent.append(this.textEl);
       this.textBuf = "";
       this.keepWorkingLast();
+      this.foldSteps();
     }
     this.textBuf += text;
     this.apply({ type: "write" });
@@ -766,6 +779,8 @@ class TurnView {
     el.remove();
     this.textEl = null;
     if (this.lastStream === el) this.lastStream = null;
+    // Its message is gone: the steps it had folded come back into sight.
+    this.foldSteps();
   }
 
   /// The streamed text was the answer. A row (a failed self-check, say) may have closed the

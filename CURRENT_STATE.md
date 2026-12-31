@@ -1,3 +1,13 @@
+# Next release: an agent says what it does while it works (2026-12-31)
+
+| Item | State |
+|---|---|
+| Asked | The owner: see the agent talk while it works, not only its steps, and no slower |
+| Change | `CHANGELOG.md` Unreleased, ADR 0131 amended |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`; independent qa review; bench baseline regenerated (the instruction adds about 135 input tokens to each model call) |
+| Limits | The first command often has no purpose, so its row stays general; a single step before a message does not fold; text of an agent run by another program on a delegated task is live only and only ARK Desktop draws it |
+| Not verified | Desktop app, models other than Claude Sonnet, iPhone |
+
 # Core 0.89.1: a row of Now opens its work with the ticket and what the agent says, a question closes alone, tasks of every computer on the phone (2026-12-30)
 
 | Item | State |

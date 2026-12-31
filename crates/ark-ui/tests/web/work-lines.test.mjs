@@ -270,6 +270,78 @@ test("while a turn runs its last steps stay, older ones fold, the current one sa
   await context.close();
 });
 
+test("each message of a running turn keeps its own steps folded under it", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(async () => {
+    const { Thread } = await import("/js/conversation.js");
+    const box = document.createElement("div");
+    box.id = "told";
+    document.body.append(box);
+    const thread = new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {} });
+    thread.begin("Fix it");
+    const send = (type, activity) => thread.event({ kind: "event", event: { type, ok: true }, activity });
+    let n = 0;
+    const steps = (count) => {
+      for (; count; count--) {
+        const call = `c${++n}`;
+        send("tool_call", { kind: "tool", label: `Reading file ${n}`, call, action: "files.read" });
+        send("tool_result", { kind: "result", call, label: "12 lines" });
+      }
+    };
+    const say = (text) => thread.event({ kind: "text", text });
+    say("I will look at the sign-in.");
+    steps(3);
+    say("Found the cause.");
+    steps(6);
+    window.say = say;
+    window.end = () => thread.live.done({ ok: true, answer: "Fixed.", elapsed_ms: 9000 });
+  });
+  const box = page.locator("#told");
+  const lines = box.locator(".work-earlier");
+  assert.deepEqual(await lines.allInnerTexts(), ["3 steps", "2 earlier steps"]);
+  assert.equal(await box.locator(".act:visible").count(), 4);
+  await lines.first().click();
+  assert.equal(await box.locator(".act:visible").count(), 7, "only that message's steps open");
+  await lines.first().click();
+  await page.evaluate(() => window.say("Now the tests."));
+  assert.deepEqual(await lines.allInnerTexts(), ["3 steps", "6 steps"]);
+  await page.evaluate(() => window.end());
+  assert.equal(await box.locator(".act:visible, .work-earlier").count(), 0);
+  assert.equal(await box.locator(".prose:visible").count(), 3, "the messages stay");
+  await context.close();
+});
+
+test("a working turn drawn again folds per message and keeps the opened steps open", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    let n = 0;
+    const said = (label) => ({ kind: "narration", label });
+    const steps = (count) => Array.from({ length: count }, () => {
+      const call = `r${++n}`;
+      return [{ kind: "tool", label: `Reading file ${n}`, call, action: "files.read" }, { kind: "result", call, label: "12 lines" }];
+    }).flat();
+    const activity = [said("I will look at the sign-in."), ...steps(6), said("Found the cause."), ...steps(6)];
+    const draw = () => window.view.render([{ key: "app", input: "Fix it", activity, working: { label: "Working", since: Date.now() } }]);
+    draw();
+    window.more = () => { activity.push(...steps(1)); draw(); };
+  });
+  const lines = page.locator(".work-earlier");
+  assert.deepEqual(await lines.allInnerTexts(), ["6 steps", "2 earlier steps"]);
+  await lines.first().click();
+  await page.evaluate(() => window.more());
+  assert.deepEqual(await lines.allInnerTexts(), ["6 steps", "3 earlier steps"]);
+  assert.equal(await lines.first().getAttribute("aria-expanded"), "true");
+  assert.equal(await lines.last().getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator(".act:visible").count(), 10);
+  await context.close();
+});
+
 // A stored turn drawn again and a live one that ends must say the same.
 const INTERRUPTED = "Interrupted before it finished.";
 const CUT = [

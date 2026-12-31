@@ -65,3 +65,18 @@ The turn has one state, moved by `turnNext` and read by `turnPhase` (`web/js/tur
 `thinking`, `step`, `writing`, `waiting`, `ended`. A step's start travels as `at` on the event,
 or on the activity of an app's turn (`ark.chatView`). A process start reads "Running git show"
 (`ark-interact` labels); the command as written stays in the call's details and its approval.
+
+## Amendment 2026-12-30: the messages are the story, the steps the detail
+
+The owner saw "81 earlier steps" and no word from the agent. The agent is now told to say, in
+the reply that makes its calls, what it understood and how it will go about it, and later one
+line when something changes. It replaces the single fold of the whole turn above.
+
+| Question | Decision |
+|---|---|
+| While it runs | Steps before a message fold into one line under the message that started them ("3 steps"). The latest message keeps its last 4 steps in sight ("2 earlier steps") |
+| Finished | The messages stay in sight, above the answer. The steps go behind "Worked for" |
+| Why not hide the messages too | A model may write its answer beside its last call; hiding messages would hide it. They are short (median 90 to 125 characters in 74 recent turns) |
+
+A reworded `purpose` makes a repeated command look new to the loop guard, as it already does
+for `code.run`.

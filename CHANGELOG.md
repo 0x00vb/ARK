@@ -17,6 +17,8 @@
 - A connected program can keep 50 unfinished tasks in a project, as many as one call may name (was 20).
 - The window’s Plan screen is called Tasks, as on the phone. Links and stored views keep working.
 - Now no longer lists the tasks due today; they are in Tasks. Now holds what happened and what waits for you.
+- An agent says what it understood and how it will go about work of several steps, then one line when something changes, beside its calls and with no extra model call. While a turn runs, the steps fold under the message that started them.
+- A command's row says what it is for (`process.start` takes an optional `purpose`).
 
 ### Fixed
 
@@ -38,6 +40,7 @@
 - Opening a window or a project no longer stores an empty chat.
 - The example of the guide keeps what it sends until it is answered: a second press, or one after a lost answer, writes it once.
 - The example of the guide says that the lists could not be read, instead of showing them as empty, and the guide shows how to read typed values, emptied numbers, cell edits and more than 200 rows.
+- What an agent run by another program writes while it works on a task it was given shows in ARK Desktop as it writes it, not only at the end. It is live only: after a reload the last message stays. The web page and the iPhone do not draw it.
 
 ## [0.89.1] - 2026-12-30
 

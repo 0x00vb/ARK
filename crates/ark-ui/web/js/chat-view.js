@@ -234,8 +234,9 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   /// A turn drawn again keeps the tool rows the person opened.
   function carry(from, to) {
-    if (from.unfolded) {
-      to.unfolded = true;
+    const unfolded = new Set([...from.el.querySelectorAll(".work[data-unfolded] .act[data-call]")].map((r) => r.dataset.call));
+    if (unfolded.size) {
+      for (const row of to.el.querySelectorAll(".act[data-call]")) if (unfolded.has(row.dataset.call)) row.closest(".work").dataset.unfolded = "";
       to.foldSteps();
     }
     // A Vault card moves with its turn: what is typed in it stays, and so does "Saved".

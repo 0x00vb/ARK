@@ -91,6 +91,11 @@ async fn the_system_prompt_names_no_project() {
     ask(&engine, "beta", b.clone()).await;
     let (a, b) = (&a.recorded()[0], &b.recorded()[0]);
     assert_eq!(a.system, b.system, "same profile, same system prompt");
+    assert!(
+        a.system
+            .contains("as text in the same reply as your tool calls"),
+        "the agent is asked to talk while it works, without extra replies"
+    );
     assert!(!a.system.contains("alpha"));
     assert!(a.messages[0]
         .content

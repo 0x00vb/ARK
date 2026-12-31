@@ -217,6 +217,7 @@ impl Adapter for ProcessTool {
                 "type": "object", "required": ["command"],
                 "properties": {
                     "command": { "type": "string", "description": "the command line, as typed in a terminal (\"npm run dev\")" },
+                    "purpose": { "type": "string", "description": "give it on every call: what it is for, in a few words the person understands (no code words), e.g. \"run the sign-in tests\"" },
                     "folder": { "type": "string", "description": "where to run it, inside the project (\"web\"); default the project folder" },
                     "port": { "type": "integer", "description": "a port that answers when it is ready, when its output prints no address" },
                     "open": { "type": "string", "description": "a path to open in the person's browser view once ready (\"/home\")" },

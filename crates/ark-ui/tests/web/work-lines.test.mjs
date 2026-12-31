@@ -342,6 +342,32 @@ test("a working turn drawn again folds per message and keeps the opened steps op
   await context.close();
 });
 
+test("rows that come while the answer is written do not write it again", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    const activity = [{ kind: "tool", label: "Reading a file", call: "r1", action: "files.read" }, { kind: "result", call: "r1", label: "12 lines" }];
+    const turn = { key: "app", input: "Fix it", working: { label: "Working", since: Date.now() } };
+    window.draw = (streaming, row, end) => {
+      if (row) activity.push({ kind: "tool", label: row, call: row, action: "files.read" }, { kind: "result", call: row, label: "ok" });
+      window.view.render([{ ...turn, activity, streaming, ...(end ? { working: null, answer: end } : {}) }]);
+    };
+    window.draw("Fixed: it ");
+    window.draw("Fixed: it was the price.", "Checking one");
+    window.draw("Fixed: it was the price.", "Checking two");
+    // The text is drawn on the next frame.
+    return new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn)));
+  });
+  const said = page.locator(".prose");
+  assert.deepEqual(await said.allInnerTexts(), ["Fixed: it was the price."]);
+  await page.evaluate(() => window.draw("", "Checking three", "Fixed: it was the price."));
+  assert.deepEqual(await said.allInnerTexts(), ["Fixed: it was the price."]);
+  assert.equal(await page.locator(".prose.answer").count(), 1);
+  await context.close();
+});
+
 // A stored turn drawn again and a live one that ends must say the same.
 const INTERRUPTED = "Interrupted before it finished.";
 const CUT = [

@@ -902,6 +902,7 @@ class TurnView {
   /// The text being written, whole. Text that does not go on from what is drawn is drawn in its
   /// place.
   write(text) {
+    this.goOnWriting();
     const had = this.textEl ? this.textBuf : "";
     if (text === had) return;
     if (text.startsWith(had)) return this.stream(text.slice(had.length));
@@ -910,6 +911,14 @@ class TurnView {
     if (text.trim()) return;
     this.textEl.remove();
     this.textEl = null;
+  }
+
+  /// A row that came while the text was written closed its element. The words had not ended, so
+  /// they go on there, not again under the row.
+  goOnWriting() {
+    if (this.textEl || !this.unstoppable || !this.lastStream?.isConnected || !this.lastStream.matches(".streaming")) return;
+    this.textEl = this.lastStream;
+    this.textBuf = this.textEl._md;
   }
 
   /// Text of a model call that failed and is tried again: it leaves the element it streamed
@@ -948,6 +957,7 @@ class TurnView {
 
   text(md, answer) {
     this.block = null;
+    this.goOnWriting();
     // The words were already on the page as they were written: they stay there.
     const written = this.unstoppable || md.trim().startsWith(this.textBuf.trim()) ? this.textEl : null;
     const el = written || h("div.prose");

@@ -2838,7 +2838,6 @@ impl Host {
     }
 
     /// Where this runtime keeps its store.
-    #[cfg(feature = "desktop")]
     pub(crate) fn store_root(&self) -> std::path::PathBuf {
         self.engine.store.root().to_path_buf()
     }

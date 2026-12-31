@@ -379,14 +379,16 @@ Settings: `ARK_SESSION_REUSE=0` (off: every call is stateless, the earlier behav
 
 A subscription allows a few requests at a time. Every account has a `Capacity`
 (`max_concurrent`, `min_interval_ms`, `max_sessions`); defaults are 8 requests at a time for
-`claude`, `codex` and `opencode`, 4 for others, overridden with `ARK_<ACCOUNT>_CONCURRENCY` or
-`ModelsBuilder::capacity`.
+`claude`, `codex` and `opencode`, 4 for others. A subscription's goes up by one for each full round
+of answers while requests wait; a refusal for too many (429, overloaded) halves it, and it recovers
+the same way (an API or local account no further than 4, so money is not spent faster by itself).
+`ARK_<ACCOUNT>_CONCURRENCY` or `ModelsBuilder::capacity` set a number that stays.
 
 | Rule | Why |
 |---|---|
 | One running task per chat of an agent; its chats run at once | a chat has one context and one vendor session (ADR 0109). A program's work takes a free chat, else a new one |
 | A task starts while this computer has memory for it: what is free, less an eighth kept for the person, at 256 MiB an agent; with nothing running one always starts. The person's own turn starts at once, and its requests to an account do not queue behind agents' | no fixed number; the rest wait first come first served, visibly (`TaskQueued`, `waiting_on: "its turn"`) |
-| Every model call waits for a slot on its account's `Limiter` (`max_concurrent`) | the hard limit, planner and critic calls included. A task that waits for a command takes no slot |
+| Every model call waits for a slot on its account's `Limiter` (`max_concurrent`) | planner and critic calls included. A task that waits for a command takes no slot |
 | A rate or usage limit cools the account down | the limiter holds new calls; the harness retries the failed one |
 | A task waiting on tasks it delegated gives its place back | a parent never blocks its own children, even with one place |
 | Delegating to an agent up the waiting chain is refused | it would wait on itself |

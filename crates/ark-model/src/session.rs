@@ -32,7 +32,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::capacity::{rate_limit_wait, Capacity, CapacitySnapshot, Limiter};
+use crate::capacity::{Capacity, CapacitySnapshot, Limiter};
 use crate::{
     estimate_tokens, Completion, Message, Provider, ProviderError, Result, Role, TextSink, ToolDef,
     WebHit,
@@ -709,6 +709,7 @@ impl ManagedSession {
             }
         };
         guard.finish();
+        self.account.limiter.answered(&result);
         let event = {
             let mut st = self.state.lock().unwrap();
             st.busy = false;
@@ -722,9 +723,6 @@ impl ManagedSession {
                     r.context_tokens = 0;
                     r.turns = 0;
                     r.seen.clear();
-                    if let Some(wait) = rate_limit_wait(e) {
-                        self.account.limiter.cool_down(wait);
-                    }
                     SessionEventKind::Failed {
                         error: e.to_string(),
                     }

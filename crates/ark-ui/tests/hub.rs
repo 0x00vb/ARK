@@ -2785,6 +2785,42 @@ async fn a_hub_cannot_capture_the_screen() {
     }
 }
 
+/// An agent's own chat is not an anchor: the changes made in it are not read through it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_cannot_read_the_changes_of_an_agents_own_chat() {
+    let a = anchored().await;
+    let started = project_call(
+        &a.laptop,
+        "agent_conversation_start",
+        json!({ "agent": "scout" }),
+    )
+    .await;
+    let mut location = a.location.clone();
+    location["session"] = started["conversation"].clone();
+    for (session, refusal) in [
+        (
+            &location["session"],
+            "not open to the runtime this computer joined",
+        ),
+        (&a.location["session"], "belongs to another chat"),
+    ] {
+        let error = a
+            .as_hub
+            .call(
+                "chat_resource",
+                json!({
+                    "session": session,
+                    "ref": { "location": location, "kind": "artifact", "id": "0" },
+                    "operation": { "kind": "artifact", "input": {} },
+                }),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(refusal), "{error}");
+    }
+}
+
 /// A hub token cannot lower the chats of this computer's agents (ADR 0175): that crosses only
 /// from the person's own link.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

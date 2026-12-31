@@ -53,6 +53,18 @@ pub struct ResourceRef {
     pub authority: ResourceAuthority,
 }
 
+impl ResourceRef {
+    /// Whether this may be named under an agent chat's location (ADR 0124): a file of the
+    /// agent's folder, or one kept version by id, which its changes are read from. Never a list.
+    pub(crate) fn of_agent_chat(&self) -> bool {
+        match self.kind {
+            ResourceKind::File => true,
+            ResourceKind::Artifact => !self.id.is_empty(),
+            _ => false,
+        }
+    }
+}
+
 impl ResourceAuthority {
     pub fn is_chat(&self) -> bool {
         matches!(self, Self::Chat)

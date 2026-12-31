@@ -2886,6 +2886,16 @@ test("words of a new task stay while another view is on screen, and a note's tas
   assert.equal(await page.locator(".task-form").count(), 1);
 }, { scheds: twoFolders() }));
 
+test("Notes opened while a side pane still takes the room opens a note once the pane is gone", () => fixture(async (page, { control }) => {
+  const pane = await page.addStyleTag({ content: ".view.notes { max-width: 600px; }" });
+  await seed(page, control, "notes");
+  await page.locator(".note-item", { hasText: "Launch" }).waitFor();
+  await page.waitForTimeout(1200); // Nothing else draws the list by then.
+  assert.equal(await page.locator(".note-title").count(), 0, "only the list fits");
+  await pane.evaluate((el) => el.remove());
+  await page.locator(".note-title").waitFor();
+}, { scheds: {} }));
+
 test("a computer that does not answer is not asked for its chats again and again, and a chat with no date does not stay", () => fixture(async (page, { control }) => {
   await page.waitForFunction(() => document.querySelector("#agents .agent-item"));
   await page.waitForTimeout(600);
@@ -3197,6 +3207,7 @@ test("a long note title is read whole on a phone", () => fixture(async (page, { 
   assert.ok(box.tall > box.line * 1.9 && box.hidden <= 1, JSON.stringify(box));
   await page.keyboard.press("Enter");
   await page.locator(".note-item", { hasText: name }).waitFor({ state: "attached" });
+  for (let i = 0; i < 100 && control.boardCalls.at(-1)?.input.change?.goal !== name; i++) await page.waitForTimeout(20);
   assert.deepEqual(control.boardCalls.at(-1).input.change, { goal: name });
 }, { scheds: {} }));
 

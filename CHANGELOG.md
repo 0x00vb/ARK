@@ -65,6 +65,7 @@
 - A task of Claude Code, Codex or OpenCode that waits for the project folder no longer takes one of the running places, so other agents start meanwhile.
 - A computer that cannot be connected says why in plain words, with the one button that helps. A changed identity stops and offers no way past it.
 - Removing a computer asks in place, as removing a tool server does: press Remove, then Remove?. Escape takes it back.
+- Notes opened from a page with its side panel open no longer stays empty: a note opens once there is room.
 
 ## [0.88.0] - 2026-12-30
 

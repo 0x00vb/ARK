@@ -1166,7 +1166,7 @@ impl Session {
             .script(
                 step,
                 WAIT,
-                &[&p.socket, START_LIMIT, &how, &who],
+                &[p.socket.as_str(), START_LIMIT, &how, &who],
                 Input::None,
                 secs(360),
             )

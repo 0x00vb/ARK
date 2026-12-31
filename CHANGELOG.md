@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.89.1] - 2026-12-30
+
+### Fixed
+
+- ARK builds with Rust 1.90 again, the oldest version it promises; `scripts/ci.sh` now checks it.
+
 ## [0.89.0] - 2026-12-30
 
 ### Breaking

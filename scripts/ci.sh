@@ -57,6 +57,10 @@ if [ "$(uname -s)" = Darwin ]; then
     cargo check -p ark-computer --locked
 fi
 
+step "Rust 1.90, the oldest the README promises"
+# In a directory of its own: another compiler rebuilds what the next steps share.
+run env CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/rust-1.90" cargo +1.90.0 check --workspace --locked
+
 step "clippy (warnings are errors)"
 run cargo clippy --workspace --all-targets --locked -- -D warnings
 

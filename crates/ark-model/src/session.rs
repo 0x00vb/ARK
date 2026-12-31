@@ -255,6 +255,8 @@ pub enum OpenReason {
     Recovered,
     /// The request held nothing the vendor had not seen (a repeat), so it starts clean.
     NothingNew,
+    /// Another model of the chain ran tools meanwhile: a resume would not say what it did.
+    Elsewhere,
     /// Released to make room for another session on the same account, or by request.
     Released,
     /// The policy turns reuse off.
@@ -266,7 +268,10 @@ impl OpenReason {
     pub fn is_rotation(self) -> bool {
         matches!(
             self,
-            OpenReason::ContextFull | OpenReason::TurnLimit | OpenReason::NothingNew
+            OpenReason::ContextFull
+                | OpenReason::TurnLimit
+                | OpenReason::NothingNew
+                | OpenReason::Elsewhere
         )
     }
 }
@@ -366,7 +371,8 @@ pub struct LaneRecord {
     /// The tool set of the last call.
     #[serde(default)]
     pub tools_active: Vec<String>,
-    /// Digests of user and tool messages the vendor has seen.
+    /// Digests of the user and tool messages the vendor has seen, and of the tool calls it
+    /// made or was told of.
     #[serde(default)]
     pub seen: Vec<u64>,
     #[serde(default)]
@@ -607,6 +613,12 @@ impl ManagedSession {
             return Plan::Open(OpenReason::TurnLimit);
         }
         let seen: HashSet<u64> = r.seen.iter().copied().collect();
+        // A delta carries no assistant messages: a call this vendor neither made nor was told
+        // of would be lost, and could be made again.
+        let mut calls = messages.iter().flat_map(|m| &m.tool_calls);
+        if calls.any(|c| !seen.contains(&call_seen(c))) {
+            return Plan::Open(OpenReason::Elsewhere);
+        }
         let fresh: Vec<Message> = messages
             .iter()
             .filter(|m| m.role != Role::Assistant && !seen.contains(&message_digest(m)))
@@ -768,8 +780,12 @@ impl ManagedSession {
                     };
                     r.system_digest = digest(system);
                     r.tools_active = tools.iter().map(|t| t.name.clone()).collect();
-                    for m in messages.iter().filter(|m| m.role != Role::Assistant) {
-                        let d = message_digest(m);
+                    let told = messages.iter().filter(|m| m.role != Role::Assistant);
+                    let calls = messages.iter().flat_map(|m| &m.tool_calls);
+                    for d in told
+                        .map(message_digest)
+                        .chain(calls.chain(&c.tool_calls).map(call_seen))
+                    {
                         if !r.seen.contains(&d) {
                             r.seen.push(d);
                         }
@@ -1339,6 +1355,13 @@ fn message_digest(m: &Message) -> u64 {
     ))
 }
 
+fn call_seen(c: &crate::ToolCall) -> u64 {
+    digest(&format!(
+        "c\u{1}{}\u{1}{}\u{1}{}",
+        c.id, c.name, c.arguments
+    ))
+}
+
 fn message_tokens(m: &Message) -> u32 {
     estimate_tokens(&m.content) + 4 + m.pictures.len() as u32 * crate::PICTURE_TOKENS
 }
@@ -1568,15 +1591,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn second_call_sends_only_what_is_new() {
+    async fn a_vendor_session_is_never_resumed_past_work_another_model_did() {
         let rt = runtime(SessionPolicy::default());
         let backend = Arc::new(MockSessions::new("m", "acct", vec![reply(100), reply(150)]));
-        let s = rt.session_with("agent-a", backend.clone()).await;
+        let s = rt.session_with("a", backend.clone()).await;
+        s.complete("sys", &[Message::user("task")], &[])
+            .await
+            .unwrap();
+        // Another model of the chain ran a tool while this one was not asked.
+        let call = ToolCall {
+            id: "other_0_0".into(),
+            name: "files.write".into(),
+            arguments: serde_json::json!({"path": "a"}),
+        };
+        let next = vec![
+            Message::user("task"),
+            Message::assistant_tool_calls(vec![call.clone()]),
+            Message::tool_result(&call, "written"),
+        ];
+        s.complete("sys", &next, &[]).await.unwrap();
+        match backend.calls().last() {
+            Some(Call::Open { messages, .. }) => assert_eq!(messages.len(), 3, "the whole record"),
+            c => panic!("expected a new vendor session, got {c:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn second_call_sends_only_what_is_new() {
+        let rt = runtime(SessionPolicy::default());
         let call = ToolCall {
             id: "c1".into(),
             name: "t".into(),
             arguments: serde_json::json!({}),
         };
+        let mut asks = reply(100);
+        asks.tool_calls = vec![call.clone()];
+        let backend = Arc::new(MockSessions::new("m", "acct", vec![asks, reply(150)]));
+        let s = rt.session_with("agent-a", backend.clone()).await;
         let first = vec![Message::user("task"), Message::user("state 1")];
         s.complete("sys", &first, &[tool("t")]).await.unwrap();
         let second = vec![

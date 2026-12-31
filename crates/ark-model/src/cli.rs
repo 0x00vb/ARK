@@ -454,7 +454,6 @@ pub struct CliModel {
     program: Option<PathBuf>,
     /// The folder its calls run in, when not the shared empty one ([`CliModel::in_dir`]).
     dir: Option<PathBuf>,
-    calls: AtomicU64,
     /// Claude Code processes kept for vendor sessions, by session id. Only idle ones are
     /// here: a call takes its process out and puts it back after a complete reply.
     idle: Arc<CliIdle>,
@@ -498,7 +497,6 @@ impl CliModel {
             effort,
             program: None,
             dir: None,
-            calls: AtomicU64::new(0),
             idle: Arc::default(),
             no_app: Default::default(),
         }
@@ -1253,7 +1251,10 @@ impl CliModel {
         let text = reply["text"].as_str().unwrap_or("").to_string();
         let mut calls = Vec::new();
         if reply["action"].as_str() != Some("reply") {
-            let base = self.calls.fetch_add(1, Ordering::Relaxed);
+            // One count for every model object: two of a chain (a second model, another effort)
+            // never give two calls the same id.
+            static REPLIES: AtomicU64 = AtomicU64::new(0);
+            let base = REPLIES.fetch_add(1, Ordering::Relaxed);
             for (i, c) in reply["tool_calls"]
                 .as_array()
                 .into_iter()

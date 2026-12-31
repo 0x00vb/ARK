@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
 - A list inside a list in an answer is drawn inside its item, not as more items of the outer list.
 - Editing, rewriting or restoring a file keeps its permissions, so a script stays runnable and a private file private; a link stays a link (`ark_os::fs::write_atomic`).

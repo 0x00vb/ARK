@@ -531,7 +531,12 @@ impl Store {
                  WHERE kind='section_row';
              CREATE INDEX IF NOT EXISTS tasks_by_finish ON records(
                  json_extract(json,'$.finished_ms')) WHERE kind='orch_task';
-             CREATE INDEX IF NOT EXISTS events_by_stream ON events(stream, seq);",
+             CREATE INDEX IF NOT EXISTS events_by_stream ON events(stream, seq);
+             CREATE INDEX IF NOT EXISTS events_by_task ON events(stream,
+                 json_extract(json,'$.task'));
+             CREATE INDEX IF NOT EXISTS events_by_from_task ON events(stream,
+                 json_extract(json,'$.from_task'))
+                 WHERE json_extract(json,'$.from_task') IS NOT NULL;",
             )?;
             migrate_research_state(&db)?;
             migrate_immutable(&db)?;
@@ -2902,12 +2907,7 @@ impl Store {
     ) -> Result<Vec<(u64, serde_json::Value)>> {
         let tasks = serde_json::to_string(tasks)?;
         let db = self.db.lock().unwrap();
-        let mut stmt = db.prepare(
-            "SELECT seq, json FROM events WHERE stream=?1 AND (\
-             json_extract(json, '$.task') IN (SELECT value FROM json_each(?2)) OR \
-             json_extract(json, '$.from_task') IN (SELECT value FROM json_each(?2))) \
-             ORDER BY seq",
-        )?;
+        let mut stmt = db.prepare(TASK_EVENTS)?;
         let rows = stmt.query_map(rusqlite::params![stream, tasks], |r| {
             Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?))
         })?;
@@ -2919,6 +2919,15 @@ impl Store {
         Ok(out)
     }
 }
+
+/// [`Store::list_task_events`]. One half per index: written as one `OR`, SQLite reads every
+/// event of the stream.
+const TASK_EVENTS: &str = "SELECT seq, json FROM events WHERE seq IN (\
+     SELECT seq FROM events WHERE stream=?1 \
+     AND json_extract(json,'$.task') IN (SELECT value FROM json_each(?2)) \
+     UNION ALL SELECT seq FROM events WHERE stream=?1 \
+     AND json_extract(json,'$.from_task') IN (SELECT value FROM json_each(?2))) \
+     ORDER BY seq";
 
 fn rfc(t: time::OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339)
@@ -5516,6 +5525,37 @@ mod tests {
         let after = s.list_events("run", a, 10).unwrap();
         assert_eq!(after.len(), 1);
         assert_eq!(after[0].1["e"], "b");
+    }
+
+    #[test]
+    fn a_tasks_events_are_found_by_index_not_by_reading_the_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(dir.path()).unwrap();
+        for event in [
+            serde_json::json!({ "task": "a" }),
+            serde_json::json!({ "task": "b", "from_task": "a" }),
+            serde_json::json!({ "task": "a", "from_task": "a" }),
+            serde_json::json!({ "task": "c" }),
+        ] {
+            s.append_event("run", &event).unwrap();
+            s.append_event("other", &event).unwrap();
+        }
+        let found = s.list_task_events("run", &["a"]).unwrap();
+        let tasks: Vec<_> = found.iter().map(|(_, e)| e["task"].clone()).collect();
+        assert_eq!(tasks, ["a", "b", "a"]);
+
+        let db = s.db.lock().unwrap();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {TASK_EVENTS}"))
+            .unwrap()
+            .query_map(["run", "[]"], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(plan.contains("events_by_task ("), "{plan}");
+        assert!(plan.contains("events_by_from_task ("), "{plan}");
+        assert!(!plan.contains("events_by_stream"), "{plan}");
     }
 
     #[test]

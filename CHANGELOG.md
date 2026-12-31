@@ -30,6 +30,7 @@
 - Agents you make can hand work to each other from the start, older ones too unless you had set who works with whom; a hand-off that did not happen says so in the chat (ADR 0189; `Orchestrator::spawn_for_person`, `Activity::notice`).
 - The changes of an agent's chat open when the agent works in its own folder: the diff, a comment on a line and Restore work, not "Could not read the changes".
 - Sending a project to another computer names the files with keys it left behind (the first 3, then how many more), never what they hold.
+- After Undo or Redo of an agent's move, the chat that asked for it says which folder the agent works in, so its next answer no longer names the old one.
 
 ## [0.89.1] - 2026-12-30
 

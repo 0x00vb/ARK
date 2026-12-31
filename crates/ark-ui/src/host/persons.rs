@@ -15,7 +15,7 @@ use ark_interact::ark_orchestrate::{group, AgentRecord, AgentState};
 use ark_interact::labels::{acts_word, mode_word, ACTS_ROW, CHATS_NAMED, CHATS_ROW, NEW_FOLDER};
 use ark_interact::links::State;
 use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};
-use ark_sdk::prelude::ark_runtime::session::{Session, SessionRecord};
+use ark_sdk::prelude::ark_runtime::session::{self, Post, Session, SessionRecord};
 use std::collections::{HashMap, HashSet};
 
 /// Work an agent started in another project of this computer: `<project>:<stand-in task>`.
@@ -969,6 +969,24 @@ impl Host {
         Ok(json!({ "changed": changed, "back": back }))
     }
 
+    /// Post into the asking chat where a moved agent works now, in the words a move uses: its
+    /// next turn reads it.
+    fn post_folder(self: &Arc<Self>, chat: &str, change: &Change) -> anyhow::Result<()> {
+        let orchestrator = self
+            .siblings
+            .project_orchestrator(&ProjectId(change.project.clone()))?;
+        let Some(agent) = orchestrator.agent(&change.agent) else {
+            return Ok(());
+        };
+        let now = self.engine.workspace_dir(&ProjectId(agent.scope))?;
+        let line = format!("{} works in {}", agent.spec.shown(), now.display());
+        let post = Post::new(&change.agent, "Folder", line, true);
+        session::post(&self.engine, chat, post.clone())?;
+        self.emit(json!({ "kind": "post", "session": chat, "post": post }));
+        self.chat_changed(chat);
+        Ok(())
+    }
+
     /// The window's Undo (and Redo) of one kept call: each value goes back to what it was before
     /// the call, only while it is still what the call set. The others are left and named.
     pub(super) async fn agent_change_undo(
@@ -988,7 +1006,15 @@ impl Host {
                 change.reversed()
             };
             match self.set_change(&step).await {
-                Ok(()) => done.push(self.title_of(&change.project, &change.agent)),
+                Ok(()) => {
+                    done.push(self.title_of(&change.project, &change.agent));
+                    if let (Fixed::Folder { .. }, Some(chat)) = (&step.what, &kept.by.chat) {
+                        // The folder is changed all the same when its line cannot be posted.
+                        if let Err(error) = self.post_folder(chat, &step) {
+                            tracing::warn!(%error, agent = %step.agent, "could not tell the chat where an agent works");
+                        }
+                    }
+                }
                 Err(error) => left.push(error.left_json()),
             }
         }

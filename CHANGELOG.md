@@ -4,7 +4,7 @@
 
 ### Added
 
-- Two agents at work in one git repository no longer share a checkout: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). `Engine::workspace_dir` answers the copy while there is one and `Engine::home_dir` the person's folder; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
+- Two agents at work in one git repository no longer share a checkout: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). A Bring that fails or is cut puts your folder back as it was, and a copy with anything not in the default branch stays. `Engine::workspace_dir` answers the copy while there is one and `Engine::home_dir` the person's folder; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
 - An agent can be made with, or set to, "ARK chooses" as its model, and you can write to it (right-clicking an answer on the desktop names the model that wrote it): ARK picks a connected model for its work, never a pay-per-use one or Fable.
 - You can comment on a ticket in its panel. The agent working on it gets the comment in the chat of that run, on this computer or another; with nobody at work it is kept and the next run reads it. A comment that cannot be sent stays in the box and says so.
 - On a computer in Spanish, lists, their add sheet and their empty states read in Spanish.

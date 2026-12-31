@@ -65,6 +65,7 @@ impl Inner {
         let Ok(home) = self.engine.home_dir(&of) else {
             return;
         };
+        self.mend(&home).await;
         let shared = || {
             let others = self.under_way(&home);
             others.iter().any(|work| work.of != of.as_str())
@@ -88,6 +89,20 @@ impl Inner {
             task.is_some_and(|task| task.record.state.is_final())
         };
         held.into_iter().filter(|work| !ended(work)).collect()
+    }
+
+    /// Put back what a Bring that was cut left in `home`, before anyone works there. Under the
+    /// placing lock.
+    async fn mend(&self, home: &Path) {
+        if !self.under_way(home).is_empty() {
+            return;
+        }
+        let home = home.to_path_buf();
+        match tokio::task::spawn_blocking(move || own_copy::mend(&home)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "a Bring that was cut was not put back"),
+            Err(error) => tracing::warn!(%error, "putting back a Bring stopped"),
+        }
     }
 
     fn hold(&self, id: &str, of: &ProjectId, folder: PathBuf) {
@@ -172,6 +187,9 @@ impl Inner {
                 continue;
             }
             if let Ok(folder) = self.engine.workspace_dir(&of) {
+                if let Err(error) = own_copy::mend(&folder) {
+                    tracing::warn!(%error, "a Bring that was cut was not put back");
+                }
                 self.hold(id, &of, folder);
             }
         }
@@ -190,13 +208,18 @@ impl Inner {
     /// lost.
     async fn tidy(&self, scope: &ProjectId) {
         let _one = self.engine.placing().await;
-        let Ok(Some(copy)) = self.engine.own_copy(scope) else {
+        let Ok(home) = self.engine.home_dir(scope) else {
             return;
         };
-        if self.in_use(&copy) {
-            return;
-        }
-        match tokio::task::spawn_blocking(move || copy.tidy()).await {
+        self.mend(&home).await;
+        let copy = self.engine.own_copy(scope).ok().flatten();
+        let copy = copy.filter(|copy| !self.in_use(copy));
+        let (copies, of) = (self.engine.copies_dir(), scope.clone());
+        let tidied = tokio::task::spawn_blocking(move || {
+            own_copy::clear(&copies, of.as_str(), &home);
+            copy.map_or(Ok(false), |copy| copy.tidy())
+        });
+        match tidied.await {
             Ok(Ok(_)) => {}
             Ok(Err(error)) => {
                 tracing::warn!(scope = %scope, %error, "an agent's copy of the folder stayed")
@@ -255,7 +278,12 @@ impl Inner {
             return Ok(None);
         };
         let busy = self.busy(&scope, &copy)?;
-        let look = tokio::task::spawn_blocking(move || copy.look())
+        if let Ok(home) = self.engine.home_dir(&scope) {
+            let _one = self.engine.placing().await;
+            self.mend(&home).await;
+        }
+        let looked = tokio::task::spawn_blocking(move || copy.look());
+        let look = looked
             .await
             .map_err(|error| OrchError::NotAllowed(error.to_string()))?
             .map_err(|error| OrchError::NotAllowed(error.to_string()))?;

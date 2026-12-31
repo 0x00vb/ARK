@@ -10,6 +10,13 @@ const EVERY = 4000;
 const files = (n) => `${n} file${n === 1 ? "" : "s"}`;
 const read = async (api, of, more) => (await api.call("agent_copy", { project: of.project, agent: of.agent, copy: true, ...more })).copy || null;
 
+/// What the agent is asked when only it can settle why its work cannot be brought.
+const ASK = {
+  conflict: (copy) => `Merge ${copy.into} into ${copy.branch} and settle the conflicts in ${copy.conflicts.join(", ")}.`,
+  unfinished: () => "You stopped in the middle of a merge or a rebase. Finish it, or undo it without losing your work.",
+  repository: (copy) => `${copy.repositories.join(", ")} is a repository of its own inside mine. If its files belong here, make them plain files of this repository and commit them. If not, move it out of the folder.`,
+};
+
 /// The line. `target()` is `{ project, agent, name }` of the chat on screen, or null; `write`
 /// puts text in its composer.
 export function copyLine(api, { target, write }) {
@@ -20,14 +27,14 @@ export function copyLine(api, { target, write }) {
   const same = (of) => { const now = target(); return !!now && now.project === of.project && now.agent === of.agent; };
   const draw = (of, copy) => {
     const n = copy?.files.length || 0;
-    const sig = copy && (n || copy.working) ? JSON.stringify([of, copy.branch, n]) : "";
+    const sig = copy && (n || copy.working || copy.says) ? JSON.stringify([of, copy.branch, n, !!copy.says]) : "";
     if (sig === drawn) return;
     drawn = sig;
     el.hidden = !sig;
     clear(el);
     if (!sig) return;
     el.append(icon("branch"), h("span.place-line-text", h("span.place-branch", { title: copy.branch }, copy.branch), n ? h("span", `\u00a0· ${files(n)} changed`) : null));
-    if (n) el.append(h("button.btn.small", { type: "button", onclick: () => {
+    if (n || copy.says) el.append(h("button.btn.small", { type: "button", onclick: () => {
       api.openSide("agent-copy", "Changes", copyView, { of, write, after: () => void refresh() });
     } }, "Review"));
   };
@@ -86,11 +93,12 @@ export function copyView(el, api, first) {
       return void clear(el).append(note("Could not read the changes. ", again("Retry")));
     }
     if (own !== shown) return;
-    if (!copy?.files.length) return void clear(el).append(note("No changes to bring."));
+    if (!copy?.files.length && !copy?.says) return void clear(el).append(note("No changes to bring."));
     const button = h("button.btn.small.primary.turn-diff-all", { type: "button", disabled: copy.working || copy.state !== "ready" }, `Bring to ${copy.into || "your folder"}`);
     button.onclick = () => void bring(button, copy);
-    const settle = copy.state === "conflict" && !copy.working && write
-      ? h("button.btn.small", { type: "button", onclick: () => write(`Merge ${copy.into} into ${copy.branch} and settle the conflicts in ${copy.conflicts.join(", ")}.`) }, `Ask ${of.name || of.agent}`)
+    const ask = !copy.working && write && ASK[copy.state]?.(copy);
+    const settle = ask
+      ? h("button.btn.small", { type: "button", onclick: () => write(ask) }, `Ask ${of.name || of.agent}`)
       : again("Look again");
     clear(el).append(
       h("div.turn-diff-top", h("span.turn-diff-note", copy.branch), button),

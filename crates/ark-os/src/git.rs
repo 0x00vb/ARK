@@ -31,7 +31,7 @@ pub struct Failed {
     pub code: Option<i32>,
     /// What it wrote before it stopped.
     pub out: Vec<u8>,
-    /// The last line it said about it.
+    /// The line it said about it.
     pub said: String,
 }
 
@@ -83,7 +83,12 @@ pub fn output(mut git: std::process::Command) -> Result<Vec<u8>, Failed> {
         return Ok(out.stdout);
     }
     let said = String::from_utf8_lossy(&out.stderr);
-    let said = said.lines().map(str::trim).rfind(|line| !line.is_empty());
+    let mut lines = said.lines().map(str::trim);
+    // After this one come lines of advice that do not name the file.
+    let locked = lines
+        .clone()
+        .find(|line| line.contains(".lock': File exists"));
+    let said = locked.or_else(|| lines.rfind(|line| !line.is_empty()));
     Err(Failed {
         code: out.status.code(),
         said: said

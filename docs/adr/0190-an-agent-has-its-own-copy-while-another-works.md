@@ -23,23 +23,50 @@ repository used one checkout: the second one's branch was cut on top of the firs
   the permission checks follow it and reach nothing wider. `Engine::home_dir` is the person's
   folder.
 - Bringing the work computes the merge first (`git merge-tree`) and moves the person's branch with
-  `git merge --ff-only`: all of it or nothing. It takes the `seen` of what the person looked at,
-  and is refused when a side changed since, on a conflict, over a file the person has not
-  committed or git ignores, with no branch checked out, or while an agent works on either side.
-- A copy goes by itself when nothing runs in it, no file in it is unsaved, and its commits are in
-  the default branch or the person's branch. Else it stays. Its branch goes with it only when ARK
-  made it (`branch.<name>.arkcopy` in the repository's settings).
+  `git merge --ff-only`. It takes the `seen` of what the person looked at (both commits, the
+  person's branch, the agent's files) and is refused when any of it changed since. One Bring runs
+  at a time in a repository, held by a file lock that git holds too.
+- `--ff-only` is not all or nothing: git writes file by file, and a full disk or a filter stops it
+  halfway. So the ref `refs/worktree/ark-bringing` names the target before git starts. If the branch
+  did not move, ARK puts the files back: it removes new files that git wrote (whole or the start of
+  one) and restores the others from the commit the person is on. Only files that were checked as
+  clean are touched, and one the person wrote meanwhile stays. What cannot be put back is named. A
+  crash leaves the ref, and the files are put back before anyone works in the folder again.
+- Bringing is refused, in one sentence, whenever the state is not plain. The table below has the
+  cases. ARK does not try to handle them.
+- A copy goes by itself when nothing runs in it, nothing in it is unsaved or unfinished, and its
+  commits are in the default branch, here or at the remote. The person's branch and HEAD do not
+  count: they can be the agent's own commit for a moment. When in doubt it stays. A copy that stays
+  costs disk, a lost commit costs trust.
+- The branch ARK made for it (`branch.<name>.arkcopy` in the repository's settings) goes too, only
+  through `git branch -d`, which refuses one that is checked out anywhere or not merged.
+- A copy is made and removed under another name (`.making`, `.going`), so one that is there is
+  whole. A folder that exists is never written into: a repository cloned again at the same path
+  gets the next name.
 - The copy's `.git` file must lead to the person's repository and be known there. Else git is not
   run in it.
 - `agent_folder` answers `copy` when asked and takes `bring`. It is not a new operation, so an
   older computer answers without the field and the line does not show.
+
+## When nothing is brought
+
+| State | Who settles it |
+|---|---|
+| Both changed the same lines | The agent: "Ask <agent>" writes the request |
+| The agent stopped in a merge, rebase, cherry-pick, revert, bisect or stash pop | The agent |
+| A repository inside the copy: git would bring only its name | The agent |
+| The person's file is not committed, is ignored, or was edited after git was told not to look at it | The person |
+| The person's folder is in a merge or the like, or has no branch checked out | The person |
+| An agent works on either side | Wait |
+| Files of a Bring that was cut could not be put back | The person, then look again |
 
 ## Where there is no copy
 
 | Folder | What happens |
 |---|---|
 | Not in git, no commit yet, not tracked | Shared, and the agent is told another one works there |
-| Holds other repositories | Shared and told: a copy would not have them |
+| Holds other repositories, at any depth, or more than 100,000 folders | Shared and told: a copy would not have them |
+| The store is inside the repository | Shared and told: the copies would be files of it |
 | Submodules | A copy. They are empty until the agent fetches them |
 | No branch checked out | A copy. Bringing asks the person to check one out |
 
@@ -48,7 +75,14 @@ repository used one checkout: the second one's branch was cut on top of the firs
 - Files git ignores (`.env`, `node_modules`) are not in a copy. The agent is told. Files the
   message names or attaches are copied in. Tracked changes the person has not committed are not:
   the agent is told.
-- A branch merged by squash is not seen as merged: its copy stays.
+- A branch merged by squash is not seen as merged: its copy stays. So does one brought into a branch
+  that is not the default, until that one is merged, and every copy of a repository with no
+  `origin/HEAD`, `main` or `master`.
+- Commits the agent dropped itself (amend, reset, rebase) go with the copy. Ones it made on no branch
+  and left keep it.
+- When the person commits after a crash that cut a Bring, ARK leaves the files as they are.
+- A git killed with the computer leaves its own lock files (`index.lock`). ARK puts the files back
+  but does not delete the lock: the refusal names it.
 - Two chats of one agent at once share its folder.
 - An agent moved to another folder leaves its copy of the old one on the disk; it is found again
   when the agent goes back.

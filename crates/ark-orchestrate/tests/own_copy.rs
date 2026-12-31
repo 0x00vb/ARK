@@ -14,7 +14,8 @@ use ark_sdk::prelude::*;
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 
-/// Runs the script between `[[` and `]]` of its request in its folder, then answers. A request
+/// Runs the script between `[[` and `]]` of its request in its folder, then answers. `write PATH`
+/// writes that file with the tool every agent has. A request
 /// with "wait" answers once the test lets it.
 struct Model {
     go: Semaphore,
@@ -55,6 +56,10 @@ impl Provider for Model {
                     "agents.delegate",
                     json!({ "to": "tester", "objective": objective }),
                 ));
+            }
+            if let Some(path) = script.and_then(|script| script.strip_prefix("write ")) {
+                let input = json!({ "path": path, "text": "by the agent\n" });
+                return Ok(call("files.write", input));
             }
             return Ok(call(
                 "repo.sh",
@@ -154,6 +159,7 @@ async fn world(store: &Path, folder: &Path) -> World {
     let ark = Ark::builder()
         .store_root(store)
         .tool(Arc::new(Repo))
+        .files(true)
         .provider(Arc::new(MockProvider::new("unused", vec![])))
         .planner(false)
         .critic(false)
@@ -174,7 +180,10 @@ async fn world(store: &Path, folder: &Path) -> World {
         .unwrap();
     for agent in ["coder", "tester"] {
         if o.agent(agent).is_none() {
-            let spec = AgentSpec::new(agent).model("m").tools(["repo.*"]);
+            let spec = AgentSpec::new(agent)
+                .model("m")
+                .tools(["repo.*", "files.*"]);
+            let spec = spec.allow_mutate(true);
             let spec = match agent {
                 "coder" => spec.delegates_to(["tester"]),
                 _ => spec,
@@ -592,4 +601,64 @@ async fn a_copy_that_names_another_repository_is_not_followed() {
     std::fs::write(own.join(".git"), elsewhere).unwrap();
     assert!(w.o.agent_copy("tester").await.unwrap().is_none());
     assert!(own.join("label.txt").exists(), "its files stay");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_writes_in_its_copy_and_not_outside_it() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    let w = world(store.path(), repo.path()).await;
+    let coder = w.coder_at_work("true").await;
+    w.done("tester", "[[write mine.txt]]").await;
+    let own = w.folder("tester");
+    assert!(own.join("mine.txt").exists());
+    assert!(!repo.path().join("mine.txt").exists());
+    let persons = ark_os::dirs::canonicalize(repo.path()).unwrap();
+    std::os::unix::fs::symlink(&persons, own.join("link")).unwrap();
+    for path in [
+        "../beside.txt".to_string(),
+        "link/through.txt".to_string(),
+        persons.join("absolute.txt").display().to_string(),
+    ] {
+        w.done("tester", &format!("[[write {path}]]")).await;
+    }
+    for written in [
+        own.with_file_name("beside.txt"),
+        persons.join("through.txt"),
+        persons.join("absolute.txt"),
+    ] {
+        assert!(!written.exists(), "{}", written.display());
+    }
+    w.let_go(&coder).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_inside_the_repository_shares_the_folder() {
+    let repo = repo();
+    let w = world(&repo.path().join("store"), repo.path()).await;
+    let coder = w.coder_at_work("true").await;
+    w.done("tester", "[[echo here > here.txt]]").await;
+    assert!(repo.path().join("here.txt").exists());
+    assert_eq!(git(repo.path(), &["worktree", "list"]).lines().count(), 1);
+    w.let_go(&coder).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bring_cut_before_a_restart_is_put_back_before_anyone_works() {
+    let (store, repo) = (tempfile::tempdir().unwrap(), repo());
+    git(repo.path(), &["checkout", "-q", "-b", "next"]);
+    std::fs::write(repo.path().join("cart.txt"), "half of it\n").unwrap();
+    git(repo.path(), &["commit", "-q", "-m", "work", "cart.txt"]);
+    let target = git(repo.path(), &["rev-parse", "HEAD"]);
+    git(repo.path(), &["checkout", "-q", "main"]);
+    let marker = "refs/worktree/ark-bringing";
+    git(repo.path(), &["update-ref", marker, &target]);
+    std::fs::write(repo.path().join("cart.txt"), "half").unwrap();
+
+    let w = world(store.path(), repo.path()).await;
+    w.done("coder", "[[cp cart.txt seen.txt]]").await;
+    let seen = std::fs::read_to_string(repo.path().join("seen.txt")).unwrap();
+    assert_eq!(seen, "one\ntwo\nthree\n");
+    let notes = std::fs::read_to_string(repo.path().join("notes.txt")).unwrap();
+    assert_eq!(notes, "the person is writing this\n");
+    assert_eq!(git(repo.path(), &["for-each-ref", "refs/worktree"]), "");
 }

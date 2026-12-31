@@ -11,11 +11,27 @@ use serde::Serialize;
 
 use crate::folder::SKIPPED;
 
+mod bring;
+
+pub use bring::mend;
+
 /// The largest diff of one file that is shown, and of all of them.
 const DIFF_FILE: usize = 256 * 1024;
 const DIFF_ALL: usize = 2 * 1024 * 1024;
-/// Where the branches ARK makes are. The second for a repository with a branch named `ark`.
-const BRANCHES: [&str; 2] = ["ark/", "agent/"];
+/// A folder with more folders than this is shared: looking through it would hold up the others.
+const FOLDERS: usize = 100_000;
+/// How the branches ARK makes start. The next one for a repository with a branch named `ark`.
+const BRANCHES: [&str; 3] = ["ark/", "agent/", "ark-"];
+/// What git keeps while a merge, a rebase or the like waits for more.
+const UNFINISHED: [&str; 7] = [
+    "MERGE_HEAD",
+    "CHERRY_PICK_HEAD",
+    "REVERT_HEAD",
+    "BISECT_LOG",
+    "rebase-merge",
+    "rebase-apply",
+    "sequencer",
+];
 
 /// A copy that exists.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +50,16 @@ pub enum Kind {
     Added,
     Changed,
     Removed,
+}
+
+impl Kind {
+    fn of(letter: &str) -> Kind {
+        match letter {
+            "A" => Kind::Added,
+            "D" => Kind::Removed,
+            _ => Kind::Changed,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -63,8 +89,20 @@ pub enum Bring {
     },
     /// The person's folder has no branch checked out, so there is none to bring it into.
     NoBranch,
-    /// The person's folder is in the middle of a merge.
+    /// The person's folder is in the middle of a merge, a rebase or the like.
     Merging,
+    /// The agent's copy is.
+    Unfinished,
+    /// These folders are repositories of their own: git would bring only their names.
+    Repository {
+        #[serde(rename = "repositories")]
+        files: Vec<String>,
+    },
+    /// Bringing it was cut, and these files of the person's folder are not as they were.
+    Halfway {
+        #[serde(rename = "halfway")]
+        files: Vec<String>,
+    },
 }
 
 /// What a copy holds that the person's folder does not.
@@ -81,7 +119,7 @@ pub struct Look {
     pub files: Vec<Change>,
 }
 
-/// Why nothing was brought. The person's folder is as it was.
+/// Why it was not brought. The person's folder is as it was, but for [`Bring::Halfway`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotBrought {
     /// One side changed after the person looked.
@@ -101,6 +139,10 @@ impl std::fmt::Display for NotBrought {
         match self {
             NotBrought::Changed => f.write_str("The files changed since you looked. Look again."),
             NotBrought::Not(bring) => f.write_str(&bring.words()),
+            NotBrought::Git(failed) if failed.said.contains(".lock'") => write!(
+                f,
+                "Nothing was brought: another git is at work there, or one was stopped and left a file behind. If none is running, delete that file. Git said: {failed}"
+            ),
             NotBrought::Git(failed) => write!(f, "Nothing was brought. Git said: {failed}"),
         }
     }
@@ -126,7 +168,16 @@ impl Bring {
                 format!("Commit your own changes to {} first.", files.join(", "))
             }
             Bring::NoBranch => "Your folder has no branch checked out. Check one out first.".into(),
-            Bring::Merging => "Your folder is in the middle of a merge. Finish it first.".into(),
+            Bring::Merging => "Your folder is in the middle of a merge or a rebase. Finish it first.".into(),
+            Bring::Unfinished => "The agent stopped in the middle of a merge or a rebase. Ask it to finish.".into(),
+            Bring::Repository { files } => format!(
+                "ARK cannot bring a repository inside another one: {}.",
+                files.join(", ")
+            ),
+            Bring::Halfway { files } => format!(
+                "It stopped halfway, and these files of your folder could not be put back: {}. Free some space, close what uses git there, and look again.",
+                files.join(", ")
+            ),
         }
     }
 }
@@ -144,15 +195,22 @@ pub const SHARED: &str = "Another agent is working in this same folder now. Chan
 
 /// The copy of `scope` under `copies`, when there is one of `home`.
 pub fn find(copies: &Path, scope: &str, home: &Path) -> Option<OwnCopy> {
-    let top = place(copies, scope, home);
-    if !top.join(".git").is_file() {
-        return None;
-    }
+    let named = place(scope, home);
+    let mut there: Vec<PathBuf> = std::fs::read_dir(copies)
+        .ok()?
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let more = name.to_str().and_then(|name| name.strip_prefix(&named));
+            more.is_some_and(|more| more.is_empty() || more.starts_with('-'))
+        })
+        .map(|entry| entry.path())
+        .filter(|top| !is_cut(top) && top.join(".git").is_file())
+        .collect();
+    there.sort();
     let (home_top, inside) = repository(home)?;
-    if !belongs(&home_top, &top) {
-        tracing::warn!(copy = %top.display(), "a copy no longer names its repository: it is not used");
-        return None;
-    }
+    // One made of a repository that was at this path before is not used: its files are old.
+    let top = there.into_iter().find(|top| belongs(&home_top, top))?;
     Some(OwnCopy {
         top,
         home_top,
@@ -170,15 +228,15 @@ pub fn scopes(copies: &Path) -> BTreeSet<String> {
         .filter_map(|entry| {
             let name = entry.file_name().into_string().ok()?;
             let (scope, _) = name.split_once('.')?;
-            Some(scope.to_string())
+            (!scope.is_empty()).then(|| scope.to_string())
         })
         .collect()
 }
 
 /// Make the copy of `home` for `scope`, on a new branch named after `name`, cut from the
 /// repository's default branch. `None` when `home` has nothing a copy could be made from: it
-/// is not in git, has no commit, is not tracked, or holds repositories of its own that a copy
-/// would lack.
+/// is not in git, has no commit, is not tracked, holds repositories of its own that a copy
+/// would lack, or `copies` is inside its repository.
 pub fn make(
     copies: &Path,
     scope: &str,
@@ -198,50 +256,47 @@ pub fn make(
             &["cat-file", "-e", &format!("{base}:{}", slashed(&inside))],
         )
         .is_ok();
-    if !tracked || holds_repositories(home) {
+    if !tracked || holds_repositories(&home_top, home) {
         return Ok(None);
     }
     std::fs::create_dir_all(copies).map_err(unread)?;
-    let top = place(copies, scope, home);
-    // Made under another name, so a copy that is there is whole.
-    let making = top.with_extension("making");
-    forget(&home_top, &making)?;
-    let branch = free_branch(&home_top, name);
-    let to = making.to_string_lossy();
-    let added = git::run(
-        &home_top,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-f",
-            "--no-track",
-            "-b",
-            &branch,
-            &to,
-            &base,
-        ],
-    )
-    .and_then(|_| {
-        git::run(
-            &home_top,
-            &["worktree", "move", &to, &top.to_string_lossy()],
-        )
-    });
-    if let Err(failed) = added {
-        forget(&home_top, &making)?;
-        delete_branch(&home_top, &branch, &base);
-        return Err(failed);
+    let real = |path: &Path| std::fs::canonicalize(path).map_err(unread);
+    if real(copies)?.starts_with(real(&home_top)?) {
+        return Ok(None);
     }
-    if let Err(error) = git::run(
-        &home_top,
-        &[
-            "config",
-            &format!("branch.{branch}.arkcopy"),
-            &copy_name(&top),
-        ],
-    ) {
-        tracing::warn!(%branch, %error, "a branch was not marked as made by ARK: it will stay");
+    // The store may be in another repository, which must not take the copies for its files.
+    std::fs::write(copies.join(".gitignore"), "*\n").map_err(unread)?;
+    let named = place(scope, home);
+    sweep(copies, &home_top, &named);
+    let free = |top: &PathBuf| {
+        let taken = |at: &Path| at.symlink_metadata().is_ok();
+        ![top, &making(top), &going(top)]
+            .into_iter()
+            .any(|at| taken(at))
+    };
+    let top = (1..)
+        .map(|n| match n {
+            1 => copies.join(&named),
+            n => copies.join(format!("{named}-{n}")),
+        })
+        .find(free)
+        .expect("the numbers do not end");
+    // Made under another name, so a copy that is there is whole.
+    let making = making(&top);
+    let branch = free_branch(&home_top, name)?;
+    let to = making.to_string_lossy();
+    let mark = format!("branch.{branch}.arkcopy");
+    // The mark comes first: a branch left by a cut start is then found and deleted.
+    let made = git::run(&home_top, &["config", &mark, &copy_name(&top)])
+        .and_then(|_| {
+            let add = ["worktree", "add", "-q", "-f", "-f", "--detach", &to, &base];
+            git::run(&home_top, &add)
+        })
+        .and_then(|_| git::run(&making, &["switch", "-q", "--no-track", "-c", &branch]))
+        .and_then(|_| moved(&home_top, &making, &top));
+    if let Err(failed) = made {
+        sweep(copies, &home_top, &named);
+        return Err(failed);
     }
     let copy = OwnCopy {
         top,
@@ -287,10 +342,28 @@ impl OwnCopy {
     fn compared(&self) -> Result<(Look, Sides), Failed> {
         let home = commit(&self.home_top, "HEAD")?;
         let head = commit(&self.top, "HEAD")?;
-        let work = self.saved(&head)?;
         let into = branch_of(&self.home_top);
+        let at = format!("{home}:{}:{head}", into.as_deref().unwrap_or_default());
+        if let Some(bring) = self.not_plain()? {
+            let look = Look {
+                branch: self.branch(),
+                into: into.unwrap_or_default(),
+                seen: at.clone(),
+                bring,
+                files: Vec::new(),
+            };
+            let sides = Sides {
+                seen: at,
+                home,
+                work: head.clone(),
+                head,
+                merged: None,
+            };
+            return Ok((look, sides));
+        }
+        let work = self.saved(&head)?;
         let sides = Sides {
-            seen: format!("{home}:{head}:{}", work.tree),
+            seen: format!("{at}:{}", work.tree),
             home,
             head,
             work: work.commit,
@@ -342,11 +415,21 @@ impl OwnCopy {
             return Ok((look(Bring::Conflict { files: conflicts }, files), sides));
         }
         let files = changes(&self.home_top, &sides.home, &tree)?;
-        let unsaved = self.in_the_way(&files)?;
-        let bring = if into.is_none() {
-            Bring::NoBranch
-        } else if commit(&self.home_top, "MERGE_HEAD").is_ok() {
+        let differs = differs(&self.home_top, &sides.home, &tree)?;
+        let repositories: Vec<String> = differs
+            .iter()
+            .filter(|file| file.repository)
+            .map(|file| file.path.clone())
+            .collect();
+        let unsaved = self.in_the_way(&differs)?;
+        let bring = if unfinished(&self.home_top)? {
             Bring::Merging
+        } else if into.is_none() {
+            Bring::NoBranch
+        } else if !repositories.is_empty() {
+            Bring::Repository {
+                files: repositories,
+            }
         } else if !unsaved.is_empty() {
             Bring::Unsaved { files: unsaved }
         } else {
@@ -361,99 +444,75 @@ impl OwnCopy {
         ))
     }
 
-    /// Put the agent's work into the person's folder: all of it, or nothing. `seen` is what the
-    /// person looked at ([`Look::seen`]). `who` names the agent in the commit of files it left
-    /// uncommitted. Answers how many files changed.
-    pub fn bring(&self, seen: &str, who: &str) -> Result<usize, NotBrought> {
-        let (look, sides) = self.compared()?;
-        if look.seen != seen {
-            return Err(NotBrought::Changed);
+    /// Why git's answers about the two sides would not be what they seem.
+    fn not_plain(&self) -> Result<Option<Bring>, Failed> {
+        let files = self.halfway()?;
+        if !files.is_empty() {
+            return Ok(Some(Bring::Halfway { files }));
         }
-        let Some(tree) = sides.merged.filter(|_| look.bring == Bring::Ready) else {
-            return Err(NotBrought::Not(look.bring));
-        };
-        let mut work = sides.head.clone();
-        if sides.work != sides.head {
-            work = self.record(
-                &format!("{}^{{tree}}", sides.work),
-                &[&sides.head],
-                &format!("Save {who}'s work"),
-            )?;
-            git::run(&self.top, &["update-ref", "HEAD", &work, &sides.head])?;
-            git::run(&self.top, &["reset", "-q", "--mixed"])?;
+        if unfinished(&self.top)? {
+            return Ok(Some(Bring::Unfinished));
         }
-        let target = match is_ancestor(&self.home_top, &sides.home, &work) {
-            true => work,
-            false => self.record(
-                &tree,
-                &[&sides.home, &work],
-                &format!("Merge branch '{}'", look.branch),
-            )?,
-        };
-        // Moving a branch forward is one step for git: it checks every file first, and leaves
-        // all of them when one would be lost.
-        git::run(
-            &self.home_top,
-            &["merge", "-q", "--ff-only", "--no-stat", &target],
-        )?;
-        Ok(look.files.len())
+        let mut files = self.untracked()?;
+        files.retain(|file| file.ends_with('/'));
+        Ok((!files.is_empty()).then_some(Bring::Repository { files }))
     }
 
-    /// Remove the copy when nothing in it would be lost: no unsaved file, and every commit is
-    /// in the default branch or the person's. Its branch goes too when ARK made it. Whether it
-    /// is gone.
+    /// Remove the copy when nothing in it would be lost: it is in the middle of nothing, no file
+    /// is unsaved, and every commit is in the default branch. The branches ARK made for it go
+    /// too when they hold nothing else. Whether it is gone.
     pub fn tidy(&self) -> Result<bool, Failed> {
         let head = commit(&self.top, "HEAD")?;
-        let kept = commit(&self.home_top, "HEAD")
-            .ok()
-            .into_iter()
-            .chain(base(&self.home_top))
-            .any(|branch| is_ancestor(&self.home_top, &head, &branch));
-        if !kept || !self.unsaved()?.is_empty() {
+        if unfinished(&self.top)?
+            || joined(&self.home_top, &head).is_none()
+            || !hidden(&self.top)?.is_empty()
+            || self.left_behind()?
+        {
             return Ok(false);
         }
-        // The files left are the person's own, or ones a tool makes again. Git keeps the copy
-        // itself when it finds any other.
-        for file in self.untracked()? {
-            std::fs::remove_file(self.top.join(file)).map_err(unread)?;
+        let Some(given) = self.only_given()? else {
+            return Ok(false);
+        };
+        // Under another name first: a copy that is there is whole, also when this is cut.
+        let going = OwnCopy {
+            top: going(&self.top),
+            ..self.clone()
+        };
+        moved(&self.home_top, &self.top, &going.top)?;
+        if let Err(failed) = going.remove(&given) {
+            moved(&self.home_top, &going.top, &self.top)?;
+            return Err(failed);
         }
-        git::run(
-            &self.home_top,
-            &["worktree", "remove", &self.top.to_string_lossy()],
-        )?;
-        self.forget_branches(&head);
+        forget_branches(&self.home_top, &copy_name(&self.top));
         Ok(true)
     }
 
-    /// Delete the branches ARK made for this copy that hold nothing `head` lacks. The person's
-    /// own stay, whatever their names.
-    fn forget_branches(&self, head: &str) {
-        let marked = git::run(
-            &self.home_top,
-            &["config", "-z", "--get-regexp", r"^branch\..*\.arkcopy$"],
-        );
-        for entry in git::entries(&marked.unwrap_or_default()) {
-            let Some((key, of)) = entry.split_once('\n') else {
-                continue;
-            };
-            let name = key.strip_prefix("branch.");
-            let Some(branch) = name.and_then(|name| name.strip_suffix(".arkcopy")) else {
-                continue;
-            };
-            let tip = commit(&self.home_top, &format!("refs/heads/{branch}")).ok();
-            let Some(tip) = tip.filter(|tip| is_ancestor(&self.home_top, tip, head)) else {
-                continue;
-            };
-            if of != copy_name(&self.top) {
-                continue;
-            }
-            delete_branch(&self.home_top, branch, &tip);
-            let section = format!("branch.{branch}");
-            let gone = git::run(&self.home_top, &["config", "--remove-section", &section]);
-            if let Err(error) = gone {
-                tracing::warn!(%branch, %error, "the mark of a removed branch stayed");
-            }
+    /// Whether the agent committed on no branch and then left: only the copy knows those.
+    fn left_behind(&self) -> Result<bool, Failed> {
+        let moves = git::text(&self.top, &["reflog", "--format=%gs", "HEAD"])?;
+        let left: BTreeSet<&str> = moves
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("checkout: moving from ")?
+                    .split(' ')
+                    .next()
+            })
+            .filter(|from| from.len() >= 40 && from.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .collect();
+        let lost = left.into_iter().any(|at| {
+            let kept = ["for-each-ref", "--count=1", "--contains", at];
+            git::run(&self.top, &kept).is_ok_and(|refs| refs.is_empty())
+        });
+        Ok(lost)
+    }
+
+    /// Git keeps the copy itself when it finds a file that is not one of `given`.
+    fn remove(&self, given: &[String]) -> Result<(), Failed> {
+        for file in given.iter().filter(|file| self.given(file)) {
+            std::fs::remove_file(self.top.join(file)).map_err(unread)?;
         }
+        let top = self.top.to_string_lossy();
+        git::run(&self.home_top, &["worktree", "remove", &top]).map(drop)
     }
 
     fn untracked(&self) -> Result<Vec<String>, Failed> {
@@ -469,8 +528,9 @@ impl OwnCopy {
         same_file(&self.top.join(file), &self.home_top.join(file))
     }
 
-    /// Files that are only here: not committed, or ignored by git and not made again by a tool.
-    fn unsaved(&self) -> Result<Vec<String>, Failed> {
+    /// The untracked files here when all of them are the person's own. `None` when a file is only
+    /// here: not committed, or ignored by git and not made again by a tool.
+    fn only_given(&self) -> Result<Option<Vec<String>>, Failed> {
         let status = git::run(
             &self.top,
             &[
@@ -479,6 +539,7 @@ impl OwnCopy {
                 "-z",
                 "--untracked-files=all",
                 "--ignored=matching",
+                "--ignore-submodules=none",
                 "--no-renames",
             ],
         )?;
@@ -486,16 +547,16 @@ impl OwnCopy {
             let name = path.trim_end_matches('/').rsplit('/').next();
             name.is_some_and(|name| SKIPPED.contains(&name) || name == ".DS_Store")
         };
-        Ok(git::entries(&status)
-            .into_iter()
-            .filter(|entry| entry.len() > 3)
-            .filter(|entry| match (&entry[..2], &entry[3..]) {
-                ("??", path) => !self.given(path),
-                ("!!", path) => !made_again(path) && !self.given(path),
-                _ => true,
-            })
-            .map(|entry| entry[3..].to_string())
-            .collect())
+        let mut given = Vec::new();
+        for entry in git::entries(&status) {
+            let (state, path) = entry.split_at_checked(3).unwrap_or((&entry, ""));
+            match state {
+                "?? " | "!! " if self.given(path) => given.push(path.to_string()),
+                "!! " if made_again(path) => {}
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(given))
     }
 
     /// The files of the copy as a commit of their own when they differ from `head`, without
@@ -571,52 +632,6 @@ impl OwnCopy {
         git::output(asked).map(|out| String::from_utf8_lossy(&out).trim().to_string())
     }
 
-    /// The files of `changes` whose version in the person's folder is in no commit.
-    fn in_the_way(&self, changes: &[Change]) -> Result<Vec<String>, Failed> {
-        let status = git::run(
-            &self.home_top,
-            &[
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=all",
-                "--no-renames",
-            ],
-        )?;
-        let unsaved: BTreeSet<String> = git::entries(&status)
-            .into_iter()
-            .filter_map(|entry| entry.get(3..).map(str::to_string))
-            .collect();
-        let removed: BTreeSet<&str> = changes
-            .iter()
-            .filter(|change| change.kind == Kind::Removed)
-            .map(|change| change.path.as_str())
-            .collect();
-        // Git writes over a file it ignores without a word, also to make a folder of it.
-        let over = |path: &str| {
-            let at = self.home_top.join(path);
-            if at.symlink_metadata().is_ok() {
-                return Some(path.to_string());
-            }
-            path.match_indices('/')
-                .map(|(end, _)| &path[..end])
-                .find(|folder| {
-                    let there = self.home_top.join(folder).symlink_metadata();
-                    there.is_ok_and(|there| !there.is_dir()) && !removed.contains(folder)
-                })
-                .map(str::to_string)
-        };
-        let named: BTreeSet<String> = changes
-            .iter()
-            .filter_map(|change| match change.kind {
-                _ if unsaved.contains(&change.path) => Some(change.path.clone()),
-                Kind::Added => over(&change.path),
-                Kind::Changed | Kind::Removed => None,
-            })
-            .collect();
-        Ok(named.into_iter().collect())
-    }
-
     fn take_attached(&self, home: &Path, attached: Attached<'_>) {
         let mut files: BTreeSet<String> = attached.files.iter().cloned().collect();
         if !attached.text.is_empty() {
@@ -630,7 +645,10 @@ impl OwnCopy {
         }
         for file in files {
             let (from, to) = (home.join(&file), self.folder().join(&file));
-            if !from.is_file() || to.exists() {
+            let inside = Path::new(&file)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+            if !inside || !from.is_file() || to.exists() {
                 continue;
             }
             let copied = to
@@ -668,11 +686,68 @@ fn unread(error: std::io::Error) -> Failed {
     }
 }
 
-/// Where the copy of `home` for `scope` is. Another folder is another copy, so choosing one
-/// for the agent and going back finds the first again.
-fn place(copies: &Path, scope: &str, home: &Path) -> PathBuf {
+/// What the folder of the copy of `home` for `scope` is called. Another folder is another copy,
+/// so choosing one for the agent and going back finds the first again.
+fn place(scope: &str, home: &Path) -> String {
     let of = blake3::hash(home.to_string_lossy().as_bytes()).to_hex();
-    copies.join(format!("{scope}.{}", &of[..8]))
+    format!("{scope}.{}", &of[..8])
+}
+
+/// Where the copy at `top` is while it is made: no agent works in it yet.
+fn making(top: &Path) -> PathBuf {
+    top.with_file_name(format!("{}.making", copy_name(top)))
+}
+
+/// Where the copy at `top` is while it is removed.
+fn going(top: &Path) -> PathBuf {
+    top.with_file_name(format!("{}.going", copy_name(top)))
+}
+
+fn is_cut(top: &Path) -> bool {
+    top.extension()
+        .is_some_and(|end| end == "making" || end == "going")
+}
+
+fn moved(home_top: &Path, from: &Path, to: &Path) -> Result<(), Failed> {
+    let (from, to) = (from.to_string_lossy(), to.to_string_lossy());
+    git::run(home_top, &["worktree", "move", "-f", "-f", &from, &to]).map(drop)
+}
+
+/// Remove what a start or a removal that was cut left of the copies of `home` for `scope`.
+pub fn clear(copies: &Path, scope: &str, home: &Path) {
+    if let Some((home_top, _)) = repository(home) {
+        sweep(copies, &home_top, &place(scope, home));
+    }
+}
+
+fn sweep(copies: &Path, home_top: &Path, named: &str) {
+    for entry in std::fs::read_dir(copies).into_iter().flatten().flatten() {
+        let at = entry.path();
+        let ours = is_cut(&at) && copy_name(&at).starts_with(named);
+        if ours && holds_nothing(home_top, &at) {
+            if let Err(error) = forget(home_top, &at) {
+                tracing::warn!(at = %at.display(), %error, "what was left of a copy stayed");
+            }
+        }
+    }
+    for of in marked(home_top).into_iter().map(|(_, of)| of) {
+        let mine = of.starts_with(named) && !copies.join(&of).exists();
+        if mine {
+            forget_branches(home_top, &of);
+        }
+    }
+}
+
+/// Whether nothing in what is left of a copy is only there. No agent worked in one that was
+/// being made, and one that was being removed can only lack files.
+fn holds_nothing(home_top: &Path, at: &Path) -> bool {
+    at.extension().is_some_and(|end| end == "making")
+        || belongs(home_top, at)
+            && git::run(at, &["status", "--porcelain=v1", "-z", "--no-renames"]).is_ok_and(|said| {
+                git::entries(&said)
+                    .iter()
+                    .all(|entry| entry.starts_with(" D"))
+            })
 }
 
 /// The top folder of the checkout `folder` is in.
@@ -696,21 +771,85 @@ fn git_folder(top: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(top.join(said.strip_prefix("gitdir:")?.trim())).ok()
 }
 
+/// The folder the worktrees of the repository at `top` share.
+fn common_folder(top: &Path) -> Option<PathBuf> {
+    let own = git_folder(top)?;
+    match std::fs::read_to_string(own.join("commondir")) {
+        Ok(said) => std::fs::canonicalize(own.join(said.trim())).ok(),
+        Err(_) => Some(own),
+    }
+}
+
 /// Whether `top` is a worktree of the repository of `home_top`, and the one that repository
 /// knows there. An agent can write the `.git` file of its copy: git must not follow it to
 /// another repository, whose settings can start programs.
 fn belongs(home_top: &Path, top: &Path) -> bool {
-    let (Some(home), Some(own)) = (git_folder(home_top), git_folder(top)) else {
+    let (Some(common), Some(own)) = (common_folder(home_top), git_folder(top)) else {
         return false;
     };
-    let common = match std::fs::read_to_string(home.join("commondir")) {
-        Ok(said) => std::fs::canonicalize(home.join(said.trim())).ok(),
-        Err(_) => Some(home),
-    };
     let known = std::fs::read_to_string(own.join("gitdir")).unwrap_or_default();
-    common.is_some_and(|common| own.parent() == Some(common.join("worktrees").as_path()))
-        && std::fs::canonicalize(own.join(known.trim())).ok()
-            == std::fs::canonicalize(top.join(".git")).ok()
+    let real = |path: PathBuf| std::fs::canonicalize(path).ok();
+    own.parent() == Some(common.join("worktrees").as_path())
+        && real(own.join(known.trim())).is_some_and(|known| Some(known) == real(top.join(".git")))
+}
+
+/// Whether `top` is in the middle of a merge, a rebase or the like, or has files with both
+/// sides of a conflict in them.
+fn unfinished(top: &Path) -> Result<bool, Failed> {
+    let waits =
+        git_folder(top).is_some_and(|own| UNFINISHED.iter().any(|name| own.join(name).exists()));
+    Ok(waits || !git::run(top, &["ls-files", "-u", "-z"])?.is_empty())
+}
+
+/// The files of `top` that were changed after git was told not to look at them.
+fn hidden(top: &Path) -> Result<Vec<String>, Failed> {
+    let known = git::run(top, &["ls-files", "-v", "-z"])?;
+    Ok(git::entries(&known)
+        .into_iter()
+        .filter(|entry| entry.starts_with(|tag: char| tag == 'S' || tag.is_ascii_lowercase()))
+        .filter_map(|entry| entry.get(2..).map(str::to_string))
+        .filter(|path| {
+            let now = there(&top.join(path));
+            now.is_some_and(|now| !version(top, "", path).is_ok_and(|known| known == now))
+        })
+        .collect())
+}
+
+/// What is in the file at `path`, or where the link there leads. `None` when it is neither.
+fn there(path: &Path) -> Option<Vec<u8>> {
+    match std::fs::read_link(path) {
+        Ok(to) => Some(to.into_os_string().into_encoded_bytes()),
+        Err(_) => std::fs::read(path).ok(),
+    }
+}
+
+/// `path` as git writes it from `commit`, or from what is staged when that is empty.
+fn version(top: &Path, commit: &str, path: &str) -> Result<Vec<u8>, Failed> {
+    git::run(top, &["cat-file", "--filters", &format!("{commit}:{path}")])
+}
+
+/// Whether two names lead to one file, on a disk where capitals do not matter.
+fn same_place(a: &Path, b: &Path) -> bool {
+    let real = |path: &Path| {
+        let folder = std::fs::canonicalize(path.parent()?).ok()?;
+        let name = path.file_name()?.to_str()?.to_lowercase();
+        Some((folder, name))
+    };
+    let one_name = real(a).is_some_and(|a| real(b) == Some(a));
+    one_name && one_entry(a, b)
+}
+
+#[cfg(unix)]
+fn one_entry(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let of = |path: &Path| path.symlink_metadata().ok().map(|m| (m.dev(), m.ino()));
+    of(a).is_some_and(|a| of(b) == Some(a))
+}
+
+#[cfg(not(unix))]
+fn one_entry(a: &Path, b: &Path) -> bool {
+    let of = |path: &Path| std::fs::canonicalize(path).ok();
+    of(a).is_some_and(|a| of(b) == Some(a))
 }
 
 /// [`checkout`], and `folder` inside it.
@@ -720,20 +859,37 @@ fn repository(folder: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((top.to_path_buf(), inside.to_path_buf()))
 }
 
-/// Whether a folder right inside `home` is a repository that `home`'s does not know.
-fn holds_repositories(home: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(home) else {
-        return false;
-    };
-    entries
-        .flatten()
-        .filter(|entry| entry.path().join(".git").exists())
-        .any(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            !git::text(home, &["ls-files", "-s", "--", &name])
+/// Whether a folder inside `home` is a repository that the one of `home` does not know.
+fn holds_repositories(home_top: &Path, home: &Path) -> bool {
+    let known = |folder: &Path| {
+        let inside = folder.strip_prefix(home).unwrap_or(folder);
+        belongs(home_top, folder)
+            || git::text(home, &["ls-files", "-s", "--", &slashed(inside)])
                 .is_ok_and(|known| known.starts_with("160000 "))
-        })
+    };
+    let mut folders = vec![home.to_path_buf()];
+    let mut seen = 0;
+    while let Some(folder) = folders.pop() {
+        seen += 1;
+        if seen > FOLDERS {
+            return true;
+        }
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let (at, name) = (entry.path(), entry.file_name());
+            let looked_into = entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && name != ".git"
+                && !SKIPPED.iter().any(|skipped| name == *skipped);
+            if !looked_into {
+                continue;
+            }
+            if !at.join(".git").exists() {
+                folders.push(at);
+            } else if !known(&at) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn slashed(path: &Path) -> String {
@@ -759,10 +915,14 @@ fn is_ancestor(dir: &Path, older: &str, newer: &str) -> bool {
     git::run(dir, &["merge-base", "--is-ancestor", older, newer]).is_ok()
 }
 
-/// The commit new work starts from: the default branch as the remote names it, else `main` or
-/// `master`, else what is checked out. The remote's when the local one is behind it. `None`
-/// when there is no commit.
-fn base(top: &Path) -> Option<String> {
+/// The default branch, on this computer and as last seen at the remote.
+struct Default {
+    local: Option<(String, String)>,
+    remote: Option<(String, String)>,
+}
+
+/// The branch the remote names as its default, else `main` or `master`.
+fn default_branch(top: &Path) -> Option<Default> {
     let of_remote = git::text(
         top,
         &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"],
@@ -770,22 +930,45 @@ fn base(top: &Path) -> Option<String> {
     let named = of_remote
         .ok()
         .and_then(|name| name.strip_prefix("origin/").map(str::to_string));
-    for name in named.iter().map(String::as_str).chain(["main", "master"]) {
-        let local = commit(top, &format!("refs/heads/{name}")).ok();
-        let remote = commit(top, &format!("refs/remotes/origin/{name}")).ok();
-        match (local, remote) {
-            (Some(local), Some(remote)) if is_ancestor(top, &local, &remote) => {
-                return Some(remote)
-            }
-            (Some(found), _) | (None, Some(found)) => return Some(found),
-            (None, None) => {}
-        }
-    }
-    commit(top, "HEAD").ok()
+    let at = |name: String| commit(top, &name).ok().map(|at| (name, at));
+    let found = named
+        .iter()
+        .map(String::as_str)
+        .chain(["main", "master"])
+        .map(|name| Default {
+            local: at(format!("refs/heads/{name}")),
+            remote: at(format!("refs/remotes/origin/{name}")),
+        })
+        .find(|found| found.local.is_some() || found.remote.is_some());
+    found
 }
 
-/// A branch name for `name` that is free.
-fn free_branch(top: &Path, name: &str) -> String {
+/// The commit new work starts from: the default branch, the remote's when the local one is
+/// behind it, else what is checked out. `None` when there is no commit.
+fn base(top: &Path) -> Option<String> {
+    match default_branch(top) {
+        Some(Default {
+            local: Some((_, local)),
+            remote: Some((_, remote)),
+        }) if is_ancestor(top, &local, &remote) => Some(remote),
+        Some(Default { local, remote }) => local.or(remote).map(|(_, at)| at),
+        None => commit(top, "HEAD").ok(),
+    }
+}
+
+/// The side of the default branch that has `tip`. Only that counts as joined: what is checked
+/// out can be the agent's own commit.
+fn joined(top: &Path, tip: &str) -> Option<String> {
+    let Default { local, remote } = default_branch(top)?;
+    [local, remote]
+        .into_iter()
+        .flatten()
+        .find(|(_, at)| is_ancestor(top, tip, at))
+        .map(|(name, _)| name)
+}
+
+/// A branch name for `name` that is free. Git cannot have both `a` and `a/b`.
+fn free_branch(top: &Path, name: &str) -> Result<String, Failed> {
     let words: Vec<String> = name
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -795,35 +978,75 @@ fn free_branch(top: &Path, name: &str) -> String {
         true => "agent".to_string(),
         false => words.join("-"),
     };
-    let taken = |branch: &str| commit(top, &format!("refs/heads/{branch}")).is_ok();
-    let ours = BRANCHES[usize::from(taken("ark"))];
-    (1..)
+    let known = ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"];
+    let known = git::text(top, &known)?.to_lowercase();
+    let is_branch = |name: &str| known.lines().any(|branch| branch == name);
+    let taken = |name: &str| {
+        let holds = format!("{name}/");
+        known
+            .lines()
+            .any(|branch| branch == name || branch.starts_with(&holds))
+    };
+    let ours = BRANCHES
+        .iter()
+        .find(|start| !is_branch(start.trim_end_matches('/')))
+        .expect("the last one is not in a folder");
+    Ok((1..)
         .map(|n| match n {
             1 => format!("{ours}{slug}"),
             n => format!("{ours}{slug}-{n}"),
         })
         .find(|branch| !taken(branch))
-        .expect("the numbers do not end")
+        .expect("the numbers do not end"))
 }
 
-/// Delete `branch` while it is still at `at`.
-fn delete_branch(top: &Path, branch: &str, at: &str) {
-    let name = format!("refs/heads/{branch}");
-    if commit(top, &name).is_ok_and(|now| now == at) {
-        if let Err(error) = git::run(top, &["update-ref", "-d", &name, at]) {
-            tracing::warn!(%branch, %error, "a branch with nothing on it stayed");
+/// The branches ARK made, each with the copy it was made for.
+fn marked(top: &Path) -> Vec<(String, String)> {
+    let marked = ["config", "-z", "--get-regexp", r"^branch\..*\.arkcopy$"];
+    git::entries(&git::run(top, &marked).unwrap_or_default())
+        .into_iter()
+        .filter_map(|entry| {
+            let (key, of) = entry.split_once('\n')?;
+            let branch = key.strip_prefix("branch.")?.strip_suffix(".arkcopy")?;
+            Some((branch.to_string(), of.to_string()))
+        })
+        .collect()
+}
+
+/// Delete the branches ARK made for `copy` whose commits are all in the default branch. The
+/// person's own stay, whatever their names. Git itself refuses one that is checked out anywhere
+/// or has a commit the default branch lacks.
+fn forget_branches(top: &Path, copy: &str) {
+    for (branch, _) in marked(top).into_iter().filter(|(_, of)| of == copy) {
+        let gone = match commit(top, &format!("refs/heads/{branch}")) {
+            Ok(tip) => {
+                let Some(into) = joined(top, &tip) else {
+                    continue;
+                };
+                let remote = format!("branch.{branch}.remote=.");
+                let merge = format!("branch.{branch}.merge={into}");
+                git::run(
+                    top,
+                    &[
+                        "-c", &remote, "-c", &merge, "branch", "-q", "-d", "--", &branch,
+                    ],
+                )
+            }
+            Err(_) => git::run(
+                top,
+                &["config", "--remove-section", &format!("branch.{branch}")],
+            ),
+        };
+        if let Err(error) = gone {
+            tracing::warn!(%branch, %error, "a branch with nothing of its own stayed");
         }
     }
 }
 
-/// Remove a copy that was never finished: no agent worked in it.
-fn forget(top: &Path, making: &Path) -> Result<(), Failed> {
-    if !making.exists() {
-        return Ok(());
-    }
-    let to = making.to_string_lossy();
-    if git::run(top, &["worktree", "remove", "--force", &to]).is_err() {
-        std::fs::remove_dir_all(making).map_err(unread)?;
+fn forget(top: &Path, at: &Path) -> Result<(), Failed> {
+    let to = at.to_string_lossy();
+    if git::run(top, &["worktree", "remove", "-f", "-f", &to]).is_err() {
+        std::fs::remove_dir_all(at).map_err(unread)?;
     }
     Ok(())
 }
@@ -835,6 +1058,62 @@ fn same_file(a: &Path, b: &Path) -> bool {
     };
     size(a).is_some_and(|len| size(b) == Some(len))
         && matches!((std::fs::read(a), std::fs::read(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// A file that differs between two commits, as the first one has it.
+struct Differs {
+    path: String,
+    kind: Kind,
+    mode: String,
+    object: String,
+    /// One side is a repository of its own, not a file.
+    repository: bool,
+}
+
+impl Differs {
+    #[cfg(unix)]
+    fn has_mode_of(&self, at: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = |mode: u32| mode & 0o111 != 0;
+        at.symlink_metadata().is_ok_and(|there| {
+            there.is_symlink() == (self.mode == "120000")
+                && (there.is_symlink()
+                    || runs(there.permissions().mode()) == (self.mode == "100755"))
+        })
+    }
+
+    #[cfg(not(unix))]
+    fn has_mode_of(&self, _: &Path) -> bool {
+        true
+    }
+}
+
+fn differs(top: &Path, from: &str, to: &str) -> Result<Vec<Differs>, Failed> {
+    let ask = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        from,
+        to,
+    ];
+    let out = git::entries(&git::run(top, &ask)?);
+    Ok(out
+        .chunks_exact(2)
+        .filter_map(|entry| {
+            let mut said = entry[0].trim_start_matches(':').split(' ');
+            let (mode, new, object) = (said.next()?, said.next()?, said.next()?);
+            Some(Differs {
+                path: entry[1].clone(),
+                kind: Kind::of(said.nth(1)?),
+                mode: mode.into(),
+                object: object.into(),
+                repository: [mode, new].contains(&"160000"),
+            })
+        })
+        .collect())
 }
 
 /// What differs from `from` to `to`, two commits or trees.
@@ -858,11 +1137,7 @@ fn changes(top: &Path, from: &str, to: &str) -> Result<Vec<Change>, Failed> {
             shown += diff.len();
             Change {
                 path: entry[1].clone(),
-                kind: match entry[0].as_str() {
-                    "A" => Kind::Added,
-                    "D" => Kind::Removed,
-                    _ => Kind::Changed,
-                },
+                kind: Kind::of(&entry[0]),
                 diff: (diff.len() <= DIFF_FILE && shown <= DIFF_ALL).then(|| diff.to_string()),
             }
         })

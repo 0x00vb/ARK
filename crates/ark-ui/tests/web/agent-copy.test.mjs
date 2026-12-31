@@ -139,6 +139,34 @@ test("work under way and the person's own changes hold the button, and Look agai
   await page.waitForFunction(() => !document.querySelector(".turn-diff-all").disabled);
 }));
 
+for (const [state, more, says, ask] of [
+  ["unfinished", {}, "The agent stopped in the middle of a merge or a rebase. Ask it to finish.", "You stopped in the middle of a merge or a rebase. Finish it, or undo it without losing your work."],
+  ["repository", { repositories: ["tool/"] }, "ARK cannot bring a repository inside another one: tool/.", "tool/ is a repository of its own inside mine. If its files belong here, make them plain files of this repository and commit them. If not, move it out of the folder."],
+]) test(`with no file to show (${state}) the view still says why, and hands it to the agent unsent`, () => open(async (page) => {
+  await set(page, { state, ...more, says, files: [] });
+  await page.evaluate(() => window.view.refreshExchanges());
+  await page.waitForFunction(() => document.querySelector(".place-line-text").textContent === "ark/cto");
+  await button(page, "Review").click();
+  await page.getByText(says).waitFor();
+  assert.equal(await button(page, "Bring to main").isDisabled(), true);
+  await shot(page, `copy-${state}`);
+  await button(page, "Ask CTO").click();
+  assert.equal(await page.locator("textarea").inputValue(), ask);
+}));
+
+test("files that could not be put back are named, and only looking again helps", () => open(async (page) => {
+  const says = "It stopped halfway, and these files of your folder could not be put back: d/new. Free some space, close what uses git there, and look again.";
+  await set(page, { state: "halfway", halfway: ["d/new"], says, files: [] });
+  await page.evaluate(() => window.view.refreshExchanges());
+  await button(page, "Review").click();
+  await page.getByText(says).waitFor();
+  assert.equal(await button(page, "Ask CTO").count(), 0);
+  await shot(page, "copy-halfway");
+  await set(page, { state: "nothing", says: null });
+  await button(page, "Look again").click();
+  await page.getByText("No changes to bring.").waitFor();
+}));
+
 test("a refused bring says why and shows what there is now", () => open(async (page) => {
   await button(page, "Review").click();
   await page.locator(".turn-diff section").first().waitFor();

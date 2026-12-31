@@ -2,8 +2,9 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `agent-worktrees`, on 79ae026a. Not merged, not pushed. Card 835783be |
+| Where | Branch `agent-worktrees`, with next-90 (dfd70c17) merged in. Not merged, not pushed. Card 835783be |
 | Change | ADR 0190, `CHANGELOG.md` `[Unreleased]`. Plan `../board/evidence/daily-use-20261231/WORKTREES.md` |
+| Second review | Failed with five ways to lose work. Fixed: `own_copy/bring.rs` puts a cut Bring back, joined means the default branch, only `git branch -d` deletes. Tests `crates/ark-runtime/tests/own_copy.rs` |
 | Limits | Folders with several repositories stay shared; two chats of one agent share its folder; turns with ARK outside an agent's chat are not counted; a branch merged by squash keeps its copy; no iPhone screen |
 | Not verified | A live model, Desktop's own window and its Changes panel, a linked computer, a very large repository |
 

@@ -3444,8 +3444,8 @@ test("Search finds a row of a list by any of its fields and a note by its text, 
   await row.waitFor();
   assert.match(await row.innerText(), /Clients/);
   await row.click();
-  await page.locator('.sect input, .sect textarea').filter({ visible: true }).first().waitFor();
-  assert.ok(await page.evaluate(() => [...document.querySelectorAll(".sect input, .sect textarea")].some((e) => e.value === "Óptica Lúmina")), "the row is open");
+  // The row is open. The search box of the list is there before it.
+  await page.waitForFunction(() => [...document.querySelectorAll(".sect input, .sect textarea")].some((e) => e.value === "Óptica Lúmina" && e.checkVisibility()));
 }));
 
 test("a list that does not answer holds up no other, and rows that arrive leave the choice where it is", () => fixture(async (page, { control }) => {

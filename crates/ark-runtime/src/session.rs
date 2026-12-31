@@ -513,6 +513,9 @@ pub struct Turn {
     /// Authority frozen when this turn began.
     #[serde(default)]
     pub execution_mode: ExecutionMode,
+    /// It carries on the turn before it, which a restart cut: it has no message of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub goes_on: bool,
 }
 
 /// Follow-ups a goal keeps in full, newest kept, and the characters of each.
@@ -633,6 +636,7 @@ impl Turn {
     /// A turn that has just begun: running, owned by this process.
     pub fn begin(index: u32, input: &str) -> Turn {
         Turn {
+            goes_on: false,
             index,
             input: input.to_string(),
             answer: String::new(),
@@ -704,6 +708,20 @@ impl Turn {
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
+}
+
+/// For each of `turns` (oldest first): it ended well, or a restart cut it and the turns that
+/// carried it on did. What cut such a turn is history, not something to act on.
+pub fn ended_well(turns: &[Turn]) -> Vec<bool> {
+    let mut well = vec![false; turns.len()];
+    for i in (0..turns.len()).rev() {
+        well[i] = match turns[i].outcome() {
+            TurnOutcome::Done | TurnOutcome::RanOut => true,
+            TurnOutcome::Interrupted => turns.get(i + 1).is_some_and(|n| n.goes_on && well[i + 1]),
+            _ => false,
+        };
+    }
+    well
 }
 
 /// Why a turn that never finished is marked so.
@@ -850,6 +868,8 @@ pub struct Session {
     images: Vec<String>,
     /// Authority copied into the begun turn. A later mode change cannot alter it.
     turn_execution_mode: Option<ExecutionMode>,
+    /// The turn under way takes up a cut one ([`Session::take_up_cut_turn`]).
+    goes_on: bool,
 }
 
 impl Session {
@@ -900,6 +920,7 @@ impl Session {
             steered: Vec::new(),
             images: Vec::new(),
             turn_execution_mode: None,
+            goes_on: false,
         }
     }
 
@@ -1039,6 +1060,7 @@ impl Session {
             steered: Vec::new(),
             images: Vec::new(),
             turn_execution_mode: None,
+            goes_on: false,
         };
         if let Some(mut t) = begun {
             session.turn_execution_mode = Some(t.execution_mode);
@@ -1488,6 +1510,7 @@ impl Session {
         t.execution_mode = self.record.execution_mode;
         t.goal = goal.clone();
         t.images = images.clone();
+        t.goes_on = self.goes_on;
         self.goal = goal;
         self.images = images;
         self.steered.clear();
@@ -1498,6 +1521,16 @@ impl Session {
             &serde_json::to_value(&t)?,
         )?;
         Ok(())
+    }
+
+    /// Work a restart cut runs again with `input`: when its cut turn was stored, the next turn
+    /// carries that one on, so the message is not stored a second time. True when it does.
+    pub fn take_up_cut_turn(&mut self, engine: &Engine, input: &str) -> Result<bool, AgentError> {
+        self.goes_on = self.transcript(engine, Some(1))?.last().is_some_and(|t| {
+            (t.input == input || (t.goes_on && t.input.is_empty()))
+                && matches!(t.outcome(), TurnOutcome::Interrupted)
+        });
+        Ok(self.goes_on)
     }
 
     /// A message the person sent while the turn runs reached the model: add it to the turn's
@@ -1545,6 +1578,7 @@ impl Session {
         // `outcome.steered` is what reached the model; it holds what `steered_now` kept.
         turn.steered = outcome.steered.clone();
         turn.images = self.images.clone();
+        turn.goes_on = self.goes_on;
         turn.metrics = outcome.metrics.clone();
         turn.goal = self.goal.clone();
         turn.execution_mode = self
@@ -1573,6 +1607,7 @@ impl Session {
         // What the person said while it ran stays with it: the next turn's goal has it.
         t.steered = self.steered.clone();
         t.images = self.images.clone();
+        t.goes_on = self.goes_on;
         let t = t.ended(OutcomeEvent::Fail(error.to_string()));
         self.push_turn(engine, t, &Metrics::default())
     }
@@ -1585,6 +1620,7 @@ impl Session {
     ) -> Result<(), AgentError> {
         let mut next = self.clone();
         next.turn_execution_mode = None;
+        next.goes_on = false;
         next.goal = None;
         next.images.clear();
         if next.record.title.is_empty() {

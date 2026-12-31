@@ -1568,6 +1568,11 @@ impl Host {
     pub async fn stop(&self, grace: std::time::Duration) -> bool {
         self.closing(Closing::Quit);
         self.engine.stop_soon();
+        // A change under way still finishes; the wait for a command does not: it is stopped
+        // below either way.
+        if let Some(p) = &self.processes {
+            p.closing();
+        }
         let settled = async {
             self.engine.runs_ended().await;
             // A run that stopped is saved as waiting for the next process just after.

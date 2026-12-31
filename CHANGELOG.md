@@ -6,6 +6,7 @@
 
 - `ark_orchestrate` `Brief` has a new field, `said`.
 - `ark_interact` `Activity` has a new field, `failed`.
+- `ark_runtime::session::Turn` has a new field, `goes_on`.
 - `ark_orchestrate::TaskNode` has a new field, `waits`.
 - `ark_tools::ProducedArtifact` has a new field, `runnable`.
 
@@ -60,6 +61,8 @@
 
 - Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
+- Closing ARK no longer waits for a command an agent is waiting for: the command is stopped and the work goes on after the restart. A change under way still finishes first.
+- Work a restart cut, once it ended well, no longer shows "Interrupted before it finished." above its answer, and the request is not stored twice: the line is a step under "Worked for".
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
 - A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.
 - A task that needs you shows, in Tasks, the first line of what is asked: the same words Now shows.

@@ -2064,6 +2064,29 @@ fn as_they_ended(mut calls: Vec<ark_core::Invocation>) -> Vec<ark_core::Invocati
     calls
 }
 
+/// What a run's stored turn holds: what people read (the chat, its title, search), so the request
+/// and never the brief, which is for the model alone. Nobody wrote a continuation: it has none
+/// (ADR 0126).
+fn stored_request(task: &TaskRecord) -> String {
+    if task.continues.is_some() {
+        String::new()
+    } else if task.context.trim().is_empty() {
+        task.objective.clone()
+    } else {
+        format!("{}\n\n{}", task.objective, task.context)
+    }
+}
+
+/// `request`, or nothing when this run follows a restart and the turn that was cut holds it.
+fn not_yet_stored(session: &mut Session, engine: &Engine, attempt: u32, request: String) -> String {
+    let held = attempt > 1 && session.take_up_cut_turn(engine, &request).unwrap_or(false);
+    if held {
+        String::new()
+    } else {
+        request
+    }
+}
+
 /// What a run's brief repeats of these calls: the changes made and, after a restart, the words.
 fn already(calls: &[ark_core::Invocation], resumed: bool) -> (Vec<String>, Vec<String>) {
     let said = said_to_the_person(if resumed { calls } else { &[] });
@@ -5640,16 +5663,7 @@ impl Inner {
         .render();
         let brief = with_ticket_line(brief, comments);
         let brief_tokens = estimate_tokens(&brief);
-        // Nobody wrote a continuation: its stored turn has no person's message (ADR 0126). The
-        // stored turn is what people read (the chat, its title, search), so it holds the request,
-        // never the brief: the model alone gets the brief.
-        let conversation_input = if task.continues.is_some() {
-            String::new()
-        } else if task.context.trim().is_empty() {
-            task.objective.clone()
-        } else {
-            format!("{}\n\n{}", task.objective, task.context)
-        };
+        let conversation_input = stored_request(&task);
 
         let mut session = if let Some(conversation) = &task.conversation {
             match Session::open(&self.engine, conversation) {
@@ -5837,6 +5851,8 @@ impl Inner {
             self.keep_late_inputs(id, owner, &steer, &task.thread);
             return ran;
         }
+        let conversation_input =
+            not_yet_stored(&mut session, &self.engine, attempt_no, conversation_input);
         let image_paths = task.images.iter().map(|i| i.path.clone()).collect();
         if let Err(e) =
             session.begin_turn_with(&self.engine, &conversation_input, None, image_paths)

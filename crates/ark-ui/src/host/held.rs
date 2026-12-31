@@ -980,12 +980,9 @@ impl Host {
                 self.emit_held_summary(&chat);
                 Some(r)
             }
-            // Who answers on the chat's computer: its models, a program's step there.
-            "models" => {
-                let chat = self.shown_held()?;
-                Some(self.on_place(&chat, "chat_models", json!({})).await)
-            }
-            "model_accounts"
+            // Who answers on the chat's computer: its models, accounts and their use.
+            "models"
+            | "model_accounts"
             | "model_account_key"
             | "model_account_add"
             | "model_account_rename"

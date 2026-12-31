@@ -506,3 +506,11 @@ left out. A version over 512 KB, not text, or past 4 MB in one answer has a `not
 Protocol 1.18 adds `chatId` to a question of Home: the chat it waits in, read with
 `GET /client/v1/chats/{id}`. Absent for a question of a linked computer, whose chats this phone
 cannot open.
+
+Protocol 1.19 adds `GET /client/v1/usage` (capability `usage.read`): how much of each AI plan is
+used, the report of host `plan_usage`. `today` is the computer's local day, in days since 1970. Each
+of `plans` has `account`, `name`, `reportedMs` (absent when the plan has not reported), `windows`
+(`bucket` for a window of one model or feature, `minutes`, `usedPercent`, `resetsAt`, and `runsOut`
+only when it is used up before it resets; times in Unix seconds) and `uses` (`agent`, absent for
+chats that ran no task, `model`, `day`, and `share`, the percent of ARK's own use of the plan). A
+client shows no usage screen or line when the capability is absent. A hub token is refused.

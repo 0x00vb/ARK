@@ -382,6 +382,15 @@ impl Adapter for LaterTools {
     }
 }
 
+fn usage_action() -> ActionDescriptor {
+    ActionDescriptor::new(
+        AGENTS_USAGE,
+        "how much of each AI plan the person has used on this computer: each window's percent used, when it resets and, in `runs_out`, when it ends if that is before the reset (Unix seconds); and the share of ARK's use by agent (none: chats that ran no task), model and local day. Use outside ARK or on their other computers counts in the percentage, not in the shares",
+        RiskTier::Observe,
+    )
+    .volatile()
+}
+
 fn prefer_action() -> ActionDescriptor {
     let models = json!({ "type": "array", "items": { "type": "string" } });
     ActionDescriptor::new(
@@ -485,6 +494,35 @@ pub(crate) struct ScheduleOffer {
 }
 
 impl AgentTools {
+    /// `agents.list` and `agents.usage`: what only a turn of the person's own reads.
+    async fn read_persons_agents(
+        &self,
+        orch: &Inner,
+        action: &str,
+    ) -> ark_tools::Result<ActionOutput> {
+        let seam = self
+            .lists_agents
+            .as_ref()
+            .ok_or_else(|| AdapterError::UnknownAction(action.to_string()))?;
+        let error = |e: AgentsError| AdapterError::Tool(e.to_string());
+        if !orch.is_own_turn_of(&self.task, &self.agent) {
+            return Err(error(AgentsError::NotPersonTurn));
+        }
+        if action == AGENTS_USAGE {
+            let report = crate::plan_usage::current(&orch.engine.store)
+                .map_err(|e| AdapterError::Tool(e.to_string()))?;
+            return Ok(ActionOutput::json(json!(report)));
+        }
+        let mut agents = seam.list().await.map_err(error)?;
+        let more = agents.len().saturating_sub(AGENTS_LISTED);
+        agents.truncate(AGENTS_LISTED);
+        Ok(ActionOutput::json(if more == 0 {
+            json!({ "agents": agents })
+        } else {
+            json!({ "agents": agents, "more": more })
+        }))
+    }
+
     fn not_handed(&self, to: &str, objective: &str, why: impl std::fmt::Display) -> AdapterError {
         let agents = self.orch.upgrade().map(|orch| orch.titles());
         not_handed(&called(to, agents.unwrap_or_default()), objective, why)
@@ -846,14 +884,7 @@ impl Adapter for AgentTools {
                 )
                 .volatile(),
             );
-            v.push(
-                ActionDescriptor::new(
-                    AGENTS_USAGE,
-                    "how much of each AI plan (Claude, Codex) the person has used on this computer: each window's percent used, when it resets and, in `runs_out`, when it ends if that is before the reset (Unix seconds); and the share of ARK's use by agent (none: chats that ran no task), model and local day. Use outside ARK or on their other computers counts in the percentage, not in the shares",
-                    RiskTier::Observe,
-                )
-                .volatile(),
-            );
+            v.push(usage_action());
         }
         if self.manages_agents.is_some() {
             v.push(
@@ -1060,35 +1091,7 @@ impl Adapter for AgentTools {
                     json!({ "agent": a.name, "role": a.spec.role, "state": a.state }),
                 ))
             }
-            AGENTS_LIST => {
-                let seam = self
-                    .lists_agents
-                    .as_ref()
-                    .ok_or_else(|| AdapterError::UnknownAction(action.to_string()))?;
-                let error = |e: AgentsError| AdapterError::Tool(e.to_string());
-                if !orch.is_own_turn_of(&self.task, &self.agent) {
-                    return Err(error(AgentsError::NotPersonTurn));
-                }
-                let mut agents = seam.list().await.map_err(error)?;
-                let more = agents.len().saturating_sub(AGENTS_LISTED);
-                agents.truncate(AGENTS_LISTED);
-                Ok(ActionOutput::json(if more == 0 {
-                    json!({ "agents": agents })
-                } else {
-                    json!({ "agents": agents, "more": more })
-                }))
-            }
-            AGENTS_USAGE => {
-                if self.lists_agents.is_none() {
-                    return Err(AdapterError::UnknownAction(action.to_string()));
-                }
-                if !orch.is_own_turn_of(&self.task, &self.agent) {
-                    return Err(AdapterError::Tool(AgentsError::NotPersonTurn.to_string()));
-                }
-                let report = crate::plan_usage::current(&orch.engine.store)
-                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
-                Ok(ActionOutput::json(json!(report)))
-            }
+            AGENTS_LIST | AGENTS_USAGE => self.read_persons_agents(&orch, action).await,
             AGENTS_PERMISSIONS | AGENTS_MOVE => {
                 let seam = if action == AGENTS_MOVE {
                     self.moves_agents.as_ref()

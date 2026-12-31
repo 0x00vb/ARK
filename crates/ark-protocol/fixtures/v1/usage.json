@@ -1,0 +1,20 @@
+{
+  "today": 20818,
+  "plans": [
+    {
+      "account": "claude",
+      "name": "Claude",
+      "reportedMs": 1798750000000,
+      "windows": [
+        { "minutes": 300, "usedPercent": 35, "resetsAt": 1798753600 },
+        { "minutes": 10080, "usedPercent": 84, "resetsAt": 1799100000, "runsOut": 1798900000 },
+        { "bucket": "reviews", "minutes": 10080, "usedPercent": 100, "resetsAt": 1799100000 }
+      ],
+      "uses": [
+        { "agent": "engineer", "model": "sonnet", "day": 20818, "share": 46.0 },
+        { "model": "opus", "day": 20817, "share": 54.0 }
+      ]
+    },
+    { "account": "codex", "name": "Codex", "windows": [], "uses": [] }
+  ]
+}

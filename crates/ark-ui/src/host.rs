@@ -3316,6 +3316,18 @@ impl Host {
         ark_interact::orchestration::control(orchestrator, control).await
     }
 
+    /// `plan_usage`: each plan's use and who in ARK used it. `subscription_usage`: what the
+    /// CLIs last reported.
+    fn usage_call(&self, method: &str) -> anyhow::Result<Value> {
+        Ok(if method == "plan_usage" {
+            json!(ark_interact::ark_orchestrate::plan_usage::current(
+                &self.engine.store
+            )?)
+        } else {
+            serde_json::to_value(ark_interact::ark_sdk::prelude::ark_model::subscription_usage())?
+        })
+    }
+
     /// The app's saved API keys, when it keeps connections.
     async fn model_account_call(&self, method: &str, params: &Value) -> anyhow::Result<Value> {
         let s = |key: &str| params[key].as_str().unwrap_or_default().trim().to_string();
@@ -6673,14 +6685,8 @@ impl Host {
             "vault_restore" => Ok(json!(self
                 .kept_vault()?
                 .restore(serde_json::from_value(params["item"].clone())?)?)),
-            // How much of each plan is used, and who in ARK used it.
-            "plan_usage" => Ok(json!(ark_interact::ark_orchestrate::plan_usage::current(
-                &self.engine.store
-            )?)),
-            // What the subscription CLIs last reported about their accounts' usage limits.
-            "subscription_usage" => Ok(serde_json::to_value(
-                ark_interact::ark_sdk::prelude::ark_model::subscription_usage(),
-            )?),
+            // How much of each plan is used; what its CLI last reported.
+            "plan_usage" | "subscription_usage" => self.usage_call(method),
             // Moving to another chat never waits for a turn: a running one goes on in the
             // background (see `switch`).
             "new_session" => {
@@ -7280,6 +7286,12 @@ impl Host {
         v
     }
 
+    pub(crate) fn client_plan_usage(&self) -> anyhow::Result<ark_protocol::PlanUsageSnapshot> {
+        Ok(crate::client::plan_usage_snapshot(
+            ark_interact::ark_orchestrate::plan_usage::current(&self.engine.store)?,
+        ))
+    }
+
     /// Make a chat for an external client without changing the chat shown in any window.
     pub(crate) async fn client_models(
         &self,
@@ -7858,12 +7870,9 @@ impl Host {
                 self.model_account_call(method.trim_start_matches("chat_"), params)
                     .await
             }
-            "chat_plan_usage" => Ok(json!(ark_interact::ark_orchestrate::plan_usage::current(
-                &self.engine.store
-            )?)),
-            "chat_subscription_usage" => Ok(serde_json::to_value(
-                ark_interact::ark_sdk::prelude::ark_model::subscription_usage(),
-            )?),
+            "chat_plan_usage" | "chat_subscription_usage" => {
+                self.usage_call(method.trim_start_matches("chat_"))
+            }
             "chat_models" => Ok(serde_json::to_value(
                 ark_interact::ark_sdk::prelude::ark_model::catalog().await,
             )?),

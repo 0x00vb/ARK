@@ -1695,6 +1695,140 @@
       ],
       "type": "object"
     },
+    "PlanUsagePlan": {
+      "properties": {
+        "account": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "reportedMs": {
+          "description": "Absent when the plan has not reported.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "uses": {
+          "items": {
+            "$ref": "#/$defs/PlanUsageShare"
+          },
+          "type": "array"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/PlanUsageWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "account",
+        "name",
+        "windows",
+        "uses"
+      ],
+      "type": "object"
+    },
+    "PlanUsageShare": {
+      "properties": {
+        "agent": {
+          "description": "Absent for chats that ran no task.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "day": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "share": {
+          "description": "Percent of ARK's use of the plan.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "model",
+        "day",
+        "share"
+      ],
+      "type": "object"
+    },
+    "PlanUsageSnapshot": {
+      "description": "How much of each AI plan is used, `GET /client/v1/usage` (`usage.read`).",
+      "properties": {
+        "plans": {
+          "items": {
+            "$ref": "#/$defs/PlanUsagePlan"
+          },
+          "type": "array"
+        },
+        "today": {
+          "description": "Today on the computer, in days since 1970 of its local time.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "today",
+        "plans"
+      ],
+      "type": "object"
+    },
+    "PlanUsageWindow": {
+      "properties": {
+        "bucket": {
+          "description": "A window of one model or feature.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minutes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "resetsAt": {
+          "description": "Unix seconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "runsOut": {
+          "description": "Unix seconds, only when it is used up before it resets.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "usedPercent": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "usedPercent"
+      ],
+      "type": "object"
+    },
     "ProjectCreateInput": {
       "properties": {
         "name": {
@@ -2507,6 +2641,9 @@
     "pair_response": {
       "$ref": "#/$defs/PairResponse"
     },
+    "plan_usage": {
+      "$ref": "#/$defs/PlanUsageSnapshot"
+    },
     "project_create_input": {
       "$ref": "#/$defs/ProjectCreateInput"
     },
@@ -2599,6 +2736,7 @@
     "upload_response",
     "agent_command_row",
     "agents_list",
+    "plan_usage",
     "agent_conversations",
     "done",
     "tasks",

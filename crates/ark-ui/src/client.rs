@@ -12,10 +12,12 @@ use crate::host::agent_conversations::{
 };
 use crate::host::{ClientBoard, Host};
 use crate::resource::{ResourceOperation, ResourceOperationKind};
+use ark_interact::ark_orchestrate::plan_usage::PlanUsage;
 use ark_interact::ark_orchestrate::{
     agent_threads, agent_threads_with, persons_own, project_tasks, stored_turn_chat, AgentState,
     AgentThread, OrchError, Origin, TaskRecord, TaskState,
 };
+use ark_protocol::{PlanUsagePlan, PlanUsageShare, PlanUsageSnapshot, PlanUsageWindow};
 use ark_sdk::prelude::ark_core::ProjectId;
 
 /// What one request has read of the tasks: each project's once, for all its agents. It ends with
@@ -57,6 +59,40 @@ fn threads_of(
 ) -> Result<Vec<AgentThread>, OrchError> {
     let tasks = tasks_of(host, projects, entry.project.id.as_str())?;
     agent_threads_with(host.engine_for_client(), &entry.agent, &tasks.persons)
+}
+
+/// The plan report as the phone reads it.
+pub(crate) fn plan_usage_snapshot(report: PlanUsage) -> PlanUsageSnapshot {
+    let plans = report.plans.into_iter().map(|plan| PlanUsagePlan {
+        account: plan.account,
+        name: plan.name,
+        reported_ms: plan.reported_ms,
+        windows: plan
+            .windows
+            .into_iter()
+            .map(|w| PlanUsageWindow {
+                bucket: w.window.bucket,
+                minutes: w.window.minutes,
+                used_percent: w.window.used_percent,
+                resets_at: w.window.resets_at,
+                runs_out: w.runs_out,
+            })
+            .collect(),
+        uses: plan
+            .uses
+            .into_iter()
+            .map(|u| PlanUsageShare {
+                agent: u.agent,
+                model: u.model,
+                day: u.day,
+                share: u.share,
+            })
+            .collect(),
+    });
+    PlanUsageSnapshot {
+        today: report.today,
+        plans: plans.collect(),
+    }
 }
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {

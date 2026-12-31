@@ -100,6 +100,16 @@ pub fn usage_of(account: &str) -> Option<SubscriptionUsage> {
     report.and_then(CachedUsage::current)
 }
 
+/// The name of the plan behind `account` (`claude`, `codex~work`); `None` when the account
+/// is not a subscription.
+pub fn plan_brand(account: &str) -> Option<&'static str> {
+    match crate::Cli::of(account.split('~').next()?)? {
+        crate::Cli::Claude => Some("Claude"),
+        crate::Cli::Codex => Some("Codex"),
+        crate::Cli::Opencode => None,
+    }
+}
+
 /// When `window` is used up at the pace it goes, in Unix seconds, if that is before it
 /// resets. The pace is the higher of the average since the window began and the last day's,
 /// where `recent_share` is the part of ARK's calls in the window made in the last 24 hours.

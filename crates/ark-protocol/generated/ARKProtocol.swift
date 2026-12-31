@@ -1170,6 +1170,82 @@ public struct PairResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct PlanUsagePlan: Codable, Equatable, Sendable {
+    public let account: String
+    public let name: String
+    public let reportedMs: Int?
+    public let uses: [PlanUsageShare]
+    public let windows: [PlanUsageWindow]
+
+    public init(
+        account: String,
+        name: String,
+        reportedMs: Int? = nil,
+        uses: [PlanUsageShare],
+        windows: [PlanUsageWindow]
+    ) {
+        self.account = account
+        self.name = name
+        self.reportedMs = reportedMs
+        self.uses = uses
+        self.windows = windows
+    }
+}
+
+public struct PlanUsageShare: Codable, Equatable, Sendable {
+    public let agent: String?
+    public let day: Int
+    public let model: String
+    public let share: Double
+
+    public init(
+        agent: String? = nil,
+        day: Int,
+        model: String,
+        share: Double
+    ) {
+        self.agent = agent
+        self.day = day
+        self.model = model
+        self.share = share
+    }
+}
+
+public struct PlanUsageSnapshot: Codable, Equatable, Sendable {
+    public let plans: [PlanUsagePlan]
+    public let today: Int
+
+    public init(
+        plans: [PlanUsagePlan],
+        today: Int
+    ) {
+        self.plans = plans
+        self.today = today
+    }
+}
+
+public struct PlanUsageWindow: Codable, Equatable, Sendable {
+    public let bucket: String?
+    public let minutes: Int?
+    public let resetsAt: Int?
+    public let runsOut: Int?
+    public let usedPercent: Int
+
+    public init(
+        bucket: String? = nil,
+        minutes: Int? = nil,
+        resetsAt: Int? = nil,
+        runsOut: Int? = nil,
+        usedPercent: Int
+    ) {
+        self.bucket = bucket
+        self.minutes = minutes
+        self.resetsAt = resetsAt
+        self.runsOut = runsOut
+        self.usedPercent = usedPercent
+    }
+}
+
 public struct ProjectCreateInput: Codable, Equatable, Sendable {
     public let name: String
 

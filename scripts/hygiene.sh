@@ -55,7 +55,7 @@ crates/ark-orchestrate/src/orchestrator.rs|load|225
 crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|217
 crates/ark-orchestrate/src/orchestrator.rs|attempt|766
 crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|423
-crates/ark-orchestrate/src/tools.rs|run|361
+crates/ark-orchestrate/src/tools.rs|run|350
 crates/ark-runtime/src/harness.rs|ask_inner|1169
 crates/ark-runtime/src/harness.rs|handle_meta|237
 crates/ark-store/src/lib.rs|compare_put_records_impl|393
@@ -64,13 +64,13 @@ crates/ark-ui/src/host.rs|apply_client_mutation|321
 crates/ark-ui/src/host.rs|resource_basics|586
 crates/ark-ui/src/host.rs|resource_work|385
 crates/ark-ui/src/host.rs|resource_more|515
-crates/ark-ui/src/host.rs|own_call|1167
+crates/ark-ui/src/host.rs|own_call|1165
 crates/ark-ui/src/host.rs|chat_call|354
 crates/ark-ui/src/host/copying.rs|copy_call|275
 crates/ark-ui/src/host/copying.rs|place_bring|267
-crates/ark-ui/src/host/held.rs|held_route|530
+crates/ark-ui/src/host/held.rs|held_route|547
 crates/ark-ui/src/native_push.rs|http_registration_surface|250
-crates/ark-ui/src/serve.rs|route|2077
+crates/ark-ui/src/serve.rs|route|2073
 '
 
 # Rule 9: classes of web/app.css that no file names whole, "class|reason". "x-*" allows a prefix.

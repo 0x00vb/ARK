@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 18;
+pub const CURRENT_MINOR: u16 = 19;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -73,6 +73,53 @@ macro_rules! wire {
         $vis struct $name { $($(#[$field_meta])* pub $field: $ty),* }
     };
 }
+
+wire!(
+    /// How much of each AI plan is used, `GET /client/v1/usage` (`usage.read`).
+    pub struct PlanUsageSnapshot {
+        /// Today on the computer, in days since 1970 of its local time.
+        today: i64,
+        plans: Vec<PlanUsagePlan>,
+    }
+);
+wire!(
+    pub struct PlanUsagePlan {
+        account: String,
+        name: String,
+        /// Absent when the plan has not reported.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reported_ms: Option<u64>,
+        windows: Vec<PlanUsageWindow>,
+        uses: Vec<PlanUsageShare>,
+    }
+);
+wire!(
+    pub struct PlanUsageWindow {
+        /// A window of one model or feature.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bucket: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+        used_percent: u32,
+        /// Unix seconds.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        resets_at: Option<u64>,
+        /// Unix seconds, only when it is used up before it resets.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        runs_out: Option<u64>,
+    }
+);
+wire!(
+    pub struct PlanUsageShare {
+        /// Absent for chats that ran no task.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent: Option<String>,
+        model: String,
+        day: i64,
+        /// Percent of ARK's use of the plan.
+        share: f64,
+    }
+);
 
 wire!(
     pub struct Bootstrap {
@@ -951,6 +998,7 @@ pub struct ProtocolSchema {
     upload_response: UploadResponse,
     agent_command_row: AgentCommandRow,
     agents_list: AgentsList,
+    plan_usage: PlanUsageSnapshot,
     agent_conversations: AgentConversations,
     done: DoneList,
     tasks: TaskList,
@@ -1011,6 +1059,14 @@ mod tests {
         assert!(!format!("{code:?}").contains("private-code"));
         assert!(!format!("{attempt:?}").contains("state=private"));
         assert!(!format!("{attempt:?}").contains("PRIVATE-CODE"));
+    }
+
+    #[test]
+    fn the_plan_usage_fixture_reads_and_writes_as_it_is() {
+        let usage: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/usage.json")).unwrap();
+        let decoded: PlanUsageSnapshot = serde_json::from_value(usage.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), usage);
     }
 
     #[test]

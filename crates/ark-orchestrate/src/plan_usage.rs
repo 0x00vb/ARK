@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ark_model::accounts::ModelAccount;
-use ark_model::{runs_out, SubscriptionUsage, UsageWindow};
+use ark_model::{plan_brand, runs_out, SubscriptionUsage, UsageWindow};
 use ark_os::time::now_ms;
 use ark_store::{KeptModelCall, Store};
 use serde::Serialize;
@@ -118,7 +118,7 @@ pub fn plan_usage(
         .iter()
         .map(|r| r.account.as_str())
         .chain(calls.iter().map(|c| split_model(&c.model).0))
-        .filter(|account| brand(account).is_some())
+        .filter(|account| plan_brand(account).is_some())
         .collect();
     let plans = listed
         .into_iter()
@@ -144,17 +144,8 @@ pub fn plan_usage(
     })
 }
 
-/// The brand of an account that is a plan (`claude`, `codex~work`); `None` for the rest.
-fn brand(account: &str) -> Option<&'static str> {
-    match account.split('~').next()? {
-        "claude" => Some("Claude"),
-        "codex" => Some("Codex"),
-        _ => None,
-    }
-}
-
 fn plan_name(account: &str, accounts: &[ModelAccount]) -> String {
-    let brand = brand(account).unwrap_or_default();
+    let brand = plan_brand(account).unwrap_or_default();
     match accounts.iter().find(|a| a.id == account) {
         Some(own) => format!("{brand}, {}", own.name),
         None => brand.into(),

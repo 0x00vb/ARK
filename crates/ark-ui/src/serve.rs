@@ -1581,6 +1581,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                     "chat.rename",
                     "chat.stop",
                     "chat.attachments",
+                    "usage.read",
                 ]
                 .into_iter()
                 .map(str::to_string)
@@ -1963,13 +1964,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
         }
         ("GET", "/client/v1/chats") => {
             if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
+                return signed_out(&mut sock).await;
             }
             let body = crate::client::chats(host).await?;
             respond(
@@ -1982,13 +1977,7 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
         }
         ("GET", "/client/v1/agents") => {
             if !client_authed {
-                return client_error(
-                    &mut sock,
-                    "signed_out",
-                    "This device is no longer connected. Pair it again.",
-                    "401 Unauthorized",
-                )
-                .await;
+                return signed_out(&mut sock).await;
             }
             // With the agents of computers that joined this runtime (ADR 0139).
             // The window's chats at work (`live`, `waiting`) are not part of the phone's AgentRow.
@@ -2008,6 +1997,13 @@ async fn route<S: AsyncRead + AsyncWrite + Unpin>(
                 body.to_string().as_bytes(),
             )
             .await
+        }
+        ("GET", "/client/v1/usage") => {
+            if !client_authed {
+                return signed_out(&mut sock).await;
+            }
+            let body = serde_json::to_vec(&host.client_plan_usage()?)?;
+            respond(&mut sock, "200 OK", "application/json", &body).await
         }
         ("GET", path) if client_agent_conversations_path(path).is_some() => {
             if !client_authed {
@@ -3453,6 +3449,12 @@ async fn respond_client_chat<S: AsyncWrite + Unpin>(
             .await
         }
     }
+}
+
+/// The answer to a client whose pairing no longer holds.
+async fn signed_out<S: AsyncWrite + Unpin>(sock: &mut S) -> anyhow::Result<()> {
+    let display = "This device is no longer connected. Pair it again.";
+    client_error(sock, "signed_out", display, "401 Unauthorized").await
 }
 
 async fn client_error<S: AsyncWrite + Unpin>(

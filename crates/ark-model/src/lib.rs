@@ -85,7 +85,7 @@ pub use session::{
     ManagedSession, SessionBackend, SessionEvent, SessionEventKind, SessionPolicy, SessionSnapshot,
     SessionState, SubscriptionRuntime,
 };
-pub use usage::{runs_out, subscription_usage, SubscriptionUsage, UsageWindow};
+pub use usage::{plan_brand, runs_out, subscription_usage, SubscriptionUsage, UsageWindow};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {

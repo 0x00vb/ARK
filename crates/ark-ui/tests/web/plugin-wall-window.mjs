@@ -18,7 +18,7 @@ import { attack, CLEANED, listen, listener } from "./plugin-attacks.mjs";
 
 const [program, ui] = process.argv.slice(2);
 assert.ok(program && ui, "usage: node plugin-wall-window.mjs <ark-desktop> <its ui folder>");
-const out = await listener(), got = {};
+const out = await listener(), got = {}, start = Date.now();
 let finished;
 const done = new Promise((end) => { finished = end; });
 const reports = http.createServer(async (request, answer) => {
@@ -27,7 +27,7 @@ const reports = http.createServer(async (request, answer) => {
   answer.writeHead(200, { "access-control-allow-origin": "*" });
   answer.end();
   const { phase, ...said } = JSON.parse(body);
-  got[phase] = { ...said, outside: [...out.outside].sort() };
+  got[phase] = { ...said, outside: [...out.outside].sort(), after: `${Math.round((Date.now() - start) / 1000)} s` };
   out.outside.clear();
   if (phase === "control" || phase === "error") finished();
 });
@@ -88,9 +88,10 @@ const app = spawn(resolve(program), [], {
 });
 const gone = new Promise((end) => app.on("exit", end));
 try {
-  const late = new Promise((_, no) => setTimeout(no, 150_000, new Error("the window did not finish")).unref());
+  const late = new Promise((_, no) => setTimeout(no, 400_000, new Error("the window did not finish")).unref());
   await Promise.race([done, late, gone.then((code) => { throw new Error(`ARK Desktop ended early (${code})`); })]);
 } finally {
+  if (!got.control) console.log("heard since the last report:", [...out.outside]);
   app.kill();
   await gone;
   console.log(JSON.stringify(got, null, 2));

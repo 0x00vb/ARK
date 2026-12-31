@@ -93,8 +93,8 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 
 ## Consequences
 
-- One wall for the web and Desktop: the code never holds a window. Desktop's real window still has
-  to run the hostile test.
+- One wall for the web and Desktop: the code never holds a window. Desktop's window on a Mac ran the
+  hostile test on 2026-12-31 (`plugin-wall-window.mjs`); its window on Windows has not.
 - Memory without end can still close the tab in a browser.
 - Less freedom than a page. A plugin that needs a component ARK lacks waits for it.
 - A plugin can still show something false inside its screen, so ARK draws its name around it and

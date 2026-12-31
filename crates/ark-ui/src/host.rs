@@ -2237,7 +2237,7 @@ impl Host {
         // What a command answered: a receipt says it instead of a fixed line.
         let mut said = None;
         let (status, display) = match request.operation.as_str() {
-            "project.create" | "agent.create" => {
+            "project.create" | "agent.create" | "task.create" => {
                 let result = self.apply_client_creation(&record_id, request).await?;
                 resource_id = result.2;
                 (result.0, result.1)

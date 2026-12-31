@@ -5632,6 +5632,47 @@ async fn the_phone_controls_only_the_schedules_of_the_chat_it_names() {
     runtime.release.send(true).unwrap();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_phone_adds_a_task_to_the_projects_list() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("tasks.create")));
+    let (project, _) = runtime.agent("researcher").await;
+
+    let made = runtime
+        .run(
+            "task.create",
+            &project,
+            json!({"title":"Call the bank","due":"2999-01-01"}),
+        )
+        .await;
+    assert_eq!(made["status"], "completed", "{made}");
+    let second = runtime
+        .run("task.create", &project, json!({"title":"Send the offer"}))
+        .await;
+    let items = task_items(&runtime).await;
+    let row = |receipt: &Value| {
+        let id = &receipt["resourceId"];
+        items.iter().find(|row| &row["id"] == id).unwrap().clone()
+    };
+    assert_eq!(row(&made)["title"], "Call the bank");
+    assert_eq!(row(&made)["due"], "2999-01-01");
+    assert_eq!(row(&made)["status"], "todo");
+    assert_eq!(row(&second)["projectId"], project.as_str());
+
+    // Both are on the one list the page keeps loose tasks in.
+    let call = json!({"project": project, "op": "list"});
+    let view = runtime._host.call("folder_board", call).await.unwrap();
+    let boards = view["boards"].as_array().unwrap();
+    let lists = boards.iter().filter(|board| board["goal"] == "Tasks");
+    assert_eq!(lists.count(), 1, "{view}");
+
+    let gone = runtime
+        .run("task.create", "no-such-project", json!({"title":"Lost"}))
+        .await;
+    assert_eq!(gone["status"], "no_longer_applicable", "{gone}");
+}
+
 #[tokio::test]
 async fn the_phone_changes_a_task_by_the_pages_rules() {
     let runtime = PhoneRuntime::open(&[("researcher", false), ("coder", false)]).await;

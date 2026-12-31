@@ -1528,7 +1528,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(client_authed.then(|| "tasks.list".to_string()))
-                .chain(client_authed.then(read_capabilities).into_iter().flatten())
+                .chain(client_authed.then(later_capabilities).into_iter().flatten())
                 .chain(client_authed.then(|| "tasks.change".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
@@ -3405,9 +3405,9 @@ fn client_device_id(credential: &str) -> String {
     format!("{:x}", Sha256::digest(credential.as_bytes()))
 }
 
-/// What [`client_read`] answers beyond the lists every client has.
-fn read_capabilities() -> [String; 2] {
-    ["notes.read", "changes.read"].map(String::from)
+/// What a paired client can read and do beyond what every client can.
+fn later_capabilities() -> [String; 3] {
+    ["notes.read", "changes.read", "tasks.create"].map(String::from)
 }
 
 /// Whether `path` is one of the lists and pages [`client_read`] answers.

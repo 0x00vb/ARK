@@ -36,6 +36,11 @@ impl Host {
         key: &str,
         request: &ark_protocol::MutationRequest,
     ) -> Result<(&'static str, &'static str, Option<String>), ClientMutationError> {
+        if request.operation == "task.create" {
+            return self
+                .client_create_task(&request.target, &request.input)
+                .await;
+        }
         let name = request.input["name"]
             .as_str()
             .ok_or(ClientMutationError::Unsupported)?;

@@ -64,6 +64,16 @@ fn task_ask(input: &Value) -> Option<TaskAsk<'_>> {
     }
 }
 
+/// What a `task.create` adds: `{title, due?}`.
+fn new_task(input: &Value) -> Option<Value> {
+    let fields = input.as_object()?;
+    let mut task = json!({ "title": title_of(input)? });
+    if let Some(due) = fields.get("due") {
+        task["due"] = json!(due.as_str().filter(|due| Due::parse(due).is_some())?);
+    }
+    (fields.len() == task.as_object()?.len()).then_some(task)
+}
+
 const GONE: (&str, &str) = ("no_longer_applicable", "Nothing changed");
 const AWAY: (&str, &str) = ("no_longer_applicable", "Its computer is not answering");
 
@@ -119,6 +129,7 @@ impl Host {
             "chat.rename" => title_of(input).is_some(),
             "chat.stop" => true,
             "task.change" => task_ask(input).is_some(),
+            "task.create" => new_task(input).is_some(),
             "agent.command" => self.agent_conversations_enabled() && command_of(input).is_some(),
             "agent.rename" => self.agent_conversations_enabled() && title_of(input).is_some(),
             "agent.delete" | "agent.restore" => self.agent_conversations_enabled(),
@@ -242,6 +253,47 @@ impl Host {
         }
         Ok((!named.any(|e| e.project.id.as_str() == project))
             .then_some("That agent works in another project. Choose one of this project."))
+    }
+
+    /// `task.create`: a task on the project's own list, as the page adds one. It is kept on
+    /// this computer.
+    pub(super) async fn client_create_task(
+        self: &Arc<Self>,
+        project: &str,
+        input: &Value,
+    ) -> Result<(&'static str, &'static str, Option<String>), ClientMutationError> {
+        let mut task = new_task(input).ok_or(ClientMutationError::Unsupported)?;
+        let projects = self.client_projects().map_err(ClientMutationError::Store)?;
+        if !projects.iter().any(|(id, _)| id == project) {
+            let gone = "That project is no longer available";
+            return Ok(("no_longer_applicable", gone, None));
+        }
+        let board = |op: &str, input: Value| {
+            let call = json!({ "project": project, "op": op, "input": input });
+            self.call("folder_board", call)
+        };
+        let view = board("list", json!({}))
+            .await
+            .map_err(ClientMutationError::Store)?;
+        let mut boards = view["boards"].as_array().into_iter().flatten();
+        let list = match boards.find(|board| board["goal"] == crate::client::TASK_LIST) {
+            Some(list) => list["id"].clone(),
+            None => board("board_add", json!({ "goal": crate::client::TASK_LIST }))
+                .await
+                .map_err(ClientMutationError::Store)?["id"]
+                .clone(),
+        };
+        task["board"] = list;
+        match board("add", task).await {
+            Ok(made) => {
+                let id = made["id"].as_str().map(String::from);
+                Ok(("completed", "Task added", id))
+            }
+            Err(error) => {
+                tracing::info!(%error, "a client's task was not added");
+                Ok(("refused", "That task could not be added", None))
+            }
+        }
     }
 
     /// `task.change`: the board's own change of one task, as the page makes it.

@@ -109,7 +109,7 @@ fn task_row(project: &str, project_name: &str, item: &Value) -> Value {
 }
 
 /// The board the page keeps loose tasks in: it is not a note.
-const TASK_LIST: &str = "Tasks";
+pub(crate) const TASK_LIST: &str = "Tasks";
 
 /// Every note as the Notes page has it, newest first: a board's page, its tasks and what the
 /// person decided on them. A note named like a file that holds keys stays on its computer.

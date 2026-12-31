@@ -36,6 +36,17 @@ export function goToChat(ark, to, at = {}) {
   return true;
 }
 
+/// Opens a listed agent's chat for a piece of its work: Now, Tasks and the search all come here.
+/// `conversation` is the chat its run is in; none or its own `session`: the default one.
+export function openWork(ark, agent, { conversation, fallback } = {}) {
+  return ark.openAgentChat(agent.name, {
+    project: agent.project,
+    ...(conversation && conversation !== agent.session ? { conversation } : {}),
+    ...(fallback ? { fallback } : {}),
+    ...(agent.place ? { session: agent.session } : {}),
+  });
+}
+
 /// The chat of a listed agent that works (or, with `asking`, waits for the person): none for
 /// its default chat.
 export function liveChat(agent, asking = false) {

@@ -15,6 +15,8 @@
 
 - A ticket with a time starts then, also when the chat gives it to another agent or reopens it.
 - A ticket's history no longer repeats its own title after "started it".
+- Now, Tasks and the sidebar open an agent's work the same way, in that agent's chat: a finished item of Now opens the chat it ran in there.
+- An answer to a question that fails to send says "Not sent. Try again." on its card, wherever it was answered.
 
 ## [0.89.1] - 2026-12-30
 

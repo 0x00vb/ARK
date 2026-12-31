@@ -15,7 +15,7 @@ import { markdown } from "./md.js";
 import { deliverable } from "./turn-changes.js";
 import { viewOf } from "./state.js";
 import { runPanel, ticketPanel } from "./ticket-panel.js";
-import { liveChat } from "./destination.js";
+import { liveChat, openWork } from "./destination.js";
 import { key, whereOf } from "./waiting.js";
 
 /// Rows a day shows before "more", and files a closed row names.
@@ -48,10 +48,11 @@ const agentOf = (agents, n) => agents.find((a) => a.name === n.agent && (n.runti
 export const nameIn = (agents, n) => agentOf(agents, n)?.title || n.who || n.agent || whereOf(n);
 
 export function openItemChat(ark, waiting, agents, n) {
-  const a = agentOf(agents, n), chat = n.chat || n.done?.chat;
-  if (n.runtime) return void (a?.session ? ark.openAgentChat(a.name, { project: a.project, session: a.session }) : waiting.go(n));
-  if (chat) void ark.openSession(chat);
-  else if (a) void ark.openAgentChat(a.name, { project: a.project });
+  // The chat it ran in, else the one its result was posted to.
+  const a = agentOf(agents, n), chat = n.done?.chat || n.chat;
+  if (n.runtime && !a?.session) return void waiting.go(n);
+  if (a) void openWork(ark, a, { conversation: chat, fallback: chat });
+  else if (chat) void ark.openSession(chat);
 }
 
 export function registerNow(ark, deps) {
@@ -104,8 +105,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
   function questionRow(q) {
     const card = approvalCard(q.msg, async (_id, decision) => {
       try { await q.answer(decision); } catch (error) {
-        card.classList.remove("decided");
-        for (const b of card.querySelectorAll("button")) b.disabled = false;
+        card.restore();
         const said = String(error?.message ?? error);
         const closed = said.match(/This question closed\. Nothing ran\./);
         const gone = /already answered|no longer (pending|waiting)|waits for no answer/i.test(said);
@@ -116,7 +116,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
     const who = [(q.where && a?.title) || nameOf(q.project, q.agent) || "ARK", q.where].filter(Boolean).join(" · ");
     card.querySelector(".approval-title").textContent = who;
     if (q.away) for (const b of card.querySelectorAll("button")) b.disabled = true;
-    if (a && (!q.where || (a.session && !q.away))) card.querySelector(".approval-actions").append(h("button.btn.ghost", { type: "button", onclick: () => (q.where ? openItemChat(ark, waiting, agents, { agent: q.agent, runtime: q.where }) : void ark.openAgentChat(a.name, { project: a.project, conversation: liveChat(a, true) })) }, "Open chat"));
+    if (a && (!q.where || (a.session && !q.away))) card.querySelector(".approval-actions").append(h("button.btn.ghost", { type: "button", onclick: () => (q.where ? openItemChat(ark, waiting, agents, { agent: q.agent, runtime: q.where }) : void openWork(ark, a, { conversation: liveChat(a, true) })) }, "Open chat"));
     return h("div.now-ask", { "data-id": q.id, "data-away": q.away ? "true" : null, "data-drawn": drawnAs(q) }, face((q.where && a?.project) || q.project, q.agent), card);
   }
 
@@ -158,7 +158,7 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
     }) }) });
   }
 
-  const chatOf = (a, chat) => () => void ark.openAgentChat(a.name, { project: a.project, conversation: chat && !chat.default ? chat.id : undefined, ...(a.place ? { session: a.session } : {}) });
+  const chatOf = (a, chat) => () => void openWork(ark, a, { conversation: chat && !chat.default ? chat.id : undefined });
 
   /// A working row: its ticket, else the run itself.
   function working({ id, agent: a, ticket, chat, title }) {

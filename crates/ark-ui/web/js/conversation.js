@@ -474,13 +474,13 @@ class TurnView {
   paintLive() {
     if (!this.live) return;
     if (!this.workEl) {
-      this.workEl = h("button.working-line", { type: "button", onclick: () => this.openSteps(!this.stepsOpen) },
+      this.workEl = h("button.working-line", { type: "button", onclick: () => this.toggleSteps() },
         h("span.shimmer"), h("span.elapsed"), icon("chevron-right", "chev"));
       this.agent.append(this.workEl);
       this.timer = setInterval(() => this.tick(), 500);
     }
     this.workEl.hidden = turnPhase(this.state) === "waiting";
-    const steps = !!this.agent.querySelector(".act");
+    const steps = this.foldable().length > 0;
     this.workEl.disabled = !steps;
     if (steps) this.workEl.setAttribute("aria-expanded", String(this.stepsOpen));
     this.tick();
@@ -491,6 +491,21 @@ class TurnView {
     this.stepsOpen = open;
     for (const block of this.agent.querySelectorAll(".work")) block.dataset.open = String(open || !!block.querySelector(".act[data-review]"));
     for (const line of this.agent.querySelectorAll(":scope > .worked, :scope > .working-line:not(:disabled)")) line.setAttribute("aria-expanded", String(open));
+  }
+
+  /// The person opens or closes them from a line. Steps that open above what is in sight are
+  /// brought into it.
+  toggleSteps() {
+    this.openSteps(!this.stepsOpen);
+    const last = this.foldable().at(-1);
+    if (!this.stepsOpen || !last || last.getBoundingClientRect().bottom > this.thread.scroller.getBoundingClientRect().top + 40) return;
+    this.thread.stick = false;
+    last.scrollIntoView({ block: "nearest" });
+  }
+
+  /// The blocks a line opens. One with a step to review stays open by itself (ADR 0131).
+  foldable() {
+    return [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
   }
 
   /// The line of each block whose step went wrong. The agent goes on after a failure, so while
@@ -505,10 +520,11 @@ class TurnView {
   /// words ("Signing in…") stand until the turn takes its first step or writes.
   saying() {
     if (this.waits) return { words: this.note, ms: 0 };
-    const step = [...this.agent.querySelectorAll('.act[data-status="running"][data-working][data-since]')].pop();
+    // The first of those running has run longest.
+    const step = this.agent.querySelector('.act[data-status="running"][data-working][data-since]');
     const ran = step ? Date.now() - Number(step.dataset.since) : 0;
     if (ran >= STEP_TIMED_MS) return { words: step.dataset.working, ms: ran };
-    const words = (!(this.calls || this.textEl) && this.note) || "Working";
+    const words = (!(this.calls || this.agent.querySelector(":scope > .prose")) && this.note) || "Working";
     return { words, ms: performance.now() - this.started };
   }
 
@@ -601,6 +617,7 @@ class TurnView {
   /// it was, with what the person opened, selected or typed in it.
   replace(old) {
     old.stop();
+    const held = old.workEl && old.workEl === document.activeElement;
     const { el, agent } = old;
     const kept = (was, now) => {
       if (was.matches(".act")) this.rows.set(was.dataset.call, was);
@@ -632,6 +649,7 @@ class TurnView {
     this.problemLines();
     if (!this.live) this.worked(this.workedMs);
     if (old.stepsOpen) this.openSteps(true);
+    if (held) this.workEl?.focus({ preventScroll: true });
   }
 
   stop() {
@@ -647,7 +665,8 @@ class TurnView {
   }
 
   keepWorkingLast() {
-    if (this.workEl && this.agent.lastChild !== this.workEl) this.agent.append(this.workEl);
+    // What came after it goes before it: the line is never moved, so it keeps the keyboard.
+    while (this.workEl && this.workEl.nextSibling) this.workEl.before(this.workEl.nextSibling);
   }
 
   // ---- work blocks -------------------------------------------------------------------------
@@ -671,11 +690,9 @@ class TurnView {
   worked(ms) {
     this.workedMs = ms;
     this.agent.querySelector(":scope > .worked")?.remove();
-    // A block with a step to review stays open by itself (ADR 0131): it needs no line.
-    const blocks = [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
-    if (!blocks.length) return;
+    if (!this.foldable().length) return;
     const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${duration(ms)}` : "Steps";
-    const line = h("button.worked", { type: "button", "aria-expanded": String(this.stepsOpen), onclick: () => this.openSteps(!this.stepsOpen) }, h("span", words), icon("chevron-right", "chev"));
+    const line = h("button.worked", { type: "button", "aria-expanded": String(this.stepsOpen), onclick: () => this.toggleSteps() }, h("span", words), icon("chevron-right", "chev"));
     [...this.agent.querySelectorAll(":scope > .prose, :scope > .work")].at(-1).after(line);
   }
 

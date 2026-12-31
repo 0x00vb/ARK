@@ -231,7 +231,7 @@ async function running(page, id) {
     const box = document.createElement("div");
     box.id = id;
     document.body.append(box);
-    const thread = new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {} });
+    const thread = window.thread = new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {} });
     thread.begin("Look into it");
     const send = (type, activity, extra) => thread.event({ kind: "event", event: { type, ok: true }, activity, ...extra });
     window.step = (n, working) => send("tool_call", { kind: "tool", label: `Reading file ${n}`, call: `c${n}`, action: "files.read", working }, { at: Date.now() });
@@ -284,6 +284,84 @@ test("while a turn runs the chat holds what the agent says and one line, which o
   assert.equal(await box.locator(".worked").innerText(), "Worked for 2m 10s");
   assert.deepEqual(errors, []);
   await context.close();
+});
+
+test("opening the steps brings them into sight when the messages fill the chat, live and after", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  const box = await running(page, "tall");
+  await box.evaluate((el) => { el.style.cssText = "height: 400px; overflow-y: auto"; });
+  await page.evaluate(() => { window.step(1); window.done(1); window.say("A long line.\n\n".repeat(40)); });
+  const inSight = () => page.waitForFunction(() => {
+    const view = document.getElementById("tall").getBoundingClientRect();
+    const step = document.querySelector("#tall .act").getBoundingClientRect();
+    return step.height > 0 && step.top >= view.top - 1 && step.bottom <= view.bottom + 1;
+  }, null, { timeout: 5000 });
+  const atEnd = () => page.waitForFunction(() => { const el = document.getElementById("tall"); return el.scrollHeight - el.scrollTop - el.clientHeight < 4; });
+  await atEnd();
+  await box.locator(".working-line").click();
+  await inSight();
+  await box.locator(".working-line").click();
+  await page.evaluate(() => { window.end(); window.thread.scroll(true); });
+  await atEnd();
+  await box.locator(".worked").click();
+  await inSight();
+  await context.close();
+});
+
+test("the live line keeps the keyboard while the turn goes on, also when it is drawn again", async () => {
+  const page = await browser.newPage();
+  const box = await running(page, "keys");
+  const held = () => page.evaluate(() => document.activeElement?.className);
+  await page.evaluate(() => { window.step(1); window.done(1); });
+  await box.locator(".working-line").press("Enter");
+  await page.evaluate(() => { window.say("Found the cause."); window.step(2); });
+  assert.equal(await held(), "working-line");
+  assert.equal(await box.locator(".agent > :last-child").evaluate((el) => el.className), "working-line", "it stays last");
+  await page.evaluate(() => {
+    const row = (n) => ({ kind: "tool", label: `Reading file ${n}`, call: `r${n}`, action: "files.read" });
+    window.draw = (...calls) => window.view.render([{ key: "again", input: "Build it", activity: calls.map(row), working: { label: "Working", since: Date.now() } }]);
+    window.draw(1);
+  });
+  await page.locator("#host .working-line").focus();
+  await page.evaluate(() => window.draw(1, 2));
+  assert.equal(await held(), "working-line");
+  await page.close();
+});
+
+test("a running turn whose only step is one to review has no steps to open", async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => {
+    window.review();
+    window.view.render([{ key: "rev", input: "Update this design", activity: [{ kind: "tool", label: "Proposed design change", call: "p1", action: "design.propose" }, { kind: "result", call: "p1", label: "done" }], working: { label: "Working", since: Date.now() } }]);
+  });
+  assert.equal(await page.locator("#host .working-line").isDisabled(), true);
+  await page.close();
+});
+
+test("of two steps at once, the live line says the one that has taken long", async () => {
+  const page = await browser.newPage();
+  await page.clock.install();
+  const box = await running(page, "two");
+  await page.evaluate(() => window.step(1, "Waiting for the tests"));
+  await page.clock.fastForward(60000);
+  await page.evaluate(() => window.step(2, "Reading the notes"));
+  await page.clock.runFor(1000);
+  assert.equal(await box.locator(".working-line .shimmer").innerText(), "Waiting for the tests");
+  await page.close();
+});
+
+test("an app's words do not come back once the agent has written", async () => {
+  const page = await browser.newPage();
+  const box = await running(page, "words");
+  const words = box.locator(".working-line .shimmer");
+  await page.evaluate(() => window.thread.live.since({ label: "Signing in…", since: Date.now() }));
+  assert.equal(await words.innerText(), "Signing in…");
+  await page.evaluate(() => { window.thread.live.text("Let me look."); window.thread.live.paintLive(); });
+  assert.equal(await words.innerText(), "Working");
+  await page.close();
 });
 
 test("a step that takes long says in the live line what it is for or waits for, with its own time", async () => {

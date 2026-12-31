@@ -6,7 +6,7 @@ import { connect, reportInput } from "./transport.js";
 import { watchHolds } from "./hold.js";
 import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace, duration } from "./dom.js";
 import { markdown } from "./md.js";
-import { Thread, approvalCard } from "./conversation.js";
+import { Thread, approvalCard, followInstall } from "./conversation.js";
 import { projectPath } from "./reader.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
@@ -1184,9 +1184,9 @@ async function openEntry(entry, wanted) {
     return true;
   }
   if (entry.ark) {
-    const view = viewRequest;
+    const view = wanting();
     const newest = (await arkChats())[0];
-    if (mine !== opens || view !== viewRequest) return false;
+    if (mine !== opens || view !== wanting()) return false;
     if (!newest) return arkNewChat();
     if (newest.id === state.sessionId) return showConversation();
     await api.openSession(newest.id);
@@ -1201,10 +1201,10 @@ async function openEntry(entry, wanted) {
   }
   // This computer's agent while the window shows a chat on another one: its chats are listed here.
   if (!await homeFor(entry, mine)) return false;
-  const view = viewRequest;
+  const view = wanting();
   const chats = await agentChats(entry);
   const latest = chats.find((chat) => chat.id === wanted) || chats[0];
-  if (mine !== opens || view !== viewRequest) return false;
+  if (mine !== opens || view !== wanting()) return false;
   // The default chat opens without an id: the view knows it before it lists the agent's chats.
   return api.openAgentChat(entry.name, { project: entry.project, conversation: latest && !latest.default ? latest.id : undefined });
 }
@@ -1385,7 +1385,7 @@ function applySummary(s) {
   const projectChanged = s.project?.id !== state.summary?.project?.id;
   const runtimeChanged = !!state.summary && s.location?.runtime !== state.summary?.location?.runtime;
   const wasAway = placeAway(state.summary);
-  if (projectChanged || runtimeChanged) { viewRequest++; pane?.setWorkspace(null); pane?.setExpanded(false); rememberedConversation = null; }
+  if (projectChanged || runtimeChanged) { viewRequest++; landed++; pane?.setWorkspace(null); pane?.setExpanded(false); rememberedConversation = null; }
   state.summary = s;
   if (!isReady && validLocation(s.location)) {
     isReady = true;
@@ -1755,7 +1755,8 @@ function placeAsks() {
 
 async function decide(id, decision) {
   try {
-    await transport.call("approve", { id, decision });
+    const reply = await transport.call("approve", { id, decision });
+    followInstall((m, p) => transport.call(m, p), toast, reply);
   } catch (e) {
     for (const card of document.querySelectorAll(`.approval[data-id="${id}"]`)) card.restore?.();
     toast(e.message);
@@ -1795,7 +1796,10 @@ function present(d, target = api) {
 
 /// Show an app's view in place of the conversation. A view is built once; showing it again
 /// passes new params to `update`, or calls `refresh`.
-let rememberedConversation = null, viewRequest = 0;
+let rememberedConversation = null, viewRequest = 0, landed = 0;
+/// What the person asked for so far. The window landing somewhere is not that: it may be the end
+/// of an earlier click, and the last one still wins.
+const wanting = () => viewRequest - landed;
 const retainedResourceViews = new Map();
 const retainedViewKey = (id, location) => JSON.stringify([id, location.runtime, location.project]);
 function retireResourceView(id, entry) {

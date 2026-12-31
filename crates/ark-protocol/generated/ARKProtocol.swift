@@ -296,6 +296,7 @@ public struct ApprovalChoice: Codable, Equatable, Sendable {
 }
 
 public struct AttentionItem: Codable, Equatable, Sendable {
+    public let chatId: String?
     public let choices: [ApprovalChoice]
     public let computer: String
     public let detail: String
@@ -306,6 +307,7 @@ public struct AttentionItem: Codable, Equatable, Sendable {
     public let title: String
 
     public init(
+        chatId: String? = nil,
         choices: [ApprovalChoice],
         computer: String,
         detail: String,
@@ -315,6 +317,7 @@ public struct AttentionItem: Codable, Equatable, Sendable {
         teammate: String,
         title: String
     ) {
+        self.chatId = chatId
         self.choices = choices
         self.computer = computer
         self.detail = detail
@@ -339,6 +342,51 @@ public struct Bootstrap: Codable, Equatable, Sendable {
         self.protocols = protocols
         self.runtimeVersion = runtimeVersion
         self.updateUrl = updateUrl
+    }
+}
+
+public struct ChangedFile: Codable, Equatable, Sendable {
+    public let after: String?
+    public let before: String?
+    public let note: String?
+    public let path: String
+    public let status: String
+
+    public init(
+        after: String? = nil,
+        before: String? = nil,
+        note: String? = nil,
+        path: String,
+        status: String
+    ) {
+        self.after = after
+        self.before = before
+        self.note = note
+        self.path = path
+        self.status = status
+    }
+}
+
+public struct ChangedTurn: Codable, Equatable, Sendable {
+    public let files: [ChangedFile]
+    public let index: Int
+
+    public init(
+        files: [ChangedFile],
+        index: Int
+    ) {
+        self.files = files
+        self.index = index
+    }
+}
+
+public struct ChatChanges: Codable, Equatable, Sendable {
+    public let turns: [ChangedTurn]
+
+    public init(
+        turns: [ChangedTurn]
+    ) {
+        self.turns = turns
     }
 }
 
@@ -978,6 +1026,109 @@ public struct NewChatRequest: Codable, Equatable, Sendable {
         self.model = model
         self.project = project
         self.requestId = requestId
+    }
+}
+
+public struct NoteDecision: Codable, Equatable, Sendable {
+    public let answer: String
+    public let taskId: String
+    public let teammate: String?
+    public let title: String
+
+    public init(
+        answer: String,
+        taskId: String,
+        teammate: String? = nil,
+        title: String
+    ) {
+        self.answer = answer
+        self.taskId = taskId
+        self.teammate = teammate
+        self.title = title
+    }
+}
+
+public struct NoteDetail: Codable, Equatable, Sendable {
+    public let body: String
+    public let createdMs: Int
+    public let decisions: [NoteDecision]
+    public let done: Int
+    public let folder: String
+    public let id: String
+    public let note: String?
+    public let project: String
+    public let projectId: String
+    public let tasks: [TaskRow]
+    public let title: String
+    public let total: Int
+
+    public init(
+        body: String,
+        createdMs: Int,
+        decisions: [NoteDecision],
+        done: Int,
+        folder: String,
+        id: String,
+        note: String? = nil,
+        project: String,
+        projectId: String,
+        tasks: [TaskRow],
+        title: String,
+        total: Int
+    ) {
+        self.body = body
+        self.createdMs = createdMs
+        self.decisions = decisions
+        self.done = done
+        self.folder = folder
+        self.id = id
+        self.note = note
+        self.project = project
+        self.projectId = projectId
+        self.tasks = tasks
+        self.title = title
+        self.total = total
+    }
+}
+
+public struct NoteList: Codable, Equatable, Sendable {
+    public let items: [NoteRow]
+
+    public init(
+        items: [NoteRow]
+    ) {
+        self.items = items
+    }
+}
+
+public struct NoteRow: Codable, Equatable, Sendable {
+    public let createdMs: Int
+    public let done: Int
+    public let folder: String
+    public let id: String
+    public let project: String
+    public let projectId: String
+    public let title: String
+    public let total: Int
+
+    public init(
+        createdMs: Int,
+        done: Int,
+        folder: String,
+        id: String,
+        project: String,
+        projectId: String,
+        title: String,
+        total: Int
+    ) {
+        self.createdMs = createdMs
+        self.done = done
+        self.folder = folder
+        self.id = id
+        self.project = project
+        self.projectId = projectId
+        self.title = title
+        self.total = total
     }
 }
 

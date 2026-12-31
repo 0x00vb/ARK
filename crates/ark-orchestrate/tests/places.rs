@@ -102,16 +102,15 @@ async fn until(what: &str, mut ok: impl FnMut() -> bool) {
 async fn a_hundred_tasks_wait_for_memory_all_run_with_it_and_stop_ends_them() {
     let w = world(0, Duration::ZERO).await;
     let ids = submit(&w, "long job");
-    until("the rest to wait", || {
-        count(&w, &ids, TaskState::Queued) == TASKS - 1 && count(&w, &ids, TaskState::Running) == 1
+    // A task is queued a moment before it has found no place and says so.
+    until("one to run and the rest to say they wait", || {
+        let waiting = ids.iter().filter(|id| {
+            let t = w.o.task(id).unwrap();
+            t.state == TaskState::Queued && t.waiting_on.as_deref() == Some(WAITING_TURN)
+        });
+        waiting.count() == TASKS - 1 && count(&w, &ids, TaskState::Running) == 1
     })
     .await;
-    for id in &ids {
-        let t = w.o.task(id).unwrap();
-        if t.state == TaskState::Queued {
-            assert_eq!(t.waiting_on.as_deref(), Some(WAITING_TURN));
-        }
-    }
     w.room.store(10_000, Ordering::SeqCst);
     until("all to run", || {
         count(&w, &ids, TaskState::Running) == TASKS

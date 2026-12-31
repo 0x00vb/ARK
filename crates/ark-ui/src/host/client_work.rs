@@ -85,6 +85,32 @@ impl Host {
             return Ok(None);
         };
         let request_key = format!("native:{record_id}");
+        // Until the message is admitted or queued, the chat's turn cannot end unseen.
+        let _quiet = self.switching.lock().await;
+        let conv = self
+            .chat_conv(&request.target, "", true)
+            .await
+            .map_err(ClientMutationError::Store)?;
+        // A turn still holds the chat: the message waits in the chat's queue, as one typed
+        // here does. The phone does not ask again, so nothing else would start it.
+        if conv.is_running() {
+            let message = super::send::Message {
+                text: request.input["body"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                ask: true,
+                model: String::new(),
+                mode: None,
+                images: Value::Null,
+                request: Some(record_id.to_string()),
+                queue: true,
+            };
+            return Ok(Some(match self.send_message(conv, message).await {
+                Ok(_) => ("completed", "Sent"),
+                Err(_) => ("no_longer_applicable", "Nothing changed"),
+            }));
+        }
         let receipt = match work
             .orchestrator
             .work_receipt("manual", &request_key)
@@ -160,18 +186,16 @@ impl Host {
                 .chat_conv(&receipt.conversation, "", true)
                 .await
                 .map_err(ClientMutationError::Store)?;
-            // The turn before is stored but has not left the chat: the next look starts this one.
-            if conv.is_running() {
-                return Ok(Some(("accepted", "Accepted")));
+            if !conv.is_running() {
+                self.start_turn_on(
+                    conv,
+                    work.orchestrator
+                        .general_work_input(&receipt.id)
+                        .map_err(|error| ClientMutationError::Store(error.into()))?,
+                    true,
+                )
+                .map_err(ClientMutationError::Store)?;
             }
-            self.start_turn_on(
-                conv,
-                work.orchestrator
-                    .general_work_input(&receipt.id)
-                    .map_err(|error| ClientMutationError::Store(error.into()))?,
-                true,
-            )
-            .map_err(ClientMutationError::Store)?;
         }
         Ok(Some(("completed", "Sent")))
     }
@@ -180,85 +204,111 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ark_interact::ark_orchestrate::GeneralWorkState;
-    use ark_sdk::prelude::ark_model::{Completion, MockProvider, Usage};
+    use ark_interact::ark_sdk::prelude::ark_model::{Completion, MockProvider, Usage};
 
-    /// The turn is stored as done and the chat is closed here.
-    async fn ended(host: &Arc<Host>, work: &Orchestrator, receipt: &str, chat: &str) {
-        let ends = async {
-            while work.general_work_state(receipt).unwrap() != GeneralWorkState::Completed
-                || host.conv_of(chat).is_some()
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+        for _ in 0..1000 {
+            if ok() {
+                return;
             }
-        };
-        tokio::time::timeout(std::time::Duration::from_secs(30), ends)
-            .await
-            .expect("the turn ends");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("never: {what}");
     }
 
-    /// A turn is stored as done a moment before it leaves its chat.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_phones_message_that_meets_a_turn_on_its_way_out_runs_after_it() {
+    #[tokio::test]
+    async fn a_follow_up_sent_while_it_answers_runs_after() {
+        follow_up(false).await;
+    }
+
+    /// A turn stores its answer a moment before it lets go of its chat.
+    #[tokio::test]
+    async fn a_follow_up_sent_as_an_answer_ends_still_runs() {
+        follow_up(true).await;
+    }
+
+    /// A phone's follow-up was answered "Sent", or "accepted", and never ran.
+    async fn follow_up(as_it_ends: bool) {
         let dir = tempfile::tempdir().unwrap();
-        let says = |content: &str| Completion {
+        let answer = |content: &str| Completion {
             content: content.into(),
             tool_calls: vec![],
             usage: Usage::default(),
         };
-        let model = Arc::new(MockProvider::new("m", vec![says("First"), says("Second")]));
         let ark = ark_sdk::prelude::Ark::builder()
             .store_root(dir.path())
-            .provider(model.clone())
+            .provider(Arc::new(MockProvider::new(
+                "m",
+                vec![answer("First"), answer("Second")],
+            )))
             .planner(false)
             .critic(false)
             .build()
             .unwrap();
-        let app = ark_interact::App::new("Test").ark(ark);
-        let app = app.orchestrate(|ark, project, gate| {
-            Ok(Orchestrator::builder(ark, project)
-                .approvals(gate)
-                .build()?)
-        });
-        let host = crate::ArkUi::new(app).open().await.unwrap().0;
-        let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
-        let project = async |kind: &str, input: Value| {
-            let call = json!({
-                "ref": { "location": location, "kind": "project", "id": "" },
-                "operation": { "kind": kind, "input": input },
+        let app = ark_interact::App::new("Test")
+            .ark(ark)
+            .orchestrate(|ark, project, gate| {
+                Ok(Orchestrator::builder(ark, project)
+                    .approvals(gate)
+                    .build()?)
             });
-            host.call("resource", call).await.unwrap()
+        let (host, _) = crate::ArkUi::new(app).open().await.unwrap();
+        let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
+        let resource = |operation: &str, input: Value| {
+            json!({ "ref": { "location": location, "kind": "project", "id": "" },
+                    "operation": { "kind": operation, "input": input } })
         };
-        let task = json!({
-            "request_id": "one",
-            "target": { "kind": "general", "model": null },
-            "task": { "objective": "first" },
-        });
-        let first = project("work_admit", task).await;
-        project("work_execute", json!({ "receipt": first["id"] })).await;
-        let chat = first["conversation"].as_str().unwrap();
-        let work = host.client_work(chat).unwrap().unwrap().orchestrator;
-        ended(&host, &work, first["id"].as_str().unwrap(), chat).await;
-        let conv = host.chat_conv(chat, "", true).await.unwrap();
-
-        turn::occupy(&conv.running, true);
-        let send = ark_protocol::MutationRequest {
+        let first = json!({ "request_id": "first", "target": { "kind": "general", "model": null },
+                            "task": { "objective": "Initial work" } });
+        let receipt = host
+            .call("resource", resource("work_admit", first))
+            .await
+            .unwrap();
+        let conversation = receipt["conversation"].as_str().unwrap().to_string();
+        let run = resource("work_execute", json!({ "receipt": receipt["id"] }));
+        host.call("resource", run).await.unwrap();
+        let turns = || {
+            host.engine
+                .store
+                .list_session_turns(&conversation, None)
+                .unwrap()
+        };
+        // Held, the turn stores its answer and cannot let go of the chat.
+        let held = match as_it_ends {
+            true => Some(host.switching.lock().await),
+            false => None,
+        };
+        if as_it_ends {
+            until("the first answer", || {
+                let header = host.engine.store.get_session(&conversation).unwrap();
+                header.unwrap()["turn_count"] == 1
+            })
+            .await;
+        }
+        let request = ark_protocol::MutationRequest {
             epoch: "e".into(),
             counter: ark_protocol::DecimalString::new("1").unwrap(),
             operation: "chat.send".into(),
-            target: chat.into(),
+            target: conversation.clone(),
             input_digest: "d".into(),
-            input: json!({ "body": "second", "attachmentIds": [] }),
+            input: json!({ "body": "And then?", "attachmentIds": [] }),
         };
-        let told = host.apply_client_mutation("phone", &send).await.unwrap();
-        assert_eq!(told.status, "accepted", "it is not sent until it runs");
-
-        turn::occupy(&conv.running, false);
-        host.resume_client_mutations().await.unwrap();
-        let told = host.apply_client_mutation("phone", &send).await.unwrap();
-        assert_eq!(told.status, "completed");
-        let second = work.work_receipt("manual", "native:phone:e:1").unwrap();
-        ended(&host, &work, &second.unwrap().id, chat).await;
-        assert_eq!(model.calls.lock().unwrap().len(), 2);
+        let phone = host.clone();
+        let sent = tokio::spawn(async move {
+            phone
+                .apply_client_mutation("phone", &request)
+                .await
+                .unwrap()
+        });
+        if let Some(held) = held {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            drop(held);
+        }
+        assert_eq!(sent.await.unwrap().status, "completed");
+        until("the follow-up's answer", || turns().len() == 2).await;
+        assert_eq!(
+            turns().iter().filter(|t| t["input"] == "And then?").count(),
+            1
+        );
     }
 }

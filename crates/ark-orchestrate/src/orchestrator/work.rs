@@ -529,12 +529,18 @@ impl Inner {
         outside: &str,
         title: &str,
         mut change: WorkChange,
+        request: Option<&str>,
     ) -> Result<WorkItem, OrchError> {
         if title.trim().is_empty() {
             return Err(OrchError::NotAllowed("an item needs a title".into()));
         }
         self.with_work(|data, tx| {
             let mut events = vec![];
+            // The id a request's item gets, so the same request finds it.
+            let once = request.map(|r| format!("w-{}", &blake3::hash(r.as_bytes()).to_hex()[..8]));
+            if let Some(made) = once.as_ref().and_then(|id| data.items.get(id)) {
+                return Ok((made.clone(), events));
+            }
             let board = match change.board.take().filter(|id| !id.trim().is_empty()) {
                 Some(id) => data
                     .boards
@@ -562,6 +568,9 @@ impl Inner {
             };
             let mut item = WorkItem::new(self.project.id.as_str(), &board.id, by, title.trim());
             item.outside = outside.to_string();
+            if let Some(id) = once {
+                item.id = id;
+            }
             item.note.clear();
             change.title = Some(title.to_string());
             let column = change.state.take().unwrap_or(WorkState::Todo);

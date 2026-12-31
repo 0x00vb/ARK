@@ -489,6 +489,10 @@ wire!(
         project: String,
         computer: String,
         choices: Vec<ApprovalChoice>,
+        /// On Home, the chat the question waits in, to open as any chat. Absent for one on a
+        /// linked computer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        chat_id: Option<String>,
     }
 );
 wire!(
@@ -533,6 +537,76 @@ wire!(
 wire!(
     pub struct TaskList {
         items: Vec<TaskRow>,
+    }
+);
+wire!(
+    pub struct NoteRow {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        /// Empty for none.
+        folder: String,
+        done: u64,
+        total: u64,
+        created_ms: u64,
+    }
+);
+wire!(
+    pub struct NoteList {
+        items: Vec<NoteRow>,
+    }
+);
+wire!(
+    pub struct NoteDecision {
+        task_id: String,
+        title: String,
+        answer: String,
+        teammate: Option<String>,
+    }
+);
+wire!(
+    pub struct NoteDetail {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        folder: String,
+        done: u64,
+        total: u64,
+        created_ms: u64,
+        /// Markdown.
+        body: String,
+        /// Why `body` is empty when the page has text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        tasks: Vec<TaskRow>,
+        decisions: Vec<NoteDecision>,
+    }
+);
+wire!(
+    pub struct ChangedFile {
+        path: String,
+        /// `new`, `changed` or `removed`.
+        status: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        /// Why a version has no text.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    }
+);
+wire!(
+    pub struct ChangedTurn {
+        index: u64,
+        files: Vec<ChangedFile>,
+    }
+);
+wire!(
+    pub struct ChatChanges {
+        turns: Vec<ChangedTurn>,
     }
 );
 wire!(
@@ -880,6 +954,9 @@ pub struct ProtocolSchema {
     agent_conversations: AgentConversations,
     done: DoneList,
     tasks: TaskList,
+    notes: NoteList,
+    note: NoteDetail,
+    changes: ChatChanges,
     home: HomeSnapshot,
     chats: ChatsSnapshot,
     conversation: ConversationSnapshot,
@@ -980,11 +1057,48 @@ mod tests {
     }
 
     #[test]
+    fn note_fixtures_decode_and_round_trip() {
+        let list: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/notes.json")).unwrap();
+        let decoded: NoteList = serde_json::from_value(list.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), list);
+        let note: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/note.json")).unwrap();
+        let decoded: NoteDetail = serde_json::from_value(note.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), note);
+    }
+
+    #[test]
+    fn changes_fixture_decodes_and_round_trips() {
+        let changes: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/changes.json")).unwrap();
+        let decoded: ChatChanges = serde_json::from_value(changes.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), changes);
+    }
+
+    #[test]
     fn conversation_fixture_decodes_and_round_trips() {
         let chat: serde_json::Value =
             serde_json::from_str(include_str!("../fixtures/v1/conversation.json")).unwrap();
         let decoded: ConversationSnapshot = serde_json::from_value(chat.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), chat);
+    }
+
+    #[test]
+    fn a_question_reads_with_and_without_its_chat() {
+        // What an older phone decodes, and what an older computer sends.
+        #[derive(Deserialize)]
+        struct Before {
+            id: String,
+        }
+        let old = serde_json::json!({ "id": "q-1", "kind": "approval", "title": "t",
+            "detail": "d", "teammate": "ARK", "project": "p", "computer": "c", "choices": [] });
+        let item: AttentionItem = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(item.chat_id, None);
+        assert_eq!(serde_json::to_value(&item).unwrap(), old);
+        let mut new = old;
+        new["chatId"] = "c-1".into();
+        assert_eq!(serde_json::from_value::<Before>(new).unwrap().id, "q-1");
     }
 
     #[test]

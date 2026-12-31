@@ -66,7 +66,25 @@ impl Orchestrator {
         title: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        let work = self.inner.add_work(by, program, title, change)?;
+        let work = self.inner.add_work(by, program, title, change, None)?;
+        self.started(work)
+    }
+
+    /// The person's [`add_work`](Self::add_work), once per `request`: asked again, it answers
+    /// the item it made.
+    pub fn add_work_once(
+        &self,
+        title: &str,
+        change: WorkChange,
+        request: &str,
+    ) -> Result<WorkItem, OrchError> {
+        let work = self
+            .inner
+            .add_work(crate::board::PERSON, "", title, change, Some(request))?;
+        self.started(work)
+    }
+
+    fn started(&self, work: WorkItem) -> Result<WorkItem, OrchError> {
         if let Err(error) = self.start_on_time(&work, Kept::default()) {
             self.inner.remove_work(&work.id)?;
             return Err(error);

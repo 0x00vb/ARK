@@ -63,7 +63,7 @@ async function fixture(run, { agents = AGENTS, width = 1180, theme = null, last 
   page.setDefaultTimeout(5000);
   const errors = [], calls = [];
   let stream = null, rows = structuredClone(agents);
-  const control = { failAgents, refuse: new Set(refuse), slow: 0, attention: [] };
+  const control = { failAgents, refuse: new Set(refuse), slow: 0, slowChats: 0, attention: [] };
   const projects = ["a", "b", "c"].map((id) => ({ id, name: id.toUpperCase(), workspace: `/work/${id}`, current: id === "a" }));
   const summary = { name: "ARK", model: "mock", grants: [], project: projects[0], session: { id: "stand-a", title: "", turns: 0 },
     location: { runtime: "fixture", project: "a", session: "stand-a" }, execution_mode: "auto", execution_mode_revision: 0 };
@@ -86,7 +86,10 @@ async function fixture(run, { agents = AGENTS, width = 1180, theme = null, last 
       return null;
     },
     agents: () => { if (control.failAgents) throw Error("store busy"); return rows; },
-    agent_chats: ({ project, agent }) => chatsOf(project, agent),
+    agent_chats: async ({ project, agent }) => {
+      if (control.slowChats) await new Promise((done) => setTimeout(done, control.slowChats));
+      return chatsOf(project, agent);
+    },
     groups: () => [], places: () => ({ here: "This computer", places: [] }),
     attention_all: () => ({ items: control.attention, notes: [], away: [] }),
     attention: () => control.attention,
@@ -197,6 +200,16 @@ test("agents of two projects clicked quickly: the last one shows, and stays", ()
   for (const key of ["b/Writer", "c/Editor", "a/Mia", "c/Editor", "b/Writer"]) await agent(page, key).click();
   await chat(page, "Writer");
   await page.waitForTimeout(800);
+  await chat(page, "Writer");
+}));
+
+test("the project of an earlier click lands while the last agent's chats are read: the last one shows", () => fixture(async (page, { control, calls }) => {
+  await chat(page, "Mia");
+  control.slow = 80;
+  await agent(page, "c/Editor").click();
+  while (!calls.some((c) => c.method === "open_project")) await page.waitForTimeout(5);
+  control.slowChats = 300;
+  await agent(page, "b/Writer").click();
   await chat(page, "Writer");
 }));
 

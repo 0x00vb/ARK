@@ -429,6 +429,8 @@ function. A mutation's receipt says `completed`, `refused` (with words to show) 
 | `agents.delete` | `agent.delete`, `agent.restore` | `agent:<project>:<name>`, `{}` |
 | `schedules.control` | `schedule.pause`, `schedule.resume`, `schedule.run`, `schedule.delete` | the agent's chat id, `{schedule}` |
 | `tasks.change` | `task.change` | the task's id, `{state: "done" or "open"}` or `{agent}` |
+| `tasks.create` | `task.create` | the project's id, `{title}` or `{title, due}` |
+| `tasks.due` | `task.change` | the task's id, `{due}`; empty clears it |
 
 Protocol 1.18 adds `turns` to a chat read: what each turn said between its actions, kept after it ends
 and after a restart. Each turn has `id`, `after` (the message to draw it under; absent, it comes
@@ -445,6 +447,12 @@ come with each read.
 Protocol 1.17 adds `canContinue` to a chat read. True when the chat's last turn stopped halfway or was stopped, with
 nothing running: offer Continue and send "Continue" with `chat.send`, as the window does. Re-read the
 chat on `turn_finished`; a linked computer's chat carries that computer's answer.
+
+Protocol 1.18 adds `task.create`: a new task on the project's own list, on the computer that answers
+the phone, owned by nobody. `due` is a day (`2026-12-31`) or a time with its zone
+(`2026-12-31T15:00:00+01:00[Europe/Madrid]`). The receipt's `resourceId` is the task's id.
+It also adds `{due}` to `task.change` (capability `tasks.due`): the day or time of a task, as the
+page writes it.
 
 Protocol 1.16 adds `task.change`. `{agent}` hands the task to an agent of its project, which starts
 now, or on the task's day when that is later. Continue on a stopped task is the same write with its
@@ -480,3 +488,21 @@ A linked computer that does not answer in the page's time (3 seconds) is left ou
 `status` is `todo`, `doing`, `ask` (it waits for the person), `stopped` (its run ended without
 finishing it) or `done`, decided by the runtime. `blocked` says why a task cannot go on. Grouping by
 date is the client's. A board that cannot be read is left out. Like `done`, a hub token is refused.
+
+Protocol 1.18 also adds `GET /client/v1/notes` and `GET /client/v1/notes/{id}` (capability
+`notes.read`): the pages of Notes, newest first, linked computers included; one note carries its
+Markdown, its tasks and what you decided on them. A note named like a file that holds keys
+(`.env`, `*.pem`, `*.key`) is not sent. The rule reads the name, not the text. A page over 512 KB
+has an empty `body` and a `note` saying why. A hub token is
+refused.
+
+Protocol 1.18 also adds `GET /client/v1/chats/{id}/changes` (capability `changes.read`): the files
+each of the last 50 turns changed, with the text before and after, from the same records the
+window's changes view reads. Each turn's `messageId` is the id of the message in the chat that
+its changes belong under (a turn still running may have none there yet); `index` only orders the
+turns. A linked computer answers only for a chat it made for the runtime it joined; for another it says `chat_missing` (404). Files made to be opened and files whose name says they hold keys are
+left out. A version over 512 KB, not text, or past 4 MB in one answer has a `note` and no text.
+
+Protocol 1.18 adds `chatId` to a question of Home: the chat it waits in, read with
+`GET /client/v1/chats/{id}`. Absent for a question of a linked computer, whose chats this phone
+cannot open.

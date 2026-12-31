@@ -1111,6 +1111,19 @@ async fn a_phone_hears_when_a_joined_computers_agent_works() {
     .await
     .unwrap_or(false);
     assert!(heard, "no event for {id}: {seen}");
+    // The computer gives the changes of the person's chat with its agent to nobody else, and
+    // its refusal reaches the phone as it said it.
+    let changes = http
+        .get(format!("{}/client/v1/chats/{id}/changes", hub.url))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap();
+    let status = changes.status().as_u16();
+    let body: Value = changes.json().await.unwrap();
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["code"], "chat_missing", "{body}");
+    assert!(body.get("turns").is_none(), "{body}");
 }
 
 /// "zzhand" starts `builder` (on another computer); a brief from another computer answers
@@ -1438,6 +1451,41 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         .await
         .unwrap();
     let mut heard = as_hub.events().await.unwrap();
+
+    // Changes carry file text: only of a chat this computer made for the hub.
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let listed = as_hub
+        .call("hub_agents", json!({ "origin": "elsewhere" }))
+        .await
+        .unwrap();
+    let anchor = listed[0]["session"].as_str().unwrap().to_string();
+    let project = listed[0]["project"].as_str().unwrap().to_string();
+    let http = ark_os::http::client();
+    for (chat, refused) in [
+        (session.clone(), true),
+        (format!("agent:{project}:scout"), true),
+        (anchor, false),
+    ] {
+        let body = http
+            .get(format!("{url}/client/v1/chats/{chat}/changes"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert_eq!(
+            body.contains("read on its computer"),
+            refused,
+            "{chat}: {body}"
+        );
+    }
 
     // Answers cross by this computer's own ids: each call reaches its questions.
     for (method, params) in [
@@ -2055,6 +2103,12 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
     }
     // No other route exists on a stream: not the page, not the client protocol, not a token.
     for request in [
+        "GET /client/v1/notes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n".into(),
+        "GET /client/v1/tasks HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n".into(),
+        format!(
+            "GET /client/v1/chats/{}/changes HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n",
+            cloud["location"]["session"].as_str().unwrap()
+        ),
         "GET / HTTP/1.1\r\nHost: hub\r\nConnection: close\r\n\r\n".to_string(),
         "GET /client/v1/agents HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n".to_string(),
         post("/client/v1/pair", &json!({})),

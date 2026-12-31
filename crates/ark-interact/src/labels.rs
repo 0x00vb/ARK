@@ -210,6 +210,13 @@ impl Labels {
     }
 
     pub fn approval_line(&self, request: &ApprovalRequest) -> String {
+        // An install asked again says what failed (`crate::installs`).
+        let failed = request.input["failed"]
+            .as_str()
+            .filter(|_| request.action == "acquire_capability");
+        if let Some(failed) = failed {
+            return failed.into();
+        }
         self.labelers
             .iter()
             .find_map(|r| r.approval(request))

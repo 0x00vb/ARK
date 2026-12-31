@@ -148,17 +148,6 @@ pub(super) fn end(
     Ok(was)
 }
 
-/// A chat with a turn that has not left it, and without.
-#[cfg(test)]
-pub(super) fn occupy(slot: &std::sync::Mutex<Option<Running>>, held: bool) {
-    *slot.lock().unwrap() = held.then(|| Running {
-        ctl: super::TurnControl::new(),
-        input: "hi".into(),
-        state: Arc::new(TurnCell::new()),
-        peer: false,
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

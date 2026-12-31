@@ -19,6 +19,11 @@
 - On a computer in Spanish, lists, their add sheet, their empty states, the add-plugin sheet and a plugin's More and Changes read in Spanish, and inside a plugin a list is called what its tab says.
 - A plugin table can say what its tab is called (`ark_core::plugin::Table::tab`), so an updated POS names its tabs in Spanish over the same lists.
 - `ArkUi::serve_with_host` hands the app the running host while serving, as the window does; a runtime served with a one-time token now also dials a runtime it joins.
+- A question on a paired phone's Home says which chat it waits in (`chatId`, protocol 1.18), so the phone can open it.
+- A paired phone can list notes and read one, with its tasks and what you decided (`GET /client/v1/notes`, protocol 1.18). A note named like a file that holds keys is not sent.
+- A paired phone can read what each turn of a chat changed, file by file, before and after (`GET /client/v1/chats/{id}/changes`, protocol 1.18). Files that hold keys are not sent. Of a linked computer's chats, only the changes of one it made for this computer are read; the others are not read yet.
+- A paired phone can add a task to a project, with a day or a time (`task.create`, protocol 1.18).
+- A paired phone can change or clear the day and time of a task (`task.change` with `due`, protocol 1.18).
 
 ### Breaking
 
@@ -32,6 +37,7 @@
 - On a shared ARK, a lent AI sign-in serves only its owner: their chats, tickets, schedules, group messages, agents' tasks and other computers use it, and nobody else's do. A computer lends only if its join code was made for the owner's account with `computers::invite_for`; a code from Settings, Computers names nobody. In a chat several people write in, the result of each person's work goes back to that person's turn. One that joined before is asked to join again and keeps its place.
 - A computer that joins the same runtime again keeps its id, name, agents and chats, and its old credential ends when it first dials with the new one. A join that fails, or whose answer is lost, leaves the place it had.
 - Another person's computer that runs the owner's schedule runs it as its own, and cannot resume it once paused. What it writes to an agent waits while the agent works on the owner's lent sign-in.
+- Copies of a project now also leave out an untracked `credentials.json`, `.git-credentials` or `.aws/credentials`, as they do other files that hold keys.
 - A program that asks how a team stands (`team_status`) gets its unfinished tasks, the last 10 finished and a count of the older ones, not every task it ever sent. `get_result` still reads any one by its id.
 - For apps built on ARK: `guard::CallGuard`, `guard::Verdict`, `Harness::guard`, `Engine::guarded`, `Engine::call_guard` and `Provider::host_controls_tools` are removed. Nothing but tests used them.
 - A yes to Install or Connect from a phone or another computer no longer lets the call go on with nothing installed or signed in: it says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
@@ -52,7 +58,7 @@
 
 ### Fixed
 
-- A message from a phone to a chat whose answer was just ending is always answered. Before, it could say Sent and never run.
+- Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).
 - After ARK restarts (an update, a quit), an agent can run again a command that stopped with it or had failed. Before, it was told to start it again and then refused, so it ended without doing the work.
 - A ticket's history names agents as you read them, says a step repeated in a row once, and shows the time it happened instead of "now" after a minute.
@@ -98,6 +104,8 @@
 - Restoring a deleted script brings it back runnable (Mac and Linux). A restored deleted file is readable by you alone; versions kept by an older ARK restore as before.
 - A ticket open on the board stays as you are using it while agents work: an open menu, a press, the focused control, what you typed and the scroll place are no longer lost when it is read again.
 - A task just opened no longer takes the focus to its title after you already clicked into its description, so what you type stays where you put it.
+- When the account service is down or fails, `AccountError::Unreachable` says "Not available now": no status number, and no request to check the connection.
+- A follow-up sent from a phone to a chat started from Tasks, while the chat was still answering or just as it ended, waits and runs next. Before, the phone showed it as sent and it could stay without ever running.
 
 ## [0.89.1] - 2026-12-30
 
@@ -131,6 +139,7 @@
 
 ### Changed
 
+- A yes to Install from a phone or another computer installs on the computer that asked, says there how it ended, and the call goes on once it finished; a failed install asks again, saying what failed, with Try again (also on the phone), and the call does not run unless it installed. A yes to Connect says where to press it, and a restart halfway asks again (`Question` has a new field, `yes`).
 - A run that had a question close says first what did not run ("Not done: nobody answered in time"), and a scheduled run that fails that way no longer counts toward pausing its schedule.
 - A question nobody answers closes after 10 minutes, or 10 minutes after your last message in that chat; a scheduled run waits until its next time. Nothing runs and nothing is granted, the agent goes on with the rest, and a late tap says "This question closed. Nothing ran."
 - A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.

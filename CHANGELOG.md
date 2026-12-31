@@ -95,6 +95,7 @@
 - A ticket open on the board stays as you are using it while agents work: an open menu, a press, the focused control, what you typed and the scroll place are no longer lost when it is read again.
 - A task just opened no longer takes the focus to its title after you already clicked into its description, so what you type stays where you put it.
 - When the account service is down or fails, `AccountError::Unreachable` says "Not available now": no status number, and no request to check the connection.
+- A follow-up sent from a phone to a chat started from Tasks, while the chat was still answering or just as it ended, waits and runs next. Before, the phone showed it as sent and it could stay without ever running.
 
 ## [0.89.1] - 2026-12-30
 

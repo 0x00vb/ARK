@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime};
 use ark_os::memory::Room;
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
-use tokio::sync::{broadcast, Notify};
+use tokio::sync::{broadcast, watch, Notify};
 
 pub mod install;
 pub mod ready;
@@ -45,6 +45,10 @@ const KEEP_ENDED: usize = 8;
 const KEEP_ENDED_ALL: usize = 40;
 /// From SIGTERM to SIGKILL.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+/// While the runtime closes ([`Processes::closing`]): how much longer a call waits for its
+/// command to end by itself, and how long a command has after SIGTERM before SIGKILL.
+const CLOSING_WAIT: Duration = Duration::from_millis(1500);
+const CLOSING_GRACE: Duration = Duration::from_secs(1);
 /// The record of running processes, for the sweep after a crash.
 const RUNNING: &str = "running.json";
 /// Commands ARK's end stopped, each kept until the chat that started it is told.
@@ -285,6 +289,8 @@ struct Inner {
     procs: Mutex<Vec<Arc<Proc>>>,
     events: broadcast::Sender<Event>,
     next: AtomicU64,
+    /// Once the runtime closes: until when a call still waits for its command.
+    closing: watch::Sender<Option<tokio::time::Instant>>,
     installs: install::Catalog,
     /// The last failed install of each tool, by tool id, until one succeeds.
     install_failures: Mutex<std::collections::HashMap<String, String>>,
@@ -345,6 +351,7 @@ impl Processes {
                 procs: Mutex::new(Vec::new()),
                 events,
                 next: AtomicU64::new(1),
+                closing: watch::Sender::new(None),
                 installs: install::Catalog::builtin(),
                 install_failures: Mutex::new(Default::default()),
             }),
@@ -767,45 +774,62 @@ impl Processes {
     /// Wait up to `wait` for a process to be ready or to end; its state then.
     pub async fn settle(&self, id: &str, wait: Duration) -> Option<Info> {
         let p = self.find(id)?;
-        let deadline = tokio::time::Instant::now() + wait;
-        loop {
-            let notified = p.changed.notified();
-            if !matches!(p.st.lock().unwrap().state, State::Running) {
-                break;
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                break;
-            }
-        }
+        self.wait_while(&p, wait, || {
+            matches!(p.st.lock().unwrap().state, State::Running)
+        })
+        .await;
         Some(p.info())
     }
 
     /// Wait up to `wait` for a process to end; its state then.
     pub async fn wait_end(&self, id: &str, wait: Duration) -> Option<Info> {
         let p = self.find(id)?;
-        let deadline = tokio::time::Instant::now() + wait;
+        self.wait_while(&p, wait, || p.running()).await;
+        Some(p.info())
+    }
+
+    /// Wait up to `wait` while `going`, and no longer than a closing runtime allows.
+    async fn wait_while(&self, p: &Proc, wait: Duration, going: impl Fn() -> bool) {
+        let mut closing = self.inner.closing.subscribe();
+        let mut deadline = tokio::time::Instant::now() + wait;
         loop {
             let notified = p.changed.notified();
-            if !p.running() {
-                break;
+            if !going() {
+                return;
             }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                break;
+            if let Some(last) = *closing.borrow_and_update() {
+                deadline = deadline.min(last);
+            }
+            tokio::select! {
+                _ = notified => {}
+                _ = closing.changed() => {}
+                _ = tokio::time::sleep_until(deadline) => return,
             }
         }
-        Some(p.info())
+    }
+
+    /// The runtime is closing. A call that waits for a command gives it a moment to end by
+    /// itself, then answers that it still runs: [`stop_all`](Processes::stop_all) ends it, so
+    /// waiting longer gains nothing.
+    pub fn closing(&self) {
+        let last = tokio::time::Instant::now() + CLOSING_WAIT;
+        self.inner.closing.send_replace(Some(last));
     }
 
     /// Stop a process and everything it started: SIGTERM, then SIGKILL after a grace.
     /// `None` when there is no such process.
     pub async fn stop(&self, id: &str) -> Option<Info> {
+        self.stop_within(id, STOP_GRACE).await
+    }
+
+    async fn stop_within(&self, id: &str, grace: Duration) -> Option<Info> {
         let p = self.find(id)?;
         if !p.running() {
             return Some(p.info());
         }
         p.st.lock().unwrap().state = State::Stopped;
         signal_group(p.pid, Signal::Term);
-        let deadline = tokio::time::Instant::now() + STOP_GRACE;
+        let deadline = tokio::time::Instant::now() + grace;
         while group_alive(p.pid) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -835,10 +859,15 @@ impl Processes {
             let running = procs.iter().filter(|p| p.running());
             running.map(|p| p.id.clone()).collect()
         };
-        let stops = ids.iter().map(|id| self.stop(id));
-        for s in stops {
-            s.await;
+        // All at once: one that ignores SIGTERM does not hold the others, or the close.
+        let mut stops = tokio::task::JoinSet::new();
+        for id in ids {
+            let all = self.clone();
+            stops.spawn(async move {
+                all.stop_within(&id, CLOSING_GRACE).await;
+            });
         }
+        while stops.join_next().await.is_some() {}
     }
 
     /// What `owner`'s next run is told, once: its commands that stopped when ARK did.

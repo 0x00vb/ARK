@@ -517,10 +517,21 @@ fn transcript_page(
     let posts = ark_sdk::prelude::ark_runtime::session::posts(engine, &sid, 0, usize::MAX)?;
     let last = session.turn_count().checked_sub(1);
     let execution_project = session.execution_project(engine)?;
-    session
-        .transcript_page(engine, before, limit)?
-        .iter()
-        .map(|t| {
+    // One turn past the page: whether its last one was carried on is said there.
+    let mut page = match before {
+        Some(b) => {
+            session.transcript_page(engine, Some(b.saturating_add(1)), limit.saturating_add(1))?
+        }
+        None => session.transcript_page(engine, None, limit)?,
+    };
+    let well = ark_sdk::prelude::ark_runtime::session::ended_well(&page);
+    if let Some(b) = before {
+        page.retain(|t| t.index < b);
+        page.drain(..page.len().saturating_sub(limit));
+    }
+    page.iter()
+        .zip(well)
+        .map(|(t, well)| {
             let rec = load_trace(engine, &sid, t.index);
             // Replay in order: narration (the recorder merges a step's text into one
             // event) where it was written, steering where it was read.
@@ -568,6 +579,18 @@ fn transcript_page(
                     _ => None,
                 });
             turn.resume = (t.incomplete() || t.cancelled()) && Some(t.index) == last;
+            // It ended well after all: the cut is a step among the others, not a warning.
+            if well {
+                turn.unfinished = None;
+                turn.interrupted = false;
+                turn.resume = false;
+                for a in &mut turn.activity {
+                    if a.kind == ActivityKind::Stopped && a.label == activity::INTERRUPTED {
+                        a.kind = ActivityKind::Note;
+                        a.tone = crate::report::Tone::Muted;
+                    }
+                }
+            }
             // Each post goes after the turn that was last when it came.
             turn.posts = posts
                 .iter()

@@ -689,3 +689,58 @@ mod answers {
         assert!(out.trim_end().ends_with("3000"));
     }
 }
+
+#[tokio::test]
+async fn a_closing_runtime_waits_a_moment_for_a_command_and_no_longer() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = service(dir.path());
+    let long = p.start(dir.path(), &start("sleep 30")).await.unwrap();
+    let short = p.start(dir.path(), &start("sleep 1")).await.unwrap();
+    let waiting = {
+        let (p, long, short) = (p.clone(), long.id.clone(), short.id.clone());
+        tokio::spawn(async move {
+            let wait = Duration::from_secs(30);
+            tokio::join!(p.settle(&long, wait), p.wait_end(&short, wait))
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let closed = std::time::Instant::now();
+    p.closing();
+    let (long, short) = waiting.await.unwrap();
+    assert!(
+        closed.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        closed.elapsed()
+    );
+    assert_eq!(long.unwrap().state, State::Running);
+    let short = short.unwrap();
+    assert_eq!(
+        (short.state, short.code),
+        (State::Exited, Some(0)),
+        "it was let finish"
+    );
+    p.stop_all().await;
+}
+
+#[tokio::test]
+async fn commands_that_ignore_the_signal_do_not_hold_the_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = service(dir.path());
+    let mut ids = Vec::new();
+    for n in [30, 31] {
+        let command = format!("trap '' TERM; sleep {n}");
+        ids.push(p.start(dir.path(), &start(&command)).await.unwrap().id);
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let closed = std::time::Instant::now();
+    p.stop_all().await;
+    assert!(
+        closed.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        closed.elapsed()
+    );
+    for id in ids {
+        let ended = p.wait_end(&id, Duration::from_secs(2)).await.unwrap();
+        assert_eq!(ended.state, State::Stopped);
+    }
+}

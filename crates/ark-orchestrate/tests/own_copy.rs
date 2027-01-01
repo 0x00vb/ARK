@@ -91,8 +91,9 @@ impl Provider for Model {
     }
 }
 
-struct Repo;
-static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Its world's list of the scripts that failed: one for all tests would hand a test the failures of
+/// another, such as the scripts a restart runs a second time.
+struct Repo(Arc<Mutex<Vec<String>>>);
 
 #[async_trait::async_trait]
 impl Adapter for Repo {
@@ -120,7 +121,7 @@ impl Adapter for Repo {
             .unwrap();
         let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
         if !out.status.success() {
-            FAILED
+            self.0
                 .lock()
                 .unwrap()
                 .push(format!("{} :: {said}", input["script"]));
@@ -162,6 +163,7 @@ fn repo() -> tempfile::TempDir {
 struct World {
     o: Orchestrator,
     m: Arc<Model>,
+    failed: Arc<Mutex<Vec<String>>>,
 }
 
 async fn world(store: &Path, folder: &Path) -> World {
@@ -170,9 +172,10 @@ async fn world(store: &Path, folder: &Path) -> World {
         ran: Semaphore::new(0),
         briefs: Mutex::default(),
     });
+    let failed = Arc::<Mutex<Vec<String>>>::default();
     let ark = Ark::builder()
         .store_root(store)
-        .tool(Arc::new(Repo))
+        .tool(Arc::new(Repo(failed.clone())))
         .files(true)
         .provider(Arc::new(MockProvider::new("unused", vec![])))
         .planner(false)
@@ -206,7 +209,7 @@ async fn world(store: &Path, folder: &Path) -> World {
             o.spawn(spec).await.unwrap();
         }
     }
-    World { o, m }
+    World { o, m, failed }
 }
 
 impl World {
@@ -232,7 +235,7 @@ impl World {
         let done = self.o.run(agent, said(text)).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
         assert_eq!(
-            *FAILED.lock().unwrap(),
+            *self.failed.lock().unwrap(),
             Vec::<String>::new(),
             "a script of a test failed"
         );
@@ -246,7 +249,7 @@ impl World {
         let done = self.o.run(agent, spec).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
         assert_eq!(
-            *FAILED.lock().unwrap(),
+            *self.failed.lock().unwrap(),
             Vec::<String>::new(),
             "a script of a test failed"
         );
@@ -262,7 +265,7 @@ impl World {
         let done = self.o.wait(task).await.unwrap();
         assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
         assert_eq!(
-            *FAILED.lock().unwrap(),
+            *self.failed.lock().unwrap(),
             Vec::<String>::new(),
             "a script of a test failed"
         );

@@ -314,3 +314,11 @@ test("the button reached by keyboard stays to be pressed", () => paged(60, async
   await page.keyboard.press("Enter");
   assert.deepEqual(await asked(page), [60]);
 }));
+
+test("a press and the scroll beside it ask once", () => paged(60, async (page) => {
+  await page.evaluate(() => { thread.api.loadEarlier = (before) => asked.push(before); thread.renderStored(turns(0, 0), { hasMore: true }); });
+  await page.evaluate(() => { scroller.scrollTop = 0; document.querySelector(".load-earlier").click(); });
+  await up(page, 20);
+  await up(page, 10);
+  assert.deepEqual(await asked(page), [60]);
+}));

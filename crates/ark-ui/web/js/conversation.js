@@ -263,7 +263,8 @@ export class Thread {
     let button = this.root.querySelector(":scope > .load-earlier");
     if (!load) return button?.remove();
     button ||= h("button.load-earlier", "Show earlier turns");
-    button.onclick = load;
+    // A press is the read for these turns: the scroll beside it asks for no other.
+    button.onclick = () => { this.reached = this.root.querySelector(":scope > .turn"); return load(); };
     if (this.root.firstChild !== button) this.root.prepend(button);
   }
 

@@ -122,6 +122,19 @@ impl Host {
         }
     }
 
+    /// A computer whose ARK is older than ARK chooses (ADR 0187) refuses the model `auto` with
+    /// its list of providers, which tells the person nothing: it is not sent there.
+    pub(super) async fn takes_model(&self, chat: &HeldChat, input: &Value) -> anyhow::Result<()> {
+        if input["spec"]["model"] != "auto" || self.unreachable(chat).is_some() {
+            return Ok(());
+        }
+        let hello = self.links.rehello(&chat.place).await;
+        if hello.is_ok_and(|v| v["model_auto"] != true) {
+            return Err(super::placed::Older(chat.place.clone()).into());
+        }
+        Ok(())
+    }
+
     /// One call on a held chat's computer.
     pub(super) async fn on_place(
         &self,
@@ -757,14 +770,8 @@ impl Host {
                 } else {
                     params["operation"].clone()
                 };
-                // A computer whose ARK is older than ARK chooses (ADR 0187) refuses `auto` with
-                // its list of providers, which tells the person nothing: it is not sent.
-                if operation["kind"] == "spawn_agent" && operation["input"]["spec"]["model"] == "auto"
-                {
-                    let hello = self.links.rehello(&chat.place).await;
-                    if hello.is_ok_and(|v| v["model_auto"] != true) {
-                        return Some(Err(super::placed::Older(chat.place).into()));
-                    }
+                if let Err(older) = self.takes_model(&chat, &operation["input"]).await {
+                    return Some(Err(older));
                 }
                 let answer = self
                     .on_place(

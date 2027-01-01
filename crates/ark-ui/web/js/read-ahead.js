@@ -1,0 +1,65 @@
+// The chat likely to be opened next, read before it is: one read at a time, and little kept.
+// It only reads; who asks says how (`intend`), and who opens takes what was kept, once.
+
+const MOST = 6;
+const ROOM = 2 * 1024 * 1024;
+// A read slower than this is a far or busy computer: nothing more is read ahead for a while.
+const SLOW_MS = 400;
+const PAUSE_MS = 60_000;
+
+const store = new Map();
+let timer = 0;
+let next = null;
+let reading = false;
+let paused = 0;
+
+export const has = (key) => store.has(key);
+
+export function keep(key, value) {
+  const size = JSON.stringify(value).length;
+  if (size > ROOM) return;
+  store.delete(key);
+  store.set(key, { value, size });
+  let total = [...store.values()].reduce((sum, it) => sum + it.size, 0);
+  for (const [old, it] of store) {
+    if (store.size <= MOST && total <= ROOM) break;
+    store.delete(old);
+    total -= it.size;
+  }
+}
+
+export function take(key) {
+  const got = store.get(key)?.value;
+  store.delete(key);
+  return got;
+}
+
+/// `read` once the person has stayed `delay` ms on what it is for. A newer wish replaces the one
+/// waiting.
+export function intend(read, delay = 120) {
+  forget();
+  timer = setTimeout(() => { next = read; void run(); }, delay);
+}
+
+/// Drops the read still waiting: the person left the row, or opened a chat.
+export function forget() {
+  clearTimeout(timer);
+  next = null;
+}
+
+async function run() {
+  if (reading || !next) return;
+  const read = next;
+  next = null;
+  if (document.hidden || Date.now() < paused) return;
+  reading = true;
+  const from = Date.now();
+  try {
+    await read();
+  } catch {
+    // Reading ahead is not asked for: opening the chat says what is wrong.
+  }
+  if (Date.now() - from > SLOW_MS) paused = Date.now() + PAUSE_MS;
+  reading = false;
+  void run();
+}

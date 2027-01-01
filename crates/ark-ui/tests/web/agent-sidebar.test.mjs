@@ -3932,3 +3932,28 @@ test("a ticket on a chat's board says until when a limited task waits", () => fi
   await said.waitFor();
   assert.equal(await said.textContent(), "Waiting for Claude, until 03:20");
 }, { board: { boards: [{ id: "bd", goal: "Week" }], items: [{ id: "w1", board: "bd", title: "Sort the orders", state: "doing", tasks: ["t1"] }], tasks: { t1: { state: "queued", waits: "Waiting for Claude, until 03:20", view: { ended: false, working: false }, outputs: [] } }, agents: [] } }));
+
+test("the recent chats are read ahead when idle, and a row's under the pointer or the keyboard; none on another computer", () => {
+  const agents = agentRows(4);
+  agents.find((row) => row.name === "Scout").place = "studio";
+  return fixture(async (page) => {
+    await page.evaluate(async () => {
+      const { registry } = await import("/js/ext.js");
+      window.ahead = [];
+      [...registry.views.values()].find((view) => view.agentConversation).readAhead = async ({ location, name, conversation }) => { window.ahead.push(`${location.project}:${name}:${conversation || ""}`); };
+    });
+    const asked = () => page.evaluate(() => window.ahead.splice(0));
+    await page.waitForFunction(() => window.ahead.length === 2, null, { timeout: 5000 });
+    assert.deepEqual(await asked(), ["a:Mia:", "b:Writer:"]);
+    await agent(page, "c", "Editor").hover();
+    await page.waitForTimeout(400);
+    assert.deepEqual(await asked(), ["c:Editor:"]);
+    await agent(page, "b", "Writer").focus();
+    await page.waitForTimeout(400);
+    assert.deepEqual(await asked(), ["b:Writer:"]);
+    await agent(page, "d", "Scout").hover();
+    await page.waitForTimeout(400);
+    assert.deepEqual(await asked(), []);
+    assert.deepEqual(await page.evaluate(() => window.opened), [], "nothing was opened");
+  }, { agents });
+});

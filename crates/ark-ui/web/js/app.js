@@ -1176,6 +1176,17 @@ async function agentChats(entry) {
 /// its chat held there, then the view shows the chosen conversation on that computer.
 const openAgentRow = (entry, row) => openWork(api, entry, { conversation: row.default ? undefined : row.id });
 
+/// Reads the chat a row would open, before it is: an agent's, on the computer this page is at.
+async function aheadOf(entry) {
+  const agent = entry.chat ? entry.agent : entry;
+  const view = [...registry.views.values()].find((view) => view.agentConversation);
+  if (!view?.readAhead || entry.chat?.first || agent.ark || agent.group || agent.place || agent.session) return;
+  const { runtime } = currentLocation();
+  if (runtime !== state.runtime) return;
+  const chat = entry.chat || (await agentChats(entry))[0];
+  await view.readAhead({ location: { runtime, project: agent.project }, name: agent.name, conversation: chat && !chat.default ? chat.id : undefined });
+}
+
 /// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
 /// An agent with no chat yet opens its first one, which becomes its default chat. `wanted`: the
 /// chat to open while the agent has it.
@@ -2754,6 +2765,7 @@ async function start() {
     arkFace,
     arkFaceKey: () => state.ui.logo || "",
     open: (entry) => underway(() => openEntry(entry)),
+    ahead: aheadOf,
     chats: (entry) => entry.ark ? arkChats() : agentChats(entry),
     chatInView: () => state.agent ? chatIdentity()?.agent?.conversation : state.sessionId,
     newChat: () => api.newSession(),

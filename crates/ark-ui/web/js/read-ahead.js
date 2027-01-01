@@ -19,13 +19,17 @@ let late = false;
 
 export const has = (key) => store.has(key);
 
+const held = () => [...store.values()].reduce((sum, it) => sum + it.size, 0);
+/// Half the room is taken: another read unasked would push out what was just read.
+export const full = () => held() > ROOM / 2;
+
 export function keep(key, value) {
   if (late) return;
   const size = JSON.stringify(value).length;
   if (size > ROOM) return;
   store.delete(key);
   store.set(key, { value, size });
-  let total = [...store.values()].reduce((sum, it) => sum + it.size, 0);
+  let total = held();
   for (const [old, it] of store) {
     if (store.size <= MOST && total <= ROOM) break;
     store.delete(old);

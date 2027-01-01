@@ -50,6 +50,17 @@ test("a read that ends after a chat was opened keeps nothing", async () => {
   assert.equal(ahead.take("after").words, "x");
 });
 
+test("after a long chat there is no room to read another one unasked", () => {
+  for (const key of ["a", "b", "c", "d", "e", "f", "huge"]) ahead.take(key);
+  ahead.take("after");
+  ahead.keep("short", { words: "x" });
+  assert.equal(ahead.full(), false);
+  ahead.keep("long", { words: "x".repeat(5 * 1024 * 1024) });
+  assert.equal(ahead.full(), true);
+  ahead.take("long");
+  assert.equal(ahead.full(), false);
+});
+
 test("a slow read stops reading ahead for a while", async () => {
   const read = [];
   ahead.intend(async () => { await wait(1600); read.push("slow"); }, 0);

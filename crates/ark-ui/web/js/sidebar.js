@@ -13,6 +13,7 @@ import { SETTINGS } from "./settings.js";
 import { label as keyLabel } from "./keys.js";
 import { cap } from "./text.js";
 import { agentBusy } from "./state.js";
+import { forget, full, intend, opened, stopped } from "./read-ahead.js";
 
 export const ARK = "ark";
 const HIDDEN_PROJECTS = "ark-hidden-projects";
@@ -217,6 +218,11 @@ export class Sidebar {
     this.settings.addEventListener("click", () => api.openSettings());
     this.list.addEventListener("keydown", (event) => this.keys(event));
     this.list.addEventListener("focusin", (event) => this.rove(event.target.closest(".agent-btn")));
+    // The chat a pointer rests on or the keyboard reaches is read before it is opened.
+    const aim = (event) => this.aim(event.target.closest?.(".agent-btn")?.dataset.key);
+    this.list.addEventListener("pointerover", aim);
+    this.list.addEventListener("focusin", aim);
+    this.list.addEventListener("pointerleave", () => this.aim());
     addEventListener("focus", () => {
       this.paintProfile();
       // Another program may have written a chat while the window was away.
@@ -453,6 +459,24 @@ export class Sidebar {
     if (first || reorder) this.order = null;
     this.draw();
     this.nav.settled?.(this.arrange(this.entries()));
+    // Once a page: the two chats used last, when nothing else is being asked for.
+    if (!this.idled && this.agents.length) {
+      this.idled = true;
+      intend(async () => { for (const entry of this.lately()) { await this.nav.ahead?.(entry); if (full() || stopped()) break; } }, 2000);
+    }
+  }
+
+  lately() {
+    return this.entries().filter((entry) => !entry.ark && !entry.group && !entry.asleep && !entry.place && entry.updated_ms && entry.key !== this.current)
+      .sort((a, b) => b.updated_ms - a.updated_ms).slice(0, 2);
+  }
+
+  aim(key) {
+    if (key === this.aimed) return;
+    this.aimed = key;
+    const entry = key && this.online ? this.find(key) : null;
+    if (!entry || entry.asleep) return forget();
+    intend(async () => this.nav.ahead?.(entry));
   }
 
   /// The folders whose agents show, by name. A new agent of one goes into the top folder whose
@@ -1030,6 +1054,7 @@ export class Sidebar {
     const entry = this.find(key);
     // What arrived asleep has no chat yet.
     if (!entry || entry.asleep) return;
+    opened();
     const gen = ++this.clickGen;
     this.pending = key;
     this.paintCurrent();

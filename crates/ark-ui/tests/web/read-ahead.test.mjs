@@ -10,12 +10,12 @@ const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 beforeEach(() => { document.hidden = false; });
 
 test("what is kept is bounded, the oldest goes first, and it is given once", () => {
-  const big = { words: "x".repeat(800 * 1024) };
+  const big = { words: "x".repeat(3 * 1024 * 1024) };
   for (const key of ["a", "b", "c"]) ahead.keep(key, big);
   assert.deepEqual(["a", "b", "c"].map(ahead.has), [false, true, true]);
   assert.equal(ahead.take("b").words.length, big.words.length);
   assert.equal(ahead.take("b"), undefined);
-  ahead.keep("huge", { words: "x".repeat(3 * 1024 * 1024) });
+  ahead.keep("huge", { words: "x".repeat(9 * 1024 * 1024) });
   assert.deepEqual([ahead.has("huge"), ahead.has("c")], [false, true], "too big to keep drops nothing");
 });
 

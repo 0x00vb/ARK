@@ -2,9 +2,10 @@
 // It only reads; who asks says how (`intend`), and who opens takes what was kept, once.
 
 const MOST = 6;
-const ROOM = 2 * 1024 * 1024;
+// A long chat's newest page measured 5.6 MB and 0.9 s on this computer.
+const ROOM = 8 * 1024 * 1024;
 // A read slower than this is a far or busy computer: nothing more is read ahead for a while.
-const SLOW_MS = 400;
+const SLOW_MS = 1500;
 const PAUSE_MS = 60_000;
 
 const store = new Map();

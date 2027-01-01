@@ -13,7 +13,7 @@ import { SETTINGS } from "./settings.js";
 import { label as keyLabel } from "./keys.js";
 import { cap } from "./text.js";
 import { agentBusy } from "./state.js";
-import { forget, intend } from "./read-ahead.js";
+import { forget, intend, opened } from "./read-ahead.js";
 
 export const ARK = "ark";
 const HIDDEN_PROJECTS = "ark-hidden-projects";
@@ -1054,7 +1054,7 @@ export class Sidebar {
     const entry = this.find(key);
     // What arrived asleep has no chat yet.
     if (!entry || entry.asleep) return;
-    forget();
+    opened();
     const gen = ++this.clickGen;
     this.pending = key;
     this.paintCurrent();

@@ -38,6 +38,18 @@ test("one read at a time, the newest wish wins, and none while the window is hid
   assert.deepEqual(read, [1, 3]);
 });
 
+test("a read that ends after a chat was opened keeps nothing", async () => {
+  let end;
+  ahead.intend(async () => { await new Promise((done) => { end = done; }); ahead.keep("late", { words: "x" }); }, 0);
+  await wait(20);
+  ahead.opened();
+  end();
+  await wait(20);
+  assert.equal(ahead.has("late"), false);
+  ahead.keep("after", { words: "x" });
+  assert.equal(ahead.take("after").words, "x");
+});
+
 test("a slow read stops reading ahead for a while", async () => {
   const read = [];
   ahead.intend(async () => { await wait(1600); read.push("slow"); }, 0);

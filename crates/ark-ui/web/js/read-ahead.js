@@ -13,10 +13,14 @@ let timer = 0;
 let next = null;
 let reading = false;
 let paused = 0;
+// A read still under way when a chat is opened is late: what it brings is not kept, as the chat
+// that wanted it asks for itself and would never take it.
+let late = false;
 
 export const has = (key) => store.has(key);
 
 export function keep(key, value) {
+  if (late) return;
   const size = JSON.stringify(value).length;
   if (size > ROOM) return;
   store.delete(key);
@@ -48,6 +52,12 @@ export function forget() {
   next = null;
 }
 
+/// The person opened a chat: nothing waiting is read, and nothing under way is kept.
+export function opened() {
+  forget();
+  late = reading;
+}
+
 async function run() {
   if (reading || !next) return;
   const read = next;
@@ -62,5 +72,6 @@ async function run() {
   }
   if (Date.now() - from > SLOW_MS) paused = Date.now() + PAUSE_MS;
   reading = false;
+  late = false;
   void run();
 }

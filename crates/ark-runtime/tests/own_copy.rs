@@ -687,20 +687,29 @@ fn work_left_in_the_persons_folder_is_the_chats_that_did_it() {
 
 #[test]
 fn the_persons_merge_options_change_nothing_of_a_bring() {
-    for option in ["--autostash", "--squash"] {
+    let options = [
+        ("branch.main.mergeoptions", "--autostash", true),
+        ("branch.main.mergeoptions", "--squash", true),
+        // These lose the agent's files only while nothing is staged.
+        ("branch.main.mergeoptions", "-s ours", false),
+        ("pull.twohead", "ours", false),
+    ];
+    for (key, option, stage) in options {
         let world = World::new();
         let home = world.home();
         write(&home.join("notes"), "a\n");
         git(&home, &["add", "notes"]);
         git(&home, &["commit", "-q", "-m", "notes"]);
-        git(&home, &["config", "branch.main.mergeoptions", option]);
+        git(&home, &["config", key, option]);
         let copy = world.copy();
         write(&copy.folder().join("a"), "agent\n");
-        write(&home.join("notes"), "staged\n");
-        git(&home, &["add", "notes"]);
+        if stage {
+            write(&home.join("notes"), "staged\n");
+            git(&home, &["add", "notes"]);
+        }
         bring(&copy).unwrap();
         assert_eq!(read(&home.join("a")), "agent\n", "{option}");
         let status = git(&home, &["status", "--porcelain"]);
-        assert_eq!(status, "M  notes", "{option}");
+        assert_eq!(status, if stage { "M  notes" } else { "" }, "{option}");
     }
 }

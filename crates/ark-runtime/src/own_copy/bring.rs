@@ -65,11 +65,14 @@ impl OwnCopy {
         {
             return Err(NotBrought::Changed);
         }
-        move_forward(&self.home_top, &sides.home, &target, &alone)?;
+        move_forward(&self.home_top, &look.into, &sides.home, &target, &alone)?;
         // Only now: a Bring that is refused moves no branch, and the agent's may be the
         // person's own. Cut here, its files stay unsaved in the copy, the same as brought.
         if work != sides.head {
-            if let Err(error) = holding(&alone, &self.top, &["reset", "-q", "--mixed", &work]) {
+            if let Err(error) = holding(
+                &alone,
+                git::command(&self.top, &["reset", "-q", "--mixed", &work]),
+            ) {
                 tracing::warn!(%error, "the work was brought but the copy still shows it unsaved");
             }
         }
@@ -195,27 +198,32 @@ fn alone(top: &Path) -> Result<File, Failed> {
 
 /// Git holds the lock of [`alone`] too: when only this process is killed, no other Bring starts
 /// and nothing is put back while git still writes.
-fn holding(alone: &File, top: &Path, args: &[&str]) -> Result<Vec<u8>, Failed> {
-    let mut asked = git::command(top, args);
+fn holding(alone: &File, mut asked: std::process::Command) -> Result<Vec<u8>, Failed> {
     asked.stdin(alone.try_clone().map_err(unread)?);
     git::output(asked)
 }
 
-fn move_forward(top: &Path, from: &str, target: &str, alone: &File) -> Result<(), NotBrought> {
+fn move_forward(
+    top: &Path,
+    into: &str,
+    from: &str,
+    target: &str,
+    alone: &File,
+) -> Result<(), NotBrought> {
     git::run(top, &["update-ref", FROM, from])?;
     git::run(top, &["update-ref", BRINGING, target])?;
     let quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
-    // The person's merge options for this branch must not stash or squash.
-    let merge = [
-        "merge",
-        "-q",
-        "--ff-only",
-        "--no-stat",
-        "--no-autostash",
-        "--no-squash",
-        target,
-    ];
-    let moved = holding(alone, top, &[&quiet[..], &merge].concat());
+    let merge = ["merge", "-q", "--ff-only", "--no-stat", target];
+    let mut merge = git::command(top, &[&quiet[..], &merge].concat());
+    // The person's merge options must not stash, squash or keep only their own files, and
+    // `-s ours` overrides `--ff-only`. Passed this way a branch name may hold `=`.
+    merge
+        .env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", format!("branch.{into}.mergeoptions"))
+        .env("GIT_CONFIG_VALUE_0", "")
+        .env("GIT_CONFIG_KEY_1", "pull.twohead")
+        .env("GIT_CONFIG_VALUE_1", "ort");
+    let moved = holding(alone, merge);
     // Git stopped a moment ago and this process saw it: what is half written is git's.
     let left = put_back(top, true)?;
     match moved {

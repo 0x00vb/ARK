@@ -24,9 +24,10 @@ ready (0142, 0144) and runs a chain of models that falls back (0158). It ships n
    model picker says so. It is taken only when picked by hand, or named in the preferences (a
    model, or its provider as allowed to be paid). Where a plan is signed in, ARK does not pass
    `ANTHROPIC_API_KEY` to Claude Code or `CODEX_API_KEY` to Codex: both would bill it instead. A sign-in that cannot be checked counts
-   as a plan there. A Claude gateway (`ANTHROPIC_AUTH_TOKEN` or `ANTHROPIC_BASE_URL`) is not a
-   plan. Changing the rules (`agents.prefer`) always asks the person, in Auto too.
-   `ARK_MODEL_FALLBACK` is the person's own list and is followed as written.
+   as a plan there. A Claude gateway (`ANTHROPIC_AUTH_TOKEN`, or an `ANTHROPIC_BASE_URL` other
+   than Anthropic's) is not a plan; a claude.ai sign-in keeps to its plan at any address. Changing the rules (`agents.prefer`) always asks the person, in Auto too.
+   `ARK_MODEL_FALLBACK` is the person's own list (ADR 0158): after a model picked by hand it is
+   followed as written; "ARK chooses" holds it to the same limits as the rest.
    The order has a place for a second account, after the preferred
    models and before other providers, and it is empty: OpenAI's and OpenCode's terms forbid using
    one to get round a limit, and for Claude the owner has not decided.

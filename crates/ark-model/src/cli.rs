@@ -439,9 +439,29 @@ pub(crate) async fn keep_to_plan(cli: Cli, bin: &Path, cmd: &mut tokio::process:
     };
     let text = String::from_utf8_lossy(&text);
     let (signed_in, how) = parse_status(cli, out.status.success(), &text);
-    if signed_in && plans.contains(&how.as_str()) {
+    let on_plan = signed_in && plans.contains(&how.as_str());
+    let keep_out = match cli {
+        // A claude.ai sign-in is a plan whatever address is set, and an answer that does not
+        // say whether anyone is signed in does not let the key through.
+        Cli::Claude => match serde_json::from_str::<Value>(text.trim()) {
+            Ok(v) => on_plan || v["authMethod"] == "claude.ai" || !v["loggedIn"].is_boolean(),
+            Err(_) => true,
+        },
+        // The same for Codex: its key passes where it says who it is, or that nobody is.
+        _ => on_plan || !(signed_in || text.contains("Not logged in")),
+    };
+    if keep_out {
         cmd.env_remove(key);
     }
+}
+
+/// Whether Claude Code is pointed at something other than Anthropic's own service.
+fn claude_gateway() -> bool {
+    let set = |key| std::env::var_os(key).filter(|v| !v.is_empty());
+    set("ANTHROPIC_AUTH_TOKEN").is_some()
+        || set("ANTHROPIC_BASE_URL").is_some_and(|url| {
+            url.to_string_lossy().trim_end_matches('/') != "https://api.anthropic.com"
+        })
 }
 
 fn parse_status(cli: Cli, ok: bool, text: &str) -> (bool, String) {
@@ -449,11 +469,11 @@ fn parse_status(cli: Cli, ok: bool, text: &str) -> (bool, String) {
         Cli::Claude => match serde_json::from_str::<Value>(text.trim()) {
             Ok(v) if v["loggedIn"].as_bool() == Some(true) => {
                 // A gateway's token or address reads like a plan's sign-in and bills by the use.
-                let gateway = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]
-                    .iter()
-                    .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
                 let how = v["authMethod"].as_str().unwrap_or("signed in");
-                (true, if gateway { "gateway" } else { how }.to_string())
+                (
+                    true,
+                    if claude_gateway() { "gateway" } else { how }.to_string(),
+                )
             }
             _ => (false, "not signed in".into()),
         },

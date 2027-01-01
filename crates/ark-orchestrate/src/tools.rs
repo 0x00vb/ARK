@@ -992,12 +992,6 @@ impl Adapter for AgentTools {
             .ok_or_else(|| AdapterError::Tool("the orchestrator is gone".into()))?;
         let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").trim();
         match action {
-            PREFER if self.can_create => {
-                let rules = orch
-                    .prefer(&input)
-                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
-                Ok(ActionOutput::json(json!({ "rules": rules })))
-            }
             SCHEDULE | UNSCHEDULE => {
                 let offer = self.schedule.filter(|o| {
                     if action == SCHEDULE {
@@ -1327,9 +1321,25 @@ impl Adapter for AgentTools {
                 };
                 Ok(ActionOutput::json(json!({ "to": to, "delivered": kept })))
             }
-            other => Err(AdapterError::UnknownAction(other.to_string())),
+            other => prefer_rules(&orch, self.can_create, other, &input),
         }
     }
+}
+
+/// `agents.prefer`, for one who may create agents; any other name here is unknown.
+fn prefer_rules(
+    orch: &Inner,
+    allowed: bool,
+    action: &str,
+    input: &Value,
+) -> ark_tools::Result<ActionOutput> {
+    if action != PREFER || !allowed {
+        return Err(AdapterError::UnknownAction(action.to_string()));
+    }
+    let rules = orch
+        .prefer(input)
+        .map_err(|e| AdapterError::Tool(e.to_string()))?;
+    Ok(ActionOutput::json(json!({ "rules": rules })))
 }
 
 /// Where `to` points.
@@ -2089,10 +2099,7 @@ impl Adapter for ChatTools {
                     json!({ "agent": a.name, "role": a.spec.role, "tools": a.spec.tools }),
                 ))
             }
-            PREFER => {
-                let rules = self.orch.inner.prefer(&input).map_err(fail)?;
-                Ok(ActionOutput::json(json!({ "rules": rules })))
-            }
+            PREFER => prefer_rules(&self.orch.inner, true, action, &input),
             SCHEDULE | UNSCHEDULE => self.scheduling().run(action, input).await,
             other => Err(AdapterError::UnknownAction(other.to_string())),
         }

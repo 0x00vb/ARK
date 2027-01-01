@@ -4735,33 +4735,37 @@ impl Inner {
                         return Final::failed(e).holding(guard);
                     }
                     drop(guard);
-                    let delay = Duration::from_millis(match base {
-                        Some(b) => b.saturating_mul(1 << attempts.saturating_sub(1).min(6)),
-                        None => 500 * (1 << attempts.min(6)),
-                    });
-                    self.emit(EventKind::TaskRetry {
-                        task: id.to_string(),
-                        attempt: attempts + 1,
-                        error: clip(&e, 300),
-                        delay_ms: delay.as_millis() as u64,
-                    });
-                    if delay >= Duration::from_secs(10) {
-                        let at = now_ms() + delay.as_millis() as u64;
-                        self.update_task(id, |t| t.retry_at_ms = Some(at));
-                        if !self.wait_to_retry(id).await {
-                            return self.stopped_before_start(id);
-                        }
-                    } else {
-                        let cancel = self.cancel_token(id);
-                        tokio::select! {
-                            _ = tokio::time::sleep(delay) => {}
-                            _ = cancel.cancelled() => return self.stopped_before_start(id),
-                        }
+                    if !self.back_off(id, &e, attempts, base).await {
+                        return self.stopped_before_start(id);
                     }
                     // The next try continues this one: the changes it made are not made again.
                     resumed = true;
                 }
             }
+        }
+    }
+
+    /// Waits before the try after a failed one. False: it was stopped while it waited.
+    async fn back_off(&self, id: &str, error: &str, attempts: u32, base: Option<u64>) -> bool {
+        let delay = Duration::from_millis(match base {
+            Some(b) => b.saturating_mul(1 << attempts.saturating_sub(1).min(6)),
+            None => 500 * (1 << attempts.min(6)),
+        });
+        self.emit(EventKind::TaskRetry {
+            task: id.to_string(),
+            attempt: attempts + 1,
+            error: clip(error, 300),
+            delay_ms: delay.as_millis() as u64,
+        });
+        if delay >= Duration::from_secs(10) {
+            let at = now_ms() + delay.as_millis() as u64;
+            self.update_task(id, |t| t.retry_at_ms = Some(at));
+            return self.wait_to_retry(id).await;
+        }
+        let cancel = self.cancel_token(id);
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => true,
+            _ = cancel.cancelled() => false,
         }
     }
 

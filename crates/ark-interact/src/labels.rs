@@ -266,11 +266,39 @@ impl Labels {
     }
 }
 
+/// Names what the change lets ARK use, so a yes to paying per use is a yes to a name.
+fn prefer_approval(input: &serde_json::Value) -> String {
+    if input["undo"] == true {
+        return "Put back the earlier rules for which models ARK chooses".into();
+    }
+    let names = |keys: &[&str]| {
+        let mut all: Vec<&str> = keys
+            .iter()
+            .filter_map(|key| input[*key].as_array())
+            .flatten()
+            .filter_map(|name| name.as_str())
+            .collect();
+        all.sort_unstable();
+        all.dedup();
+        all.join(", ")
+    };
+    let mut said = String::from("Change which models ARK chooses");
+    let paid = names(&["paid"]);
+    if !paid.is_empty() {
+        said += &format!(". It may pay per use for {paid}");
+    }
+    let models = names(&["plan", "build", "review", "simple"]);
+    if !models.is_empty() {
+        said += &format!(". Use {models} (billed per use where no plan covers it)");
+    }
+    said
+}
+
 /// "Put 5 agents in Auto" or "Move redagro-cmo to /work/redagro", from the rows the call lists.
 /// A row that cannot change is not counted.
 fn agents_approval(request: &ApprovalRequest) -> Option<String> {
     if request.action == "agents.prefer" {
-        return Some("Change which models ARK chooses".into());
+        return Some(prefer_approval(&request.input));
     }
     if !matches!(
         request.action.as_str(),
@@ -1206,6 +1234,16 @@ mod tests {
         assert_eq!(
             runtime_label(PROCESS_START, &input).as_deref(),
             Some("Build the sign-in page in web")
+        );
+    }
+
+    #[test]
+    fn a_change_of_model_rules_names_what_may_be_billed() {
+        let input = json!({ "paid": ["openrouter"], "build": ["openai:gpt-5"] });
+        assert_eq!(
+            prefer_approval(&input),
+            "Change which models ARK chooses. It may pay per use for openrouter. \
+             Use openai:gpt-5 (billed per use where no plan covers it)"
         );
     }
 

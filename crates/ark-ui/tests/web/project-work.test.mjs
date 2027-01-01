@@ -749,3 +749,14 @@ test('a pane of a computer with an older ARK says to update it, and opens once i
   assert.equal(await line.isHidden(), true);
   assert.equal(await page.locator('.pane-view[data-key="files"] button').evaluate(el => el.inert), false);
 }, { boot: true }));
+
+const pagedAsked = [];
+const stored = (from) => Array.from({ length: 30 }, (_, i) => ({ index: from + i, input: `Question ${from + i}`, activity: [] }));
+test("ARK's chat asks for the older turns of the chat on screen", () => fixture(async page => {
+  await page.locator("#app.ready").waitFor();
+  // Pressed without scrolling to it: scrolling near the top presses it by itself.
+  await page.getByRole("button", { name: "Show earlier turns" }).dispatchEvent("click");
+  await page.getByText("Question 0", { exact: true }).waitFor({ state: "attached" });
+  const older = pagedAsked.filter((params) => params.before !== undefined);
+  assert.deepEqual(older, [{ session: "chat-a", before: 30, limit: 30 }]);
+}, { boot: true, rpcOverrides: { transcript: (params) => { pagedAsked.push(params); return stored(params.before === undefined ? 30 : 0); } } }));

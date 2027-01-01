@@ -13,7 +13,7 @@ import { SETTINGS } from "./settings.js";
 import { label as keyLabel } from "./keys.js";
 import { cap } from "./text.js";
 import { agentBusy } from "./state.js";
-import { forget, full, intend, opened } from "./read-ahead.js";
+import { forget, full, intend, opened, stopped } from "./read-ahead.js";
 
 export const ARK = "ark";
 const HIDDEN_PROJECTS = "ark-hidden-projects";
@@ -462,7 +462,7 @@ export class Sidebar {
     // Once a page: the two chats used last, when nothing else is being asked for.
     if (!this.idled && this.agents.length) {
       this.idled = true;
-      intend(async () => { for (const entry of this.lately()) { await this.nav.ahead?.(entry); if (full()) break; } }, 2000);
+      intend(async () => { for (const entry of this.lately()) { await this.nav.ahead?.(entry); if (full() || stopped()) break; } }, 2000);
     }
   }
 

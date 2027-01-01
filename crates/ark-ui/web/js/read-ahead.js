@@ -62,6 +62,10 @@ export function opened() {
   late = reading;
 }
 
+/// For a job of several reads, asked between them: a chat was opened, the window is hidden or a
+/// newer wish waits.
+export const stopped = () => late || document.hidden || !!next;
+
 async function run() {
   if (reading || !next) return;
   const read = next;

@@ -61,6 +61,20 @@ test("after a long chat there is no room to read another one unasked", () => {
   assert.equal(ahead.full(), false);
 });
 
+test("a job of several reads is told to stop: a chat opened, a hidden window", async () => {
+  for (const stop of [() => ahead.opened(), () => { document.hidden = true; }]) {
+    document.hidden = false;
+    let end;
+    const seen = [];
+    ahead.intend(async () => { seen.push(ahead.stopped()); await new Promise((done) => { end = done; }); seen.push(ahead.stopped()); }, 0);
+    await wait(20);
+    stop();
+    end();
+    await wait(20);
+    assert.deepEqual(seen, [false, true]);
+  }
+});
+
 test("a slow read stops reading ahead for a while", async () => {
   const read = [];
   ahead.intend(async () => { await wait(1600); read.push("slow"); }, 0);

@@ -704,6 +704,7 @@ impl Host {
         if let Some(why) = self.unreachable(chat) {
             anyhow::bail!(why);
         }
+        self.takes_model(chat, &input).await?;
         self.links
             .chat(
                 &chat.place,

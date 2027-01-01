@@ -96,6 +96,7 @@ export class Thread {
     // Up lets go; back to the bottom (or down to near it) follows again.
     scroller.addEventListener("scroll", () => {
       const s = scroller;
+      const up = s.scrollTop < this.top;
       const gap = s.scrollHeight - s.scrollTop - s.clientHeight;
       // Content that changed height, or was just drawn again (short for a moment), moved the thread
       // by itself; the person did not go up.
@@ -106,6 +107,8 @@ export class Thread {
       this.top = s.scrollTop;
       this.height = s.scrollHeight;
       this.showEnd();
+      // Only the person's way up: a drawing or a jump to the end keeps `stick`.
+      if (up && !this.stick) this.reachEarlier();
     }, { passive: true });
     // Away from the newest message, a round arrow above the composer goes back to it.
     this.end = h("button.jump-end", { type: "button", "aria-label": "Scroll to latest", tabindex: "-1", "data-show": "false", "aria-hidden": "true", onclick: () => this.toEnd() }, icon("arrow-down"));
@@ -219,16 +222,40 @@ export class Thread {
     this.dropWelcome();
     const frag = document.createDocumentFragment();
     for (const t of turns) frag.append(this.storedTurn(t));
+    // What is read keeps its place, the button above it coming or going.
+    const mark = prepend ? this.root.querySelector(":scope > .turn") : null;
+    const was = mark?.getBoundingClientRect().top;
     this.offerEarlier(null);
-    if (prepend) {
-      const before = this.scroller.scrollHeight;
-      this.root.prepend(frag);
-      this.scroller.scrollTop += this.scroller.scrollHeight - before;
-    } else {
-      this.root.append(frag);
-    }
+    if (prepend) this.root.prepend(frag);
+    else this.root.append(frag);
     if (turns.length) this.firstIndex = Math.min(this.firstIndex ?? Infinity, turns[0].index);
     if (hasMore && this.firstIndex > 0) this.offerEarlier(() => this.api.loadEarlier(this.firstIndex));
+    if (mark) this.scroller.scrollTop += mark.getBoundingClientRect().top - was;
+  }
+
+  /// Near the top, the older turns load by themselves, through the button: once for a first turn
+  /// shown, so a read that fails is left to the button. A focused button is left to be pressed.
+  reachEarlier() {
+    if (this.scroller.scrollTop > this.scroller.clientHeight * 1.5) return;
+    const button = this.root.querySelector(":scope > .load-earlier");
+    const first = this.root.querySelector(":scope > .turn");
+    if (!button || !first || first === this.reached || button === document.activeElement) return;
+    this.reached = first;
+    button.click();
+  }
+
+  /// The turns `read` gives, put above those shown: one read at a time, and none are put in if
+  /// the ones shown have left (another chat).
+  async readEarlier(read) {
+    const first = this.root.querySelector(":scope > .turn");
+    if (!first || first === this.readingAbove) return;
+    this.readingAbove = first;
+    try {
+      const turns = await read();
+      if (first.isConnected) this.renderStored(turns, { prepend: true, hasMore: turns.length === 30 });
+    } finally {
+      if (this.readingAbove === first) this.readingAbove = null;
+    }
   }
 
   /// The button above the first turn shown that reads the ones before it; none without `load`.

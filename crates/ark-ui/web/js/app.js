@@ -1363,9 +1363,9 @@ async function change(method, params) {
 }
 
 async function loadEarlier(before) {
+  const session = state.sessionId;
   try {
-    const turns = await transport.call("transcript", { before, limit: 30 });
-    thread.renderStored(turns, { prepend: true, hasMore: turns.length === 30 });
+    await thread.readEarlier(() => transport.call("transcript", { session, before, limit: 30 }));
   } catch (e) {
     toast(e.message);
   }

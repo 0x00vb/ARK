@@ -86,9 +86,9 @@ fn day() -> u64 {
 }
 
 /// The switch from what the store said: no record is on, a store that cannot be read is off.
-fn switch<E: std::fmt::Display>(stored: Result<Option<Value>, E>) -> bool {
+fn switch<E: std::fmt::Display>(stored: Result<Option<Value>, E>, unset: bool) -> bool {
     match stored {
-        Ok(record) => record.and_then(|v| v["on"].as_bool()).unwrap_or(true),
+        Ok(record) => record.and_then(|v| v["on"].as_bool()).unwrap_or(unset),
         Err(error) => {
             tracing::warn!(%error, "could not read the lending switch, so nothing is lent");
             false
@@ -131,10 +131,13 @@ fn refuse(code: &str, words: &str) -> Event {
 }
 
 impl Host {
-    /// Whether this computer lends its sign-ins (`lend_sign_ins`, on until the person turns it
-    /// off).
+    /// Whether this computer lends its sign-ins (`lend_sign_ins`). Until the person says, only
+    /// to ARK Cloud, whose runtime is their own account's: another runtime's admin may be
+    /// someone else.
     pub(crate) fn lend_on(&self) -> bool {
-        switch(self.engine.store.get_record(KIND, SETTING))
+        let cloud =
+            crate::dial::joined(&self.store_root()).is_some_and(|m| crate::dial::ark_cloud(&m.url));
+        switch(self.engine.store.get_record(KIND, SETTING), cloud)
     }
 
     /// The switch, how many replies were lent today and when the last was: the answer of the
@@ -331,7 +334,17 @@ impl LendRun {
                 tracing::info!(%error, "a lent call failed, signed out");
                 refuse(code::SIGNED_OUT, "This computer is signed out.")
             }
-            Ok(Err(error)) => refuse(code::FAILED, &error.to_string()),
+            // The asker may be someone else: what the CLI said stays in this computer's log.
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "a lent call failed");
+                let said = match error {
+                    ProviderError::UsageLimit { .. } => {
+                        "The lending computer's plan reached its usage limit. Try again later."
+                    }
+                    _ => "The lending computer could not finish the reply. Its log says why.",
+                };
+                refuse(code::FAILED, said)
+            }
             Err(_) => refuse(code::AWAY, "The reply took too long."),
         }
     }
@@ -599,14 +612,28 @@ mod tests {
     use ark_sdk::prelude::ark_model::ModelOption;
 
     #[test]
-    fn the_switch_is_on_without_a_record_and_off_when_the_store_cannot_be_read() {
-        assert!(switch::<String>(Ok(None)), "no record: the default is on");
-        assert!(switch::<String>(Ok(Some(json!({ "on": true })))));
-        assert!(!switch::<String>(Ok(Some(json!({ "on": false })))));
-        assert!(
-            !switch(Err("the store is locked")),
-            "a store that cannot be read lends nothing"
-        );
+    fn the_switch_is_on_for_ark_cloud_alone_until_the_person_says() {
+        for unset in [true, false] {
+            assert_eq!(switch::<String>(Ok(None), unset), unset, "no record");
+            assert!(switch::<String>(Ok(Some(json!({ "on": true }))), unset));
+            assert!(!switch::<String>(Ok(Some(json!({ "on": false }))), unset));
+            assert!(
+                !switch(Err("the store is locked"), unset),
+                "a store that cannot be read lends nothing"
+            );
+        }
+        for url in ["https://hub.aiark.dev", "https://aiark.dev"] {
+            assert!(crate::dial::ark_cloud(url), "{url}");
+        }
+        for url in [
+            "https://team.example.com",
+            "https://evil-aiark.dev",
+            "https://hub.aiark.dev.example.com",
+            "http://hub.aiark.dev",
+            "http://127.0.0.1:8421",
+        ] {
+            assert!(!crate::dial::ark_cloud(url), "{url}");
+        }
     }
 
     fn offer(provider: &str, id: &str, efforts: &[&str]) -> Offer {

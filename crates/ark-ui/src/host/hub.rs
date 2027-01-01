@@ -1345,6 +1345,16 @@ impl Host {
     ) -> anyhow::Result<Value> {
         let session = params["session"].as_str().unwrap_or("").to_string();
         let reference: ResourceRef = serde_json::from_value(params["ref"].clone())?;
+        // Before anything else, so it also holds for a chat of another computer.
+        if matches!(
+            reference.kind,
+            ResourceKind::Terminal | ResourceKind::Browser
+        ) {
+            anyhow::ensure!(
+                !self.computers_handle().is_some_and(|c| c.owner_only(place)),
+                "On this runtime only its owner can use a terminal or the browser"
+            );
+        }
         anyhow::ensure!(
             reference.location.session == session,
             "the resource belongs to another chat"

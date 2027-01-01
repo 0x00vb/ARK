@@ -590,10 +590,19 @@ pub(crate) fn team_name(m: &Membership) -> String {
         .ok()
         .and_then(|u| u.host_str().map(str::to_string))
         .unwrap_or_else(|| m.url.clone());
-    match host.ends_with(".aiark.dev") || host == "aiark.dev" {
+    match ark_cloud(&m.url) {
         true => "ARK Cloud".to_string(),
         false => host,
     }
+}
+
+/// Whether `url` is ARK Cloud, whose runtimes each belong to one account.
+pub(crate) fn ark_cloud(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str()
+                .is_some_and(|h| h == "aiark.dev" || h.ends_with(".aiark.dev"))
+    })
 }
 
 fn keep(store: &Path, m: &Membership) -> anyhow::Result<()> {

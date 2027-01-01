@@ -24,6 +24,11 @@
 - The menu of an agent's recent chats keeps the last list when it cannot load, with Try again under it.
 - A busy or blocking service no longer signs you out: only its answer that the sign-in ended (`invalid_grant`) does. A 429 or a 403 on a token refresh leaves the account and connected apps as they are.
 - A phone's home, chat list and Done open faster with many tasks: each request reads them once, not once for every agent.
+### Security
+
+- On a runtime with an owner, a joined computer that is not the owner's can no longer open, read or use a terminal or the browser, there or through it on another computer. Both held the owner's sign-in.
+- A computer lends its sign-ins without being told to only to ARK Cloud. For a self-hosted runtime the switch is off until the person turns it on (`lend_sign_ins`).
+- A lent reply that fails answers a fixed sentence. What the CLI said stays in the lending computer's log.
 
 ## [0.90.0] - 2026-12-31
 

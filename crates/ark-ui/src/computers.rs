@@ -404,6 +404,13 @@ impl Computers {
         let _ = self.owner.set(account.to_string());
     }
 
+    /// Whether the joined computer `name` may not use this runtime's own shell or browser: the
+    /// runtime has an owner and the computer is not known to be theirs. Both hold the owner's
+    /// sign-in (ADR 0149).
+    pub(crate) fn owner_only(&self, name: &str) -> bool {
+        self.owner.get().is_some() && !self.owners(name)
+    }
+
     /// Whether the joined computer `name` is its owner's: it joined as their ARK Account.
     pub(crate) fn owners(&self, name: &str) -> bool {
         let Some(owner) = self.owner.get() else {

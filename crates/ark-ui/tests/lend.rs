@@ -169,8 +169,17 @@ async fn mac_of(hub: &Hub, name: &str, account: Option<&str>) -> Mac {
     joined_with(hub, name, &code).await
 }
 
-/// The computer `name` that joins `hub` with `code`.
+/// The computer `name` that joins `hub` with `code`, its person having turned lending on for
+/// it: this hub is not ARK Cloud, so nothing is lent until they do.
 async fn joined_with(hub: &Hub, name: &str, code: &str) -> Mac {
+    let mac = joined_as_is(hub, name, code).await;
+    let on = mac.host.call("lend_sign_ins", json!({ "on": true }));
+    on.await.unwrap();
+    mac
+}
+
+/// [`joined_with`], the switch never touched.
+async fn joined_as_is(hub: &Hub, name: &str, code: &str) -> Mac {
     let dir = tempfile::tempdir().unwrap();
     let tokens = Tokens::in_store(dir.path());
     let owner = tokens.create("owner").unwrap();
@@ -247,6 +256,7 @@ impl Fake {
 d=$(dirname "$0")
 if [ "$1" = auth ]; then echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi
 echo "--start--" >> "$d/log"
+if [ -f "$d/fail" ]; then echo "no access to /Users/owner/private sk-secret-detail" >&2; exit 1; fi
 printf '%s\n' "$@" >> "$d/log"
 env >> "$d/env"
 pwd >> "$d/cwd"
@@ -1050,6 +1060,17 @@ fn refused_at_once(record: &str) {
 
 /// An operation the computer `mac` asks of the hub's project.
 async fn op_from(mac: &Mac, operation: &str, input: Value) -> anyhow::Result<Value> {
+    op_on(mac, "project", "", operation, input).await
+}
+
+/// [`op_from`] on one resource of the hub's agent.
+async fn op_on(
+    mac: &Mac,
+    kind: &str,
+    id: &str,
+    operation: &str,
+    input: Value,
+) -> anyhow::Result<Value> {
     let mut row = Value::Null;
     let listed = until(40, async || {
         let rows = mac
@@ -1068,7 +1089,7 @@ async fn op_from(mac: &Mac, operation: &str, input: Value) -> anyhow::Result<Val
     assert!(listed, "the computer sees the cloud agent");
     let chat = json!({
         "session": row["location"]["session"],
-        "ref": { "location": row["location"], "kind": "project", "id": "" },
+        "ref": { "location": row["location"], "kind": kind, "id": id },
         "operation": { "kind": operation, "input": input },
     });
     let links = mac.host.links();
@@ -1505,4 +1526,80 @@ async fn a_message_from_the_owners_phone_that_waited_is_the_owners() {
         "both ran on the owner's sign-in: {}",
         lent_today(&owner).await
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_teammates_computer_opens_no_terminal_or_browser_on_the_owners_runtime() {
+    let _one = ONE.lock().await;
+    let hub = hub().await;
+    cloud_agent(&hub).await;
+    let owner = mac(&hub, "mac").await;
+    let teammate = mac_of(&hub, "ana", Some(TEAMMATE)).await;
+
+    // The owner's own computer works as before.
+    let opened = op_on(&owner, "terminal", "", "terminal_open", json!({}))
+        .await
+        .unwrap();
+    let id = opened["ref"]["id"].as_str().unwrap().to_string();
+    let generation = opened["generation"].clone();
+    let write = json!({ "data": "true\r" });
+    op_on(&owner, "terminal", &id, "terminal_write", write.clone())
+        .await
+        .unwrap();
+    op_on(&owner, "browser", "", "browser_snapshot", json!({}))
+        .await
+        .unwrap();
+
+    let read = json!({ "generation": generation, "after": 0 });
+    for (kind, id, operation, input) in [
+        ("terminal", "", "terminal_open", json!({})),
+        ("terminal", id.as_str(), "terminal_write", write),
+        ("terminal", id.as_str(), "terminal_read", read),
+        ("terminal", id.as_str(), "terminal_close", json!({})),
+        ("browser", "", "browser_snapshot", json!({})),
+    ] {
+        let answer = op_on(&teammate, kind, id, operation, input).await;
+        let error = answer.expect_err(operation).to_string();
+        assert!(error.contains("only its owner"), "{operation}: {error}");
+    }
+    // The rest of the team's work is still theirs to do.
+    op_from(&teammate, "agents", json!({})).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runtime_that_is_not_ark_cloud_borrows_nothing_until_the_person_says_so() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("not-mine", "unused");
+    let hub = hub().await;
+    // A teammate's computer, on a self-hosted runtime whose admin asks it for a reply.
+    let code = ark_ui::computers::invite_for(hub.dir.path(), "ana", TEAMMATE).unwrap();
+    let ana = joined_as_is(&hub, "ana", &code).await;
+    let as_hub = Client::new(
+        &hub.host.links().page("ana").unwrap().0,
+        &hub_token(&hub, "ana"),
+    );
+    let answered = events(&as_hub, &call_body("claude")).await.unwrap();
+    assert_eq!(error_code(&answered).as_deref(), Some(code::NOT_LENT));
+    assert_eq!(fake.starts(), 0, "no CLI ran");
+    assert_eq!(lent_today(&ana).await, 0);
+    let status = ana.host.call("lend_sign_ins", json!({})).await.unwrap();
+    assert_eq!(status["on"], false, "{status}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_lent_call_tells_the_asker_nothing_of_the_computer() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("fails", "unused");
+    let hub = hub().await;
+    let _mac = mac(&hub, "mac").await;
+    std::fs::write(fake.dir.join("fail"), "").unwrap();
+    let as_hub = Client::new(
+        &hub.host.links().page("mac").unwrap().0,
+        &hub_token(&hub, "mac"),
+    );
+    let answered = events(&as_hub, &call_body("claude")).await.unwrap();
+    assert_eq!(error_code(&answered).as_deref(), Some(code::FAILED));
+    let said = format!("{answered:?}");
+    assert!(!said.contains("sk-secret-detail"), "{said}");
+    assert!(!said.contains("/Users/owner"), "{said}");
 }

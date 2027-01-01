@@ -689,6 +689,7 @@ fn work_left_in_the_persons_folder_is_the_chats_that_did_it() {
 fn the_persons_merge_options_change_nothing_of_a_bring() {
     let options = [
         ("branch.main.mergeoptions", "--autostash", true),
+        ("merge.autostash", "true", true),
         ("branch.main.mergeoptions", "--squash", true),
         // These lose the agent's files only while nothing is staged.
         ("branch.main.mergeoptions", "-s ours", false),

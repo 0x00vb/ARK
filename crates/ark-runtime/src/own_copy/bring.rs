@@ -213,7 +213,7 @@ fn move_forward(
     git::run(top, &["update-ref", FROM, from])?;
     git::run(top, &["update-ref", BRINGING, target])?;
     let quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"];
-    let merge = ["merge", "-q", "--ff-only", "--no-stat", target];
+    let merge = ["merge", "-q", "--ff-only", "--no-autostash", "--no-stat", target];
     let mut merge = git::command(top, &[&quiet[..], &merge].concat());
     // The person's merge options must not stash, squash or keep only their own files, and
     // `-s ours` overrides `--ff-only`. Passed this way a branch name may hold `=`.

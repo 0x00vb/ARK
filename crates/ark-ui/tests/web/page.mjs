@@ -5058,6 +5058,7 @@ scenarios["sections-es"] = async (page) => {
   await view.locator(".sect-find").fill("zzz");
   await es.getByText(/^No hay resultados para .*zzz/).first().waitFor();
   await button("Borrar búsqueda").click();
+  await row.waitFor(); // The list is read again: a row not yet shown takes no focus.
   await row.focus();
   await es.keyboard.press("Delete");
   await toast.getByText("Se eliminó Ana Paz").waitFor();

@@ -9,25 +9,21 @@
 ### Changed
 
 - Long work uses less of a subscription: an agent's provider session is renewed at 100k tokens at most (was 200k), and each request into it is sized for a 64k window. What you added while it worked, your answers and refusals, and the files it wrote stay in full.
+- While an agent works, its chat shows what it says and one line, "Working" with the time, or what a long step is for or waits for. The steps open from that line, as they do from "Worked for" after (ADR 0131, amendment).
+- A message sent while an agent works: the agent is told to act at once on one that changes the work under way, to do anything else after that work, and to say which.
+- Dictation is written by the computer you speak at, also in a chat that runs on another one. Words said in a chat stay in its draft if you open another. `chatView` takes `draft` and returns `leaveDraft()`.
 
 ### Breaking
 
 - `ark_interact` `Activity` has a new field, `working`.
+- `ark_model::Usage` has a new field, `context_tokens`: a Claude Code call that holds two
+  requests adds up their input, and the thread was counted as twice as long and rotated early.
 
 ### Fixed
 
 - The menu of an agent's recent chats keeps the last list when it cannot load, with Try again under it.
-
-### Changed
-
-- While an agent works, its chat shows what it says and one line, "Working" with the time, or what a long step is for or waits for. The steps open from that line, as they do from "Worked for" after (ADR 0131, amendment).
-- A message sent while an agent works: the agent is told to act at once on one that changes the work under way, to do anything else after that work, and to say which.
-### Changed
-
-- Dictation is written by the computer you speak at, also in a chat that runs on another one. Words said in a chat stay in its draft if you open another. `chatView` takes `draft` and returns `leaveDraft()`.
-### Fixed
-
 - A busy or blocking service no longer signs you out: only its answer that the sign-in ended (`invalid_grant`) does. A 429 or a 403 on a token refresh leaves the account and connected apps as they are.
+- A phone's home, chat list and Done open faster with many tasks: each request reads them once, not once for every agent.
 
 ## [0.90.0] - 2026-12-31
 
@@ -38,8 +34,6 @@
 - `ark_runtime::session::Turn` has a new field, `goes_on`.
 - `ark_orchestrate::TaskNode` has a new field, `waits`.
 - `ark_tools::ProducedArtifact` has a new field, `runnable`.
-- `ark_model::Usage` has a new field, `context_tokens`: a Claude Code call that holds two
-  requests adds up their input, and the thread was counted as twice as long and rotated early.
 
 ### Added
 
@@ -94,7 +88,6 @@
 
 - A press on **Bring in** holds when a row of the list changes at that moment. It was lost, and nothing came in.
 - A menu closed as soon as it opens stays closed, and the next Escape does what it should.
-- A phone's home, chat list and Done open faster with many tasks: each request reads them once, not once for every agent.
 - Clicking several agents quickly shows the last one. When the project of an earlier click landed late, the last click was dropped with "Could not open Writer. Try again."
 - A message that was confirmed as sent no longer reads as "could not confirm", and lists no longer come out of order, when two times fall within the same second. The store reads time order in its indexes, which it replaces the first time it opens; stored rows do not change.
 - Opening a task or a chat no longer reads every event of a project: the store indexes events by task, once, when it opens (under a second on 100,000 events).

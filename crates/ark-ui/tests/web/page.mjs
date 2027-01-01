@@ -2439,12 +2439,12 @@ async function settings(page) {
   assert.equal(await page.locator(".settings-section").innerText(), "the keys");
   const rows = page.locator(".settings-list .nav-row:not([hidden])");
   await rows.nth(2).waitFor();
-  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "General", "Agents", "Devices", "Advanced"]);
+  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "General", "Agents", "Usage", "Devices", "Advanced"]);
 
   await page.evaluate(() => window.ark.setting({ id: "look", title: "Look", render: (el) => el.append("the look") }));
   await page.evaluate(() => window.ark.setting({ id: "debug", title: "Debug", advanced: true, render: (el) => el.append("the debug") }));
   await page.evaluate(() => window.ark.openSettings("keys"));
-  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "Look", "General", "Agents", "Devices", "Advanced"]);
+  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "Look", "General", "Agents", "Usage", "Devices", "Advanced"]);
   const parts = () => page.locator(".settings-part-title:visible").allInnerTexts();
   await rows.filter({ hasText: "Advanced" }).click();
   assert.deepEqual(await parts(), ["Debug", "Skills", "Tool servers"]);

@@ -757,6 +757,15 @@ impl Host {
                 } else {
                     params["operation"].clone()
                 };
+                // A computer whose ARK is older than ARK chooses (ADR 0187) refuses `auto` with
+                // its list of providers, which tells the person nothing: it is not sent.
+                if operation["kind"] == "spawn_agent" && operation["input"]["spec"]["model"] == "auto"
+                {
+                    let hello = self.links.rehello(&chat.place).await;
+                    if hello.is_ok_and(|v| v["model_auto"] != true) {
+                        return Some(Err(super::placed::Older(chat.place).into()));
+                    }
+                }
                 let answer = self
                     .on_place(
                         &chat,

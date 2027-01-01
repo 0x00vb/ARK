@@ -6451,7 +6451,8 @@ async fn a_computer_that_is_away_is_a_dimmed_row_and_the_local_rows_still_change
     assert_eq!(mode_in(dir_b.path(), &chat), "auto");
 }
 
-/// Bytes of a `hello` that an older computer would send: without the flag for lowering.
+/// Bytes of a `hello` that an older computer would send: without the flags for lowering and
+/// for ARK chooses.
 async fn older_computer(port: u16, updated: Arc<std::sync::atomic::AtomicBool>) -> u16 {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -6475,9 +6476,13 @@ async fn older_computer(port: u16, updated: Arc<std::sync::atomic::AtomicBool>) 
                             return std::io::Result::Ok(());
                         }
                         if !updated.load(Ordering::SeqCst) {
-                            let flag = br#""agent_change":true"#;
-                            if let Some(at) = buf[..n].windows(flag.len()).position(|w| w == flag) {
-                                buf[at + flag.len() - 4..at + flag.len()].copy_from_slice(b"null");
+                            for flag in [&br#""agent_change":true"#[..], br#""model_auto":true"#] {
+                                if let Some(at) =
+                                    buf[..n].windows(flag.len()).position(|w| w == flag)
+                                {
+                                    let end = at + flag.len();
+                                    buf[end - 4..end].copy_from_slice(b"null");
+                                }
                             }
                         }
                         a_out.write_all(&buf[..n]).await?;
@@ -7368,4 +7373,40 @@ async fn a_turn_during_the_download_keeps_the_undo_forgotten() {
     assert_eq!(summary["brought"], 0, "{summary}");
     let refused = a.call("place_undo", json!({})).await.unwrap_err();
     assert!(refused.to_string().contains("nothing to undo"), "{refused}");
+}
+
+/// An agent on a computer whose ARK is older than ARK chooses is not sent `auto`, which that
+/// computer refuses with its list of providers: the person is told to update it.
+#[tokio::test(flavor = "multi_thread")]
+async fn ark_chooses_for_an_agent_on_an_older_computer_says_to_update_it() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let updated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let through = older_computer(port, updated.clone()).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    scout_on_the_server(&a).await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let location = row_of(&all, "scout").unwrap()["location"].clone();
+    let choose = || {
+        a.call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "project", "id": "" },
+                "operation": { "kind": "spawn_agent", "input": {
+                    "spec": { "name": "scout", "model": "auto" },
+                } },
+            }),
+        )
+    };
+    let refused = choose()
+        .await
+        .expect_err("an older computer is not sent it");
+    assert_eq!(
+        refused.to_string(),
+        "Update ARK on vps to do this from here"
+    );
+    updated.store(true, Ordering::SeqCst);
+    if let Err(error) = choose().await {
+        assert!(!error.to_string().contains("Update ARK"), "{error}");
+    }
 }

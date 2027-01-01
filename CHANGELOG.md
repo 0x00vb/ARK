@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Choosing "ARK chooses" for an agent on a computer with an older ARK says to update ARK there. It answered with a list of providers (ADR 0187).
 - The menu of an agent's recent chats keeps the last list when it cannot load, with Try again under it.
 - A busy or blocking service no longer signs you out: only its answer that the sign-in ended (`invalid_grant`) does. A 429 or a 403 on a token refresh leaves the account and connected apps as they are.
 - A phone's home, chat list and Done open faster with many tasks: each request reads them once, not once for every agent.

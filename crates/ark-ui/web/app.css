@@ -3769,6 +3769,8 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 .pl-list { container: pl-list / inline-size; margin-inline: -12px; }
 .pl-list :is(.sect-heads, .sect-row) { grid-template-columns: var(--cols); column-gap: 12px; }
 .pl-list .sect-row > .sect-cell:first-child { white-space: normal; overflow-wrap: anywhere; }
+/* A date of another year says the year: where it does not fit, it takes a second line. */
+.pl-list .sect-row > .sect-cell[data-kind="date"] { white-space: normal; }
 .pl-list .sect-heads { position: static; background: none; font-size: 12px; }
 .pl-list .sect-heads .sect-cell { color: var(--text-3); font-weight: 400; }
 .pl-list .sect-row[data-still] { cursor: default; }

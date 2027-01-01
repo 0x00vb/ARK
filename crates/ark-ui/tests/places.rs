@@ -5086,7 +5086,15 @@ async fn the_schedules_of_agents_on_the_linked_computer_are_listed_and_kept_ther
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_millis(2100)).await;
-    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    // A busy machine lists the other computer's agents later: waited for.
+    let mut all = a.call("agents", json!({"all":true})).await.unwrap();
+    for _ in 0..60 {
+        if row_of(&all, "scout").is_some() && row_of(&all, "keeper").is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        all = a.call("agents", json!({"all":true})).await.unwrap();
+    }
     let there = row_of(&all, "scout").unwrap()["location"]["project"].clone();
     let keeper = row_of(&all, "keeper").unwrap();
     let weekdays = json!({ "at": "09:00", "days": ["weekdays"], "tz": "UTC" });

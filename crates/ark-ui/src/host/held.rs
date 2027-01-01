@@ -1185,14 +1185,9 @@ impl Host {
             | "lend_offers"
             | "lend_sign_ins"
             | "frame_check"
-            | "project_terminal_open"
+            | "project_terminal_open" => None,
             // Speech is read here, whatever computer holds the shown chat.
-            | "dictation_status"
-            | "dictation_begin"
-            | "dictation_chunk"
-            | "dictation_preview"
-            | "dictation_finish"
-            | "dictation_cancel" => None,
+            speech if speech.starts_with("dictation_") => None,
             other => self.shown_held().map(|chat| {
                 Err(anyhow::anyhow!(
                     "`{other}` is not routed for resources on {}; nothing ran on this computer",

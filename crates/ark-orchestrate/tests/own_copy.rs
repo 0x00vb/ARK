@@ -551,6 +551,10 @@ fn a_restart_goes_on_in_the_same_copy() {
         assert_eq!(git(repo.path(), &["rev-parse", "qty^"]), main);
         assert_eq!(git(repo.path(), &["worktree", "list"]).lines().count(), 2);
         assert!(w.o.agent_copy("tester", None).await.unwrap().is_some());
+        // The scripts run a second time, and only their branch being there may stop them.
+        for said in w.failed.lock().unwrap().iter() {
+            assert!(said.contains("already exists"), "{said}");
+        }
     });
 }
 
@@ -897,6 +901,7 @@ async fn the_next_message_finds_the_file_left_in_the_persons_folder() {
         "the next message works in {} and lacks its own file",
         w.folder("coder").display()
     );
+    assert_eq!(*w.failed.lock().unwrap(), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -923,6 +928,7 @@ async fn run_again_does_not_move_into_the_busy_persons_folder() {
         trees, 2,
         "run again works in the folder another agent works in"
     );
+    assert_eq!(*w.failed.lock().unwrap(), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "multi_thread")]

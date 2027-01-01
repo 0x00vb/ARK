@@ -66,6 +66,8 @@ async function fixture(run, { empty = false, coarse = false, remote = false, cho
     }
     if (["plugins", "computers"].includes(method)) return [];
     if (method === "places") return places;
+    if (method === "folder_schedule") return [];
+    if (method === "folder_documents") return { documents: [], more: 0 };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "context") return { total: 0, budget: 64000 };
     if (method === "dictation_status") return { status: "unavailable" };

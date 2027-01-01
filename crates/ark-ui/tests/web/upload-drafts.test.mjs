@@ -34,6 +34,8 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
     if (method === "sessions") return chats.filter(c => c.project === params.project).map(c => ({ ...c, turns: 1, updated_at: Date.now() }));
     if (["transcript", "plugins", "computers"].includes(method)) return [];
     if (method === "places") return { here: "This computer", places: [] };
+    if (method === "folder_schedule") return [];
+    if (method === "folder_documents") return { documents: [], more: 0 };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
     if (method === "plan_usage") return { plans: [] };

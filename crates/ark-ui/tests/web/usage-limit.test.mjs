@@ -33,6 +33,10 @@ async function fixture({ transcript = [], colorScheme = "light" }, run) {
     if (method === "cancel") return {};
     if (["plugins", "computers", "agents"].includes(method)) return [];
     if (method === "places") return { here: "This computer", places: [] };
+    if (method === "folder_schedule") return [];
+    if (method === "folder_documents") return { documents: [], more: 0 };
+    if (method === "folder_plugins") return { plugins: [] };
+    if (method === "folder_sections") return { sections: [], offers: [] };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
     if (method === "context") return { total: 0, budget: 64000 };

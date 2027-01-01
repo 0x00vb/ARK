@@ -266,6 +266,7 @@ async function fixture(run, { viewport = { width: 1100, height: 760 }, scheme = 
     }
     if (["transcript", "plugins", "computers"].includes(method)) return [];
     if (method === "places") return { here: "This computer", places: [] };
+    if (method === "folder_documents") return { documents: [], more: 0 };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
     if (method === "plan_usage") return { plans: [] };

@@ -39,6 +39,10 @@ async function fixture({ plans = [], colorScheme = "light", width = 1100 }, run)
     if (method === "plan_usage") return { today: today(), plans };
     if (["transcript", "plugins", "computers", "agents"].includes(method)) return [];
     if (method === "places") return { here: "This computer", places: [] };
+    if (method === "folder_schedule") return [];
+    if (method === "folder_documents") return { documents: [], more: 0 };
+    if (method === "folder_plugins") return { plugins: [] };
+    if (method === "folder_sections") return { sections: [], offers: [] };
     if (method === "attention_all") return { items: [], notes: [], away: [] };
     if (method === "dictation_status") return { status: "unavailable" };
     if (method === "context") return { total: 0, budget: 64000 };

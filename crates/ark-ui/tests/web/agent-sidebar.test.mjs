@@ -3201,6 +3201,8 @@ test("notes sit in folders: moved by hand or from the menu, folders close, get a
   await page.locator(`${clients} .note-item`, { hasText: "Ideas" }).waitFor();
   await (await drag(page, page.locator(".note-item", { hasText: "Bolt" }), page.locator(".note-rows > .note-item").first()))();
   await page.locator(".note-rows > .note-item", { hasText: "Bolt" }).waitFor();
+  // The row can move before the change reaches the runtime: waited for.
+  for (let i = 0; i < 100 && calls().length < 2; i++) await page.waitForTimeout(100);
   assert.deepEqual(calls(), [["b-ideas", { folder: "Clients" }], ["b-bolt", { folder: "" }]]);
   // From the note itself, into a folder that does not exist yet.
   await page.locator(".note-crumb").click();

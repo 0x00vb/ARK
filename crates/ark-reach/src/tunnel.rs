@@ -185,7 +185,8 @@ impl Tunnel {
     /// The network may have changed: retry now when waiting, and replace an `ssh` whose
     /// forward no longer answers.
     pub fn wake(&self) {
-        self.wake.notify_waiters();
+        // Kept until the job next waits, so a wake during a try is not lost.
+        self.wake.notify_one();
     }
 
     /// This computer's end: connect here to reach the computer's socket.
@@ -640,6 +641,43 @@ mod tests {
         tunnel.wake();
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(count(), 3, "a wake does not wait out the backoff");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wake_during_a_try_is_not_lost() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (program, runs) = (dir.path().join("ssh"), dir.path().join("runs"));
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\necho run >> '{}'\nsleep 1\nexit 255\n",
+                runs.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let count = || std::fs::read_to_string(&runs).map_or(0, |s| s.lines().count());
+        let sockets = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let tunnel = Tunnel::open(
+            &Ssh::new(program, None),
+            &Target::parse("vps").unwrap(),
+            &sockets.path().join("t"),
+            "/h/s",
+        )
+        .unwrap();
+        // The third run has just started: after it the next one is four seconds away.
+        for _ in 0..600 {
+            if count() == 3 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(count(), 3);
+        tunnel.wake();
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(count(), 4, "a wake during a try is lost");
     }
 
     #[test]

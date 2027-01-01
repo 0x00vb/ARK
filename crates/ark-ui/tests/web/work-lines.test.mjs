@@ -364,6 +364,23 @@ test("an app's words do not come back once the agent has written", async () => {
   await page.close();
 });
 
+test("a step added while a turn runs goes in above the live line and is not moved after", async () => {
+  const page = await browser.newPage();
+  const box = await running(page, "placed");
+  await box.evaluate((el) => {
+    window.removed = [];
+    new MutationObserver((records) => {
+      for (const { removedNodes } of records) for (const node of removedNodes) if (node.matches?.(".work, .working-line")) window.removed.push(node.className);
+    }).observe(el, { childList: true, subtree: true });
+    window.step(1);
+    window.say("Found it.");
+    window.step(2);
+  });
+  assert.deepEqual(await page.evaluate(() => window.removed), []);
+  assert.equal(await box.locator(".working-line").evaluate((el) => el.nextElementSibling), null);
+  await page.close();
+});
+
 test("a step that takes long says in the live line what it is for or waits for, with its own time", async () => {
   const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
   const page = await context.newPage();

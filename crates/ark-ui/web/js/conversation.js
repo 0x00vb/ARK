@@ -487,7 +487,7 @@ class TurnView {
 
   userLine(text, steered, note) {
     const b = h("div.user.steered", bubble(text, this.thread), note ? h("div.user-note", note) : null);
-    this.agent.append(b);
+    this.add(b);
     this.block = null;
     this.textEl = null;
   }
@@ -637,8 +637,7 @@ class TurnView {
     if (after ? this.after?.isEqualNode(after) : !this.after) return;
     this.after?.remove();
     this.after = after;
-    if (after) this.agent.append(after);
-    this.keepWorkingLast();
+    if (after) this.add(after);
   }
 
   /// Takes the place of `old`, the same turn from other data. What says the same stays the node
@@ -692,9 +691,10 @@ class TurnView {
     this.workEl = null;
   }
 
-  keepWorkingLast() {
-    // What came after it goes before it: the line is never moved, so it keeps the keyboard.
-    while (this.workEl && this.workEl.nextSibling) this.workEl.before(this.workEl.nextSibling);
+  /// Adds to the turn, before the live line: neither is moved, so the line keeps the keyboard.
+  add(node) {
+    if (this.workEl) this.workEl.before(node);
+    else this.agent.append(node);
   }
 
   // ---- work blocks -------------------------------------------------------------------------
@@ -706,9 +706,8 @@ class TurnView {
     const b = h("div.work", { "data-open": String(this.stepsOpen) }, head, h("div.disclose", h("div.disclose-inner", rows)));
     head.addEventListener("click", () => (b.dataset.open = b.dataset.open === "true" ? "false" : "true"));
     this.block = { el: b, rows };
-    this.agent.append(b);
+    this.add(b);
     this.textEl = null;
-    this.keepWorkingLast();
     return this.block;
   }
 
@@ -818,8 +817,7 @@ class TurnView {
     if (a.link) this.links.add(a.link);
     // Not `notice()`: these words carry the person's task and are never a provider failure.
     if (a.notice) {
-      this.agent.append(h("div.notice.tone-error.not-handed", a.notice));
-      this.keepWorkingLast();
+      this.add(h("div.notice.tone-error.not-handed", a.notice));
     }
     for (const b of a.before || []) if (!this.before.has(b.path)) this.before.set(b.path, b.artifact);
     const row = this.rows.get(a.call);
@@ -836,7 +834,7 @@ class TurnView {
     const renderer = ok && registry.toolRenderers.find(renderer => typeof renderer.renderInline === "function" && renderer.match(row.dataset.action, a));
     if (renderer && !row.dataset.inlineResult) {
       row.dataset.inlineResult = "loading";
-      const box = h("div.turn-result", { "data-call": a.call }); this.agent.append(box); this.keepWorkingLast();
+      const box = h("div.turn-result", { "data-call": a.call }); this.add(box);
       const load = async () => {
         try {
           const scoped = this.location && this.api.at ? this.api.at({...this.location}) : this.api;
@@ -857,7 +855,6 @@ class TurnView {
         const img = h("img", { alt: "", src: `data:${p.media_type};base64,${p.data}` });
         const shot = h("button.act-shot", { type: "button", onclick: () => shot.classList.toggle("open") }, img);
         (row.closest(".work") || row).after(shot);
-        this.keepWorkingLast();
       }).catch(() => {});
     }
   }
@@ -909,9 +906,8 @@ class TurnView {
     if (!this.textEl) {
       this.block = null;
       this.textEl = h("div.prose.streaming");
-      this.agent.append(this.textEl);
+      this.add(this.textEl);
       this.textBuf = "";
-      this.keepWorkingLast();
       this.paintLive();
     }
     this.textBuf += text;
@@ -992,16 +988,14 @@ class TurnView {
     patchHtml(el, markdown(md));
     el.classList.remove("streaming");
     el.classList.toggle("answer", !!answer);
-    if (!written) this.agent.append(el);
+    if (!written) this.add(el);
     this.textEl = null;
-    this.keepWorkingLast();
   }
 
   notice(text, tone) {
     const plain = tone === "error" ? plainFailure(text) : null;
     const pick = plain && plain.action === "model" && this.modelButton("Choose model");
-    this.agent.append(h(`div.notice.tone-${plain?.calm ? "muted" : tone || "muted"}`, plain ? plain.text : text, pick ? [" ", pick] : null));
-    this.keepWorkingLast();
+    this.add(h(`div.notice.tone-${plain?.calm ? "muted" : tone || "muted"}`, plain ? plain.text : text, pick ? [" ", pick] : null));
   }
 
   modelButton(label) {
@@ -1021,10 +1015,10 @@ class TurnView {
     const few = made.filter((path) => kindOf(path) !== "image").length <= FEW_FILES;
     const said = few ? this.linkFiles(all) : new Set();
     const paths = made.filter((path) => !said.has(path) || kindOf(path) === "image" || this.before.has(path));
-    if (paths.length) this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card), () => leftAt(this.api, path, this.changesOf([path]), this.details())))));
+    if (paths.length) this.add(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card), () => leftAt(this.api, path, this.changesOf([path]), this.details())))));
     const changed = all.filter((path) => !made.includes(path));
     if (!changed.length) return;
-    this.agent.append(h("button.link.turn-changes", { type: "button", onclick: () => this.openChanges(changed) },
+    this.add(h("button.link.turn-changes", { type: "button", onclick: () => this.openChanges(changed) },
       `${changed.length} file${changed.length > 1 ? "s" : ""} changed`, icon("chevron-right")));
   }
 
@@ -1058,7 +1052,7 @@ class TurnView {
     const box = h("div.prose.turn-links", { html: markdown([...this.links].join("\n\n")) });
     const said = new Set([...this.agent.querySelectorAll(".prose.answer a.app-link")].map((a) => a.dataset.place));
     for (const a of box.querySelectorAll("a.app-link")) if (said.has(a.dataset.place)) (a.closest("p") || a).remove();
-    if (box.querySelector("a.app-link")) this.agent.append(box);
+    if (box.querySelector("a.app-link")) this.add(box);
   }
 
   /// Makes a file's name in the answer's code marks a link to it, when it is one file of the
@@ -1080,15 +1074,14 @@ class TurnView {
 
   footer(parts, index) {
     if (!parts || !parts.length) return;
-    this.agent.append(h("div.turn-foot", parts.join(" · ")));
+    this.add(h("div.turn-foot", parts.join(" · ")));
   }
 
   approval(msg, onDecide, { focus = true } = {}) {
     const card = approvalCard(msg, onDecide, this.api);
     this.block = null;
     this.textEl = null;
-    this.agent.append(card);
-    this.keepWorkingLast();
+    this.add(card);
     this.apply({ type: "ask", id: msg.id });
     if (focus) requestAnimationFrame(() => takeKeys(card));
     return card;
@@ -1136,13 +1129,12 @@ class TurnView {
       note.replaceWith(h("div.notice.tone-muted", "Stopped."));
     };
     const note = h("div.notice.tone-muted.limit-wait", line, " ", this.modelButton("Use another model"), " ", h("button.link.notice-action", { type: "button", onclick: stop }, "Stop"));
-    this.agent.append(note);
-    this.keepWorkingLast();
+    this.add(note);
   }
 
   /// One way on for a turn that did not finish: it sends what a person would type.
   resume() {
-    this.agent.append(h("button.btn.primary.resume", { type: "button", onclick: () => this.api.send("Continue") }, "Continue"));
+    this.add(h("button.btn.primary.resume", { type: "button", onclick: () => this.api.send("Continue") }, "Continue"));
   }
 }
 

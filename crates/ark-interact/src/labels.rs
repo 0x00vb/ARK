@@ -269,7 +269,9 @@ impl Labels {
 /// Names what the change lets ARK use, so a yes to paying per use is a yes to a name.
 fn prefer_approval(input: &serde_json::Value) -> String {
     if input["undo"] == true {
-        return "Put back the earlier rules for which models ARK chooses".into();
+        return "Put back the earlier rules for which models ARK chooses. They may allow models \
+                billed per use"
+            .into();
     }
     let names = |keys: &[&str]| {
         let mut all: Vec<&str> = keys
@@ -1244,6 +1246,15 @@ mod tests {
             prefer_approval(&input),
             "Change which models ARK chooses. It may pay per use for openrouter. \
              Use openai:gpt-5 (billed per use where no plan covers it)"
+        );
+    }
+
+    #[test]
+    fn undoing_a_change_of_model_rules_says_it_may_allow_paying() {
+        let said = prefer_approval(&json!({ "undo": true }));
+        assert!(
+            said.ends_with("They may allow models billed per use"),
+            "{said}"
         );
     }
 

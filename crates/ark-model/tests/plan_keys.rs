@@ -13,7 +13,7 @@ fn program(dir: &std::path::Path, signed_in: bool) -> std::path::PathBuf {
         r#"{"loggedIn":false}"#
     };
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = auth ]; then\n  if [ -n \"$ANTHROPIC_API_KEY\" ]; then echo '{{\"loggedIn\":true,\"authMethod\":\"api_key\"}}'; else echo '{without_key}'; fi\n  exit 0\nfi\necho \"key=${{ANTHROPIC_API_KEY:-none}}\" > '{}'\nexit 1\n",
+        "#!/bin/sh\nif [ \"$3\" = auth ]; then\n  if [ -n \"$ANTHROPIC_API_KEY\" ]; then echo '{{\"loggedIn\":true,\"authMethod\":\"api_key\"}}'; else echo '{without_key}'; fi\n  exit 0\nfi\necho \"key=${{ANTHROPIC_API_KEY:-none}}\" > '{}'\nexit 1\n",
         seen.display()
     );
     let path = dir.join("claude");
@@ -95,6 +95,7 @@ async fn the_key_is_not_passed_where_a_subscription_is_signed_in() {
     // Anthropic's own address is no gateway, and a claude.ai sign-in keeps to its plan at any.
     for (url, method, expected) in [
         ("https://api.anthropic.com/", "claude.ai", "key=none"),
+        ("https://API.anthropic.com:443/", "oauth_token", "key=none"),
         ("https://api.anthropic.com", "oauth_token", "key=none"),
         ("https://gateway.example", "claude.ai", "key=none"),
         ("https://gateway.example", "oauth_token", "key=not-a-key"),

@@ -411,7 +411,9 @@ pub(crate) async fn keep_to_plan(cli: Cli, bin: &Path, cmd: &mut tokio::process:
     let (key, status, plans): (_, &[&str], &[&str]) = match cli {
         Cli::Claude => (
             "ANTHROPIC_API_KEY",
-            &["auth", "status"],
+            // The settings a call leaves out are left out here: a key helper named in them
+            // would answer for a sign-in the call does not use.
+            &["--setting-sources", "", "auth", "status"],
             &["claude.ai", "oauth_token"],
         ),
         Cli::Codex => ("CODEX_API_KEY", &["login", "status"], &["ChatGPT"]),
@@ -460,7 +462,9 @@ fn claude_gateway() -> bool {
     let set = |key| std::env::var_os(key).filter(|v| !v.is_empty());
     set("ANTHROPIC_AUTH_TOKEN").is_some()
         || set("ANTHROPIC_BASE_URL").is_some_and(|url| {
-            url.to_string_lossy().trim_end_matches('/') != "https://api.anthropic.com"
+            let url = url.to_string_lossy().to_ascii_lowercase();
+            let url = url.trim_end_matches('/').trim_end_matches(":443");
+            url != "https://api.anthropic.com"
         })
 }
 

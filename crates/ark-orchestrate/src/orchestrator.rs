@@ -2199,6 +2199,19 @@ fn final_error(e: &ark_runtime::AgentError) -> bool {
     }
 }
 
+/// What a task picked up after a restart waits for: the person's answer, or tries again now.
+/// A stored usage-limit wait is tried again: another ready model may answer, and a limit that
+/// still holds is learned again from one call.
+fn wake_after_restart(r: &mut TaskRecord, asking: bool) {
+    if asking {
+        r.waiting_on = Some(WAITING_PERSON.into());
+    } else if r.state != TaskState::Suspended {
+        r.limited_by = None;
+        r.retry_at_ms = None;
+        r.waiting_on = Some(RESTARTED.into());
+    }
+}
+
 /// What a finished task reports to its chat: (ok, text). Nothing for one that was cancelled
 /// (whoever cancelled it knows) or has not finished.
 /// What a chat says when work it handed off ended without an answer.
@@ -3524,11 +3537,7 @@ impl Inner {
                         if let Err(refused) = r.apply(TaskEvent::Restart { asking }) {
                             refused.report(&r.id);
                         }
-                        if asking {
-                            r.waiting_on = Some(WAITING_PERSON.into());
-                        } else if r.state != TaskState::Suspended && r.limited_by.is_none() {
-                            r.waiting_on = Some(RESTARTED.into());
-                        }
+                        wake_after_restart(&mut r, asking);
                         recover.push(r.id.clone());
                     }
                 }
@@ -3737,15 +3746,13 @@ impl Inner {
     }
 
     /// The models for `model`; when ARK chooses, `agent` says what for and within what.
+    /// A model fixed by hand or the default one goes on with what ARK chooses at a limit.
     pub(crate) async fn models_of(
         &self,
         lane: &str,
         model: Option<&str>,
         agent: Option<&AgentSpec>,
     ) -> Result<AgentModels, OrchError> {
-        if model != Some(ark_model::pick::AUTO) {
-            return self.models.resolve(lane, model).await;
-        }
         let wanted = agent.map(|a| ark_model::pick::Wanted {
             work: a.work,
             never: a.never.clone(),
@@ -3753,7 +3760,12 @@ impl Inner {
             ..Default::default()
         });
         let wanted = wanted.unwrap_or_default().under(&self.preferences()?);
-        self.models.choose(lane, &wanted).await
+        if model == Some(ark_model::pick::AUTO) {
+            return self.models.choose(lane, &wanted).await;
+        }
+        self.models
+            .resolve_with_fallback(lane, model, &wanted)
+            .await
     }
 
     /// The spec of the model that work for `model` will run on, found without calling it.

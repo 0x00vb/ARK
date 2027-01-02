@@ -51,7 +51,7 @@ crates/ark-interact/src/team.rs|apply|212
 crates/ark-interact/src/trace.rs|entry|235
 crates/ark-interact/src/work.rs|view|203
 crates/ark-orchestrate/src/conversation_tests.rs|work_contexts_isolate_state_and_explicit_files_and_survive_reopen_and_compaction|219
-crates/ark-orchestrate/src/orchestrator.rs|load|225
+crates/ark-orchestrate/src/orchestrator.rs|load|221
 crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|217
 crates/ark-orchestrate/src/orchestrator.rs|attempt|766
 crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|423

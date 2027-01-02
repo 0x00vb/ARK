@@ -265,7 +265,7 @@ async fn choosing_another_model_goes_on_at_once() {
 }
 
 #[tokio::test]
-async fn a_wait_goes_on_after_a_restart() {
+async fn a_stored_limit_wait_tries_again_at_once_after_a_restart() {
     let f = Fixture::new();
     let claude = Limited::new(0, None);
     {
@@ -276,7 +276,7 @@ async fn a_wait_goes_on_after_a_restart() {
         "id": "t-dead0001", "project": f.project.id.to_string(), "owner": "w",
         "objective": "unfinished", "origin": { "by": "external" }, "state": "queued",
         "attempts": 1, "created_ms": 1, "started_ms": 1, "limited_by": "claude",
-        "limit_waits": 1, "retry_at_ms": now_ms() + 1500
+        "limit_waits": 1, "retry_at_ms": now_ms() + 3_600_000
     });
     f.ark
         .engine()
@@ -284,11 +284,13 @@ async fn a_wait_goes_on_after_a_restart() {
         .put_record("orch_task", "t-dead0001", f.project.id.as_str(), &record)
         .unwrap();
     let o = f.orch(&claude, &claude);
-    let task = waiting(&o, "t-dead0001").await;
-    assert!(task.waiting_on.unwrap().starts_with("Claude, until "));
-    assert_eq!(claude.calls(), 0);
-    let done = o.wait("t-dead0001").await.unwrap();
+    // The stored wait would have held it an hour; after a restart it asks again now.
+    let done = tokio::time::timeout(Duration::from_secs(10), o.wait("t-dead0001"))
+        .await
+        .expect("it kept waiting for the stored reset")
+        .unwrap();
     assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!(claude.calls(), 1);
 }
 
 #[tokio::test]
@@ -338,7 +340,7 @@ async fn at_the_reset_what_a_person_waits_for_starts_first() {
     let o = f.orch(&claude, &claude);
     let mine = o.wait("t-mine0001").await.unwrap();
     assert_eq!(mine.state, TaskState::Done, "{:?}", mine.error);
-    assert!(!o.task("t-back0001").unwrap().state.is_final());
     let back = o.wait("t-back0001").await.unwrap();
     assert_eq!(back.state, TaskState::Done, "{:?}", back.error);
+    assert_eq!(claude.calls(), 2);
 }

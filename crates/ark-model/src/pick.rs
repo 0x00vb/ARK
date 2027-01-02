@@ -156,3 +156,21 @@ pub fn pick(wanted: &Wanted, backends: &[Backend], also: &[String]) -> Vec<Strin
 pub fn chain(wanted: &Wanted, backends: &[Backend]) -> Vec<String> {
     pick(wanted, backends, &fallback::split("").1)
 }
+
+/// The chain for an agent whose model is fixed or the default: `chosen` first, then what
+/// "ARK chooses" would go on with at a limit under the person's rules. The model the person
+/// picked stays first even when the rules would not choose it.
+pub fn with_chosen(
+    chosen: &str,
+    wanted: &Wanted,
+    backends: &[Backend],
+    also: &[String],
+) -> Vec<String> {
+    let mut chain = vec![chosen.to_string()];
+    for spec in pick(wanted, backends, also) {
+        if !chain.contains(&spec) {
+            chain.push(spec);
+        }
+    }
+    chain
+}

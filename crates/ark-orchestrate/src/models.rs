@@ -53,6 +53,17 @@ pub trait ModelResolver: Send + Sync {
     ) -> Result<AgentModels, OrchError> {
         self.resolve(lane, None).await
     }
+    /// The models of an agent whose model is fixed or the default, with the models ARK
+    /// chooses after it when its provider reaches a usage limit. A resolver that cannot
+    /// choose keeps the one model.
+    async fn resolve_with_fallback(
+        &self,
+        lane: &str,
+        spec: Option<&str>,
+        _wanted: &ark_model::pick::Wanted,
+    ) -> Result<AgentModels, OrchError> {
+        self.resolve(lane, spec).await
+    }
     /// The execution spec captured for a colleague created by this turn.
     fn selection_spec(&self, models: &AgentModels) -> String {
         models.model.clone()
@@ -240,6 +251,14 @@ impl Models {
             session: None,
         }
     }
+
+    /// One model of a chain already decided: built fresh for the agent's lane and behind the
+    /// capacity of the account it draws on.
+    fn link(&self, lane: &str, spec: &str) -> ark_model::Result<Arc<dyn Provider>> {
+        let p = ark_model::build_link(spec)?;
+        let p = p.for_conversation(&format!("agent/{lane}"))?.unwrap_or(p);
+        Ok(self.limited(p, &account_of(spec)))
+    }
 }
 
 /// The account of a model id: the provider part (`claude` of `claude:sonnet`).
@@ -298,18 +317,13 @@ impl ModelResolver for Models {
             ));
         };
         // Links are built one by one: nothing outside the chain may be added to them.
-        let link = |spec: &str| -> ark_model::Result<Arc<dyn Provider>> {
-            let p = ark_model::build_link(spec)?;
-            let p = p.for_conversation(&format!("agent/{lane}"))?.unwrap_or(p);
-            Ok(self.limited(p, &account_of(spec)))
-        };
         let session = self.subs.session(lane, first).await;
-        let mut plan = vec![link(first)?];
+        let mut plan = vec![self.link(lane, first)?];
         let mut reason = vec![match &session {
             Some(s) => s.clone() as Arc<dyn Provider>,
             None => plan[0].clone(),
         }];
-        for p in rest.iter().filter_map(|spec| link(spec).ok()) {
+        for p in rest.iter().filter_map(|spec| self.link(lane, spec).ok()) {
             plan.push(p.clone());
             reason.push(p);
         }
@@ -329,6 +343,49 @@ impl ModelResolver for Models {
             model,
             session,
         })
+    }
+
+    async fn resolve_with_fallback(
+        &self,
+        lane: &str,
+        spec: Option<&str>,
+        wanted: &ark_model::pick::Wanted,
+    ) -> Result<AgentModels, OrchError> {
+        let mut base = self.resolve(lane, spec).await?;
+        // A provider an app named itself is its own: the catalog cannot offer a chain for it.
+        if spec.is_some_and(|s| self.named.contains_key(s)) {
+            return Ok(base);
+        }
+        let chosen = self.selection_spec(&base);
+        let catalog = ark_model::catalog().await;
+        let chain = ark_model::pick::with_chosen(
+            &chosen,
+            wanted,
+            &catalog,
+            &ark_model::fallback::split("").1,
+        );
+        let mut rest = Vec::new();
+        for next in chain.iter().skip(1) {
+            match self.link(lane, next) {
+                Ok(p) => rest.push(p),
+                Err(error) => {
+                    tracing::warn!(model = %next, %error, "a fallback model was left out")
+                }
+            }
+        }
+        if rest.is_empty() {
+            return Ok(base);
+        }
+        let chained = |first: Arc<dyn Provider>| -> Arc<dyn Provider> {
+            let mut links = Vec::with_capacity(rest.len() + 1);
+            links.push(first);
+            links.extend(rest.iter().cloned());
+            Arc::new(ark_model::Fallback::new(links).staying())
+        };
+        let plan = chained(base.router.provider(Role::Plan).clone());
+        let reason = chained(base.router.provider(Role::Reason).clone());
+        base.router = ModelRouter::new(plan, reason);
+        Ok(base)
     }
 
     async fn validate_selection(&self, spec: &str) -> Result<(), OrchError> {

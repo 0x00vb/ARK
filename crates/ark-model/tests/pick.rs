@@ -216,6 +216,37 @@ fn a_per_use_model_the_person_put_in_their_preferences_is_taken() {
     assert_eq!(pick(&who, &found, &[]), ["anthropic:claude-opus-5"]);
 }
 
+#[test]
+fn a_fixed_model_keeps_first_and_then_ark_chooses_goes_on_at_a_limit() {
+    use ark_model::pick::with_chosen;
+    const DEEP: &str = "opencode:opencode-go/deepseek-v4.1-flash";
+    let build = wanted(Some(Work::Build), &[], &[]);
+    assert_eq!(
+        with_chosen("claude:sonnet", &build, &connected(), &[]),
+        ["claude:sonnet", DEEP, "codex:gpt-5", "ollama:qwen3:4b"]
+    );
+    // The model the person fixed stays first, then the rules for its kind of work, then
+    // the simple model, the default and one model of every other ready provider.
+    let simple = wanted(Some(Work::Simple), &[], &[]);
+    assert_eq!(
+        with_chosen("claude:opus", &simple, &connected(), &[]),
+        [
+            "claude:opus",
+            DEEP,
+            "claude:sonnet",
+            "codex:gpt-5",
+            "ollama:qwen3:4b"
+        ]
+    );
+    // A rule that says never this provider still leaves the fixed model first, and keeps
+    // the tail free of it.
+    let never = wanted(Some(Work::Build), &["claude"], &[]);
+    assert_eq!(
+        with_chosen("claude:sonnet", &never, &connected(), &[]),
+        ["claude:sonnet", "codex:gpt-5", DEEP, "ollama:qwen3:4b"]
+    );
+}
+
 // The only test here that sets the environment: this file is a process of its own.
 #[test]
 fn the_env_fallback_is_held_to_never_and_only() {

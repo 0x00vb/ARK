@@ -1,3 +1,14 @@
+# Core 0.91.0: agents go on when an AI plan reaches its limit, plan usage, a copy of the folder per chat (2027-01-01)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.91.0 (2027-01-01), over v0.90.0 |
+| Asked | The owner: agents stop when Claude reaches its limit; ship the automatic switch now |
+| Change | `CHANGELOG.md` 0.91.0, ADR 0187 amendment, ADR 0190, protocol 1.19 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | Only agents on "ARK chooses" switch by themselves; a fixed model waits and offers "Use another model"; no second account; nothing moves to a billed key; two chats in several git repositories stay shared |
+| Not verified | A real usage limit of a subscription, a live model, an iPhone on protocol 1.19, a real server deploy |
+
 # A chat has its own copy of the folder while another works there (branch `agent-worktrees`, for 0.91) (2026-12-31)
 
 | Item | State |

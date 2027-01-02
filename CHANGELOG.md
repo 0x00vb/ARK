@@ -2,12 +2,18 @@
 
 ## [Unreleased]
 
+## [0.91.0] - 2027-01-01
+
 ### Added
 
+- An agent on "ARK chooses" goes on with the next ready model when its provider reaches its usage limit: an account at its limit is skipped until it resets, a switch in the middle of a run repeats no tool, and the work stays with that model until its task ends. The person's rules say which models each kind of work uses, and `agents.prefer` sets them and keeps the one before. ARK never moves work by itself to a model billed per use. A model fixed by hand waits, and its waiting line offers "Use another model", which goes on at once (ADR 0187, amendment).
+- Settings > Usage shows how much of each AI plan is used and when each window resets, and ARK's use by agent, model or day. A quiet line above the composer says when a plan will run out before its reset. A paired device reads the same report (`GET /client/v1/usage`, protocol 1.19).
+- Chats open sooner: older turns load while you scroll, and the next chat is read ahead from its row in the sidebar.
 - Two chats at work in one git repository no longer share a checkout, also two chats of one agent: the second gets a copy on its own branch, and its chat shows the branch, the changes and a button that brings them into your folder (ADR 0190). A chat with unfinished work in your folder stays there. A Bring that fails puts your folder back as it was (after a crash ARK changes nothing there and names the files), and a copy with anything not in the default branch stays. `Engine::workspace_dir` answers the folder of the run and `Engine::chat_dir` that of a chat; `Orchestrator::agent_copy` and `bring_agent` take the chat; `ark_orchestrate::OrchError` has a new variant, `NotBrought`.
 
 ### Changed
 
+- Claude lists Haiku (`haiku`) as a model.
 - Long work uses less of a subscription: an agent's provider session is renewed at 100k tokens at most (was 200k), and each request into it is sized for a 64k window. What you added while it worked, your answers and refusals, and the files it wrote stay in full.
 - While an agent works, its chat shows what it says and one line, "Working" with the time, or what a long step is for or waits for. The steps open from that line, as they do from "Worked for" after (ADR 0131, amendment).
 - A message sent while an agent works: the agent is told to act at once on one that changes the work under way, to do anything else after that work, and to say which.

@@ -358,6 +358,20 @@ impl ModelResolver for Models {
         }
         let chosen = self.selection_spec(&base);
         let catalog = ark_model::catalog().await;
+        let in_catalog = chosen.split_once(':').is_some_and(|(provider, model)| {
+            let model = model.split('@').next().unwrap_or(model);
+            catalog.iter().any(|b| {
+                b.provider == provider
+                    && b.ready
+                    && (b.models.iter().any(|m| m == model)
+                        || b.model_options.iter().any(|o| o.id == model))
+            })
+        });
+        // A model the catalog does not list is one an app serves itself: another model from
+        // the catalog would not be a substitute for it.
+        if !in_catalog {
+            return Ok(base);
+        }
         let chain = ark_model::pick::with_chosen(
             &chosen,
             wanted,

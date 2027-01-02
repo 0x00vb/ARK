@@ -362,11 +362,8 @@ impl ModelResolver for Models {
             return Ok(base);
         };
         // Only a provider the catalog itself serves can be replaced by one from the catalog.
-        let catalogued = matches!(
-            provider,
-            "claude" | "codex" | "opencode" | "opencode-go" | "ollama" | "openai" | "anthropic"
-        ) || provider.contains('~')
-            || ark_model::endpoints::is_provider(provider);
+        let catalogued =
+            !matches!(provider, "mock" | "lent") && ark_model::endpoints::is_provider(provider);
         if !catalogued {
             return Ok(base);
         }

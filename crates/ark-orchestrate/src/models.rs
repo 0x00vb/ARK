@@ -357,6 +357,9 @@ impl ModelResolver for Models {
             return Ok(base);
         }
         let chosen = self.selection_spec(&base);
+        if !chosen.contains(':') {
+            return Ok(base);
+        }
         let catalog = ark_model::catalog().await;
         let in_catalog = chosen.split_once(':').is_some_and(|(provider, model)| {
             let model = model.split('@').next().unwrap_or(model);

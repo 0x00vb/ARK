@@ -54,13 +54,14 @@ pub trait ModelResolver: Send + Sync {
         self.resolve(lane, None).await
     }
     /// The models of an agent whose model is fixed or the default, with the models ARK
-    /// chooses after it when its provider reaches a usage limit. A resolver that cannot
-    /// choose keeps the one model.
+    /// chooses after it when its provider reaches a usage limit. `rules` gives the person's
+    /// rules; it is asked only when another model is needed. A resolver that cannot choose
+    /// keeps the one model.
     async fn resolve_with_fallback(
         &self,
         lane: &str,
         spec: Option<&str>,
-        _wanted: &ark_model::pick::Wanted,
+        _rules: &(dyn Fn() -> Result<ark_model::pick::Wanted, OrchError> + Sync),
     ) -> Result<AgentModels, OrchError> {
         self.resolve(lane, spec).await
     }
@@ -349,7 +350,7 @@ impl ModelResolver for Models {
         &self,
         lane: &str,
         spec: Option<&str>,
-        wanted: &ark_model::pick::Wanted,
+        rules: &(dyn Fn() -> Result<ark_model::pick::Wanted, OrchError> + Sync),
     ) -> Result<AgentModels, OrchError> {
         let mut base = self.resolve(lane, spec).await?;
         // A provider an app named itself is its own: the catalog cannot offer a chain for it.
@@ -357,7 +358,16 @@ impl ModelResolver for Models {
             return Ok(base);
         }
         let chosen = self.selection_spec(&base);
-        if !chosen.contains(':') {
+        let Some((provider, _)) = chosen.split_once(':') else {
+            return Ok(base);
+        };
+        // Only a provider the catalog itself serves can be replaced by one from the catalog.
+        let catalogued = matches!(
+            provider,
+            "claude" | "codex" | "opencode" | "opencode-go" | "ollama" | "openai" | "anthropic"
+        ) || provider.contains('~')
+            || ark_model::endpoints::is_provider(provider);
+        if !catalogued {
             return Ok(base);
         }
         let catalog = ark_model::catalog().await;
@@ -375,9 +385,10 @@ impl ModelResolver for Models {
         if !in_catalog {
             return Ok(base);
         }
+        let wanted = rules()?;
         let chain = ark_model::pick::with_chosen(
             &chosen,
-            wanted,
+            &wanted,
             &catalog,
             &ark_model::fallback::split("").1,
         );

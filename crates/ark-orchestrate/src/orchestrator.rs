@@ -3753,19 +3753,19 @@ impl Inner {
         model: Option<&str>,
         agent: Option<&AgentSpec>,
     ) -> Result<AgentModels, OrchError> {
-        let wanted = agent.map(|a| ark_model::pick::Wanted {
-            work: a.work,
-            never: a.never.clone(),
-            only: a.only.clone(),
-            ..Default::default()
-        });
-        let wanted = wanted.unwrap_or_default().under(&self.preferences()?);
+        let rules = || {
+            let wanted = agent.map(|a| ark_model::pick::Wanted {
+                work: a.work,
+                never: a.never.clone(),
+                only: a.only.clone(),
+                ..Default::default()
+            });
+            Ok(wanted.unwrap_or_default().under(&self.preferences()?))
+        };
         if model == Some(ark_model::pick::AUTO) {
-            return self.models.choose(lane, &wanted).await;
+            return self.models.choose(lane, &rules()?).await;
         }
-        self.models
-            .resolve_with_fallback(lane, model, &wanted)
-            .await
+        self.models.resolve_with_fallback(lane, model, &rules).await
     }
 
     /// The spec of the model that work for `model` will run on, found without calling it.

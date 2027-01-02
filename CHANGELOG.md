@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.92.0] - 2027-01-02
+
+### Changed
+
+- An agent on a fixed model, or on the default one, also goes on with another ready model when its provider reaches its usage limit: the model chosen stays first, then what "ARK chooses" would go on with under the person's rules, and never a second account, a lent sign-in or a model billed per use unless the person allowed it. A limit wait stored before a restart tries again at once. With every model at its limit, work still waits for the earliest reset (ADR 0187, amendment).
+
 ## [0.91.0] - 2027-01-01
 
 ### Added

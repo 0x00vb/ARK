@@ -1,3 +1,14 @@
+# Core 0.92.0: a fixed or default model also goes on with another model at a usage limit (2027-01-02)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.92.0 (2027-01-02), over v0.91.0 |
+| Asked | The owner: automatic switching must work when a provider reaches its limit, even without ARK chooses |
+| Change | `CHANGELOG.md` 0.92.0, ADR 0187 amendment |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | A named provider an app registered keeps its one model; a stored wait tries again after a restart; every model at its limit still waits for the earliest reset |
+| Not verified | A live usage limit of a subscription, a live model |
+
 # Core 0.91.0: agents go on when an AI plan reaches its limit, plan usage, a copy of the folder per chat (2027-01-01)
 
 | Item | State |

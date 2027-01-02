@@ -44,6 +44,12 @@ ready (0142, 0144) and runs a chain of models that falls back (0158). It ships n
    preferred one. A limit that stops a reply after its text was shown is tried again at once when
    another model is ready.
 9. A limit that is only near (90%) does not move work: the reset may be minutes away.
+10. A model fixed by hand or the default model also goes on with another ready model when its
+    provider reaches its usage limit: the chosen model stays first, then the tail `pick` gives
+    under the person's rules, so the same limits hold (no second account, no lent sign-in, and
+    never billed per use unless the person allowed it). A limit wait stored before a restart
+    tries again at once. With every model at its limit, work waits for the earliest reset. A
+    safety block never moves.
 
 ## Not yet
 The row in the model picker, the model named in the answer's menu, and an effort per kind of
